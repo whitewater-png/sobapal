@@ -1,0 +1,7 @@
+/build/
+/deskpet
+*.png
+!assets/**/*.png
+.DS_Store
+# 借りた絵や生成途中の素材は入れない
+/work/
