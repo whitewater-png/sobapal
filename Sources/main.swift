@@ -1,7 +1,8 @@
 // デスクトップキャラの試作（Swift + SpriteKit・1ファイル）
-// 使い方: swiftc -O main.swift -o deskpet && ./deskpet <spritesheet.webp>
+// 使い方: ./build.sh で build/deskpet.app を作る（README 参照）
 // シートは 8 列 × 9 行か 11 行（1 コマ 192×208 またはその 2 倍）。ChatGPT Pets / TONARI と同じ並び
 import AppKit
+import ServiceManagement
 import SpriteKit
 
 let petHeight: CGFloat = 150                       // 画面上の高さ（pt）
@@ -186,22 +187,44 @@ final class PetView: SKView {
 }
 
 // MARK: - アプリ
-final class App: NSObject, NSApplicationDelegate {
+final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var panel: PetPanel!
     var view: PetView!
     var scene: PetScene!
+    let bubble = BubblePanel()
+    var lines = Lines(url: nil)
     var hitTimer: Timer?
     var idleTimer: Timer?
+    var chatTimer: Timer?
     var strollTimer: Timer?
+    var nextChat = Date()
     var item: NSStatusItem!
+    let defaults = UserDefaults.standard
+
+    var chatty: Bool {
+        get { defaults.object(forKey: "chatty") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "chatty") }
+    }
+    /// ログイン項目は .app から起動したときだけ扱える（裸の実行ファイルでは登録先がない）
+    var inBundle: Bool { Bundle.main.bundleURL.pathExtension == "app" }
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        let path = CommandLine.arguments.dropFirst().first ?? "spritesheet.webp"
+        let args = Array(CommandLine.arguments.dropFirst())
+        if args.first == "--login-status" {                 // 確認用：ログイン項目の状態を表示して終わる
+            print(inBundle ? "\(SMAppService.mainApp.status.rawValue) (0=未登録 1=有効 2=承認待ち 3=見つからない)" : "not-in-bundle")
+            exit(0)
+        }
+        // シートと台詞は .app の中のものを使う。開発中は引数・assets/ のものを使う
+        let sheetURL = args.first.map { URL(fileURLWithPath: $0) }
+            ?? Bundle.main.url(forResource: "sheet", withExtension: "webp")
+        lines = Lines(url: Bundle.main.url(forResource: "lines", withExtension: "json")
+                      ?? URL(fileURLWithPath: "assets/lines.json"))
+
         // NSScreen.main は「いまキーボードがある画面」。メニューバーのある画面（screens.first）に出す
         let screen = NSScreen.screens.first
-        guard let sheet = Sheet(url: URL(fileURLWithPath: path), pointHeight: petHeight,
-                                backingScale: screen?.backingScaleFactor ?? 2) else {
-            FileHandle.standardError.write("シートを読めません（8列×9行か11行、1536×1872・1536×2288 かその 2 倍）: \(path)\n".data(using: .utf8)!); exit(1)
+        guard let sheetURL, let sheet = Sheet(url: sheetURL, pointHeight: petHeight,
+                                              backingScale: screen?.backingScaleFactor ?? 2) else {
+            fatal("キャラの絵（シート）を読めません。8列×9行か11行、1536×1872・1536×2288 かその 2 倍の WebP が必要です。\n\(sheetURL?.path ?? "（.app の中に sheet.webp がありません）")")
         }
         let size = CGSize(width: (petHeight * 192 / 208).rounded(), height: petHeight)
         panel = PetPanel(size: size)
@@ -211,17 +234,20 @@ final class App: NSObject, NSApplicationDelegate {
         view.preferredFramesPerSecond = 30               // 電池のため。演出が物足りなければ 60
         scene = PetScene(sheet: sheet, size: size)
         view.presentScene(scene)
-        view.onClick = { [weak self] in self?.scene.play(.waving, loops: 2) }
+        view.onClick = { [weak self] in self?.scene.play(.waving, loops: 2); self?.say("click") }
         view.onDragStart = { [weak self] in self?.stopStroll(); self?.scene.play(.jumping) }
-        view.onDragEnd = { [weak self] in self?.clampToScreen(); self?.scene.play(.jumping, loops: 1) }
+        view.onDragEnd = { [weak self] in
+            self?.clampToScreen(); self?.savePosition(); self?.scene.play(.jumping, loops: 1); self?.say("drag")
+        }
         view.menuProvider = { [weak self] in self?.makeMenu() ?? NSMenu() }
         panel.contentView = view
-        if let s = screen?.visibleFrame { panel.setFrameOrigin(CGPoint(x: s.maxX - 260, y: s.minY)) }
+        restorePosition(default: screen)
         panel.orderFrontRegardless()
 
         // 透明な所はクリックを下のアプリへ通す。強い権限は不要（マウス位置を読むだけ）
         hitTimer = every(1 / 30) { [weak self] in
             guard let self, let p = self.panel else { return }
+            self.bubble.follow(p.frame)
             // 押している間は切り替えない（途中で通すと mouseUp が届かず、つかんだままになる）
             if self.view.dragging || NSEvent.pressedMouseButtons & 1 != 0 { return }
             let m = NSEvent.mouseLocation
@@ -231,9 +257,38 @@ final class App: NSObject, NSApplicationDelegate {
         }
         idleTimer = every(12) { [weak self] in self?.stroll() }   // ときどき歩く
 
+        // ときどき話しかける（8〜15 分おき）。確認用に DESKPET_CHAT_SEC で間隔を縮められる
+        let test = ProcessInfo.processInfo.environment["DESKPET_CHAT_SEC"].flatMap(Double.init)
+        let gap: () -> TimeInterval = { test ?? .random(in: 480...900) }
+        nextChat = Date().addingTimeInterval(gap())
+        chatTimer = every(min(test ?? 30, 30)) { [weak self] in
+            guard let self, self.chatty, !self.view.dragging, Date() >= self.nextChat else { return }
+            self.nextChat = Date().addingTimeInterval(gap())
+            self.say(Lines.partOfDay(), "idle")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.say("hello_" + Lines.partOfDay())
+        }
+
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: "キャラ")
         item.menu = makeMenu()
+    }
+
+    func fatal(_ message: String) -> Never {
+        FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
+        if inBundle {                                      // .app から起動したときは画面で知らせる
+            NSApp.activate(ignoringOtherApps: true)
+            let a = NSAlert(); a.messageText = "deskpet を起動できません"; a.informativeText = message; a.runModal()
+        }
+        exit(1)
+    }
+
+    /// 台詞を出す。おしゃべりを切っていても、クリックなど本人が触ったときの返事は出す
+    func say(_ keys: String...) {
+        let touched = keys.contains("click") || keys.contains("drag")
+        guard chatty || touched, let text = lines.pick(keys) else { return }
+        bubble.say(text, near: panel.frame)
     }
 
     /// メニューを開いている間（.eventTracking）も止まらないよう .common に載せる
@@ -243,14 +298,67 @@ final class App: NSObject, NSApplicationDelegate {
         return t
     }
 
+    // MARK: メニュー（開くたびに作り直して、チェックの状態を最新にする）
     func makeMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(withTitle: "手を振って", action: #selector(wave), keyEquivalent: "").target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.delegate = self
+        fill(menu)
         return menu
     }
-    @objc func wave() { scene.play(.waving, loops: 2) }
+    func menuNeedsUpdate(_ menu: NSMenu) { menu.removeAllItems(); fill(menu) }
+
+    func fill(_ menu: NSMenu) {
+        menu.addItem(withTitle: "手を振って", action: #selector(wave), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "何か話して", action: #selector(talk), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        let chat = menu.addItem(withTitle: "ときどき話しかける", action: #selector(toggleChat), keyEquivalent: "")
+        chat.target = self; chat.state = chatty ? .on : .off
+        let login = menu.addItem(withTitle: "ログイン時に起動", action: inBundle ? #selector(toggleLogin) : nil, keyEquivalent: "")
+        login.target = self
+        switch inBundle ? SMAppService.mainApp.status : .notRegistered {
+        case .enabled: login.state = .on
+        case .requiresApproval: login.state = .mixed; login.toolTip = "システム設定の「ログイン項目」で許可してください"
+        default: login.state = .off
+        }
+        if !inBundle { login.toolTip = ".app から起動したときだけ使えます" }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+    @objc func wave() { scene.play(.waving, loops: 2); say("click") }
+    @objc func talk() { bubble.say(lines.pick([Lines.partOfDay(), "idle"]) ?? "……", near: panel.frame) }
+    @objc func toggleChat() { chatty.toggle(); if !chatty { bubble.hide() } }
+
+    @objc func toggleLogin() {
+        let svc = SMAppService.mainApp
+        do {
+            if svc.status == .enabled || svc.status == .requiresApproval {
+                try svc.unregister()
+            } else {
+                try svc.register()
+                if svc.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            }
+        } catch {
+            NSApp.activate(ignoringOtherApps: true)
+            let a = NSAlert()
+            a.messageText = "ログイン時の起動を切り替えられませんでした"
+            a.informativeText = error.localizedDescription
+            a.runModal()
+        }
+    }
+
+    // MARK: 位置（前回の場所に戻す。画面構成が変わって外に出るなら右下）
+    func savePosition() {
+        defaults.set([panel.frame.minX, panel.frame.minY], forKey: "position")
+    }
+    func restorePosition(default screen: NSScreen?) {
+        if let p = defaults.array(forKey: "position") as? [Double], p.count == 2 {
+            let f = CGRect(x: p[0], y: p[1], width: panel.frame.width, height: panel.frame.height)
+            if NSScreen.screens.contains(where: { $0.visibleFrame.insetBy(dx: -1, dy: -1).contains(f) }) {
+                panel.setFrameOrigin(f.origin); return
+            }
+        }
+        if let s = screen?.visibleFrame { panel.setFrameOrigin(CGPoint(x: s.maxX - 260, y: s.minY)) }
+    }
 
     func clampToScreen() {
         guard let s = (panel.screen ?? NSScreen.screens.first)?.visibleFrame else { return }
@@ -262,6 +370,7 @@ final class App: NSObject, NSApplicationDelegate {
     func stopStroll() {
         strollTimer?.invalidate(); strollTimer = nil
         if scene.motion.walking { scene.play(.idle) }
+        savePosition()
     }
 
     func stroll() {
