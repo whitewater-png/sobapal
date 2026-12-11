@@ -121,6 +121,15 @@ try:
     r, out = build(d)
     case("right_1 と right_2 に分けても通る", r.returncode == 0, r.stdout.strip() or r.stderr.strip())
 
+    # 6b. right_2 だけ 1.3 倍で描かれても、前半と後半の大きさがそろう
+    d = os.path.join(tmp, "split13"); os.makedirs(d); full_set(d)
+    os.remove(os.path.join(d, "right.png"))
+    draw_row(os.path.join(d, "right_1.png"), 4); draw_row(os.path.join(d, "right_2.png"), 4, scale=1.3)
+    r, out = build(d)
+    a1 = cell_box(out, "right", 0); a2 = cell_box(out, "right", 5)
+    q = (a2[1] - a2[0]) / (a1[1] - a1[0])
+    case("分けた 2 枚の大きさがそろう", r.returncode == 0 and 0.95 < q < 1.05, f"後半/前半 {q:.2f}")
+
     # 7. ジャンプの最高点は、着地より高い所に置かれる
     d = os.path.join(tmp, "jump"); os.makedirs(d); full_set(d, jumping={"jump": True})
     r, out = build(d)

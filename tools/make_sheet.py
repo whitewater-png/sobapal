@@ -101,11 +101,16 @@ def split_poses(path, n):
     lookup = np.zeros(count + 1, dtype=np.int32)          # 塊の番号 → 持ち主のポーズ（0 は捨てる）
     tiny = sizes[big[0] - 1] * 0.002                       # これより小さい点はゴミとして捨てる
     all_cx = ndimage.center_of_mass(solid, labels, range(1, count + 1))
+    dropped = 0
     for i in range(1, count + 1):
         if i in big:
             lookup[i] = i
         elif sizes[i - 1] >= tiny:
             lookup[i] = centers[int(np.searchsorted(cuts, all_cx[i - 1][1]))][1]
+        else:
+            dropped += 1
+    if dropped:
+        print(f"注意 {name}: ごく小さな点を {dropped} 個捨てました（汗の粒などが消えていないか見てください）")
     # 半透明の縁は、いちばん近い塊の持ち主に付ける
     _, (iy, ix) = ndimage.distance_transform_edt(labels == 0, return_indices=True)
     owner = lookup[labels[iy, ix]]
@@ -144,14 +149,14 @@ def load_row(folder, name, n):
         return None
     if n % len(parts):
         fail(f"{name}: {n} コマを {len(parts)} 枚に等分できません")
-    poses = []
+    poses, first_area = [], None
     for p in parts:
         got = split_poses(p, n // len(parts))
-        # 足もとの高さを、1 枚目にそろえる（別の画像なので基準が違う）
-        if poses:
-            shift = poses[0]["bottom"] - got[0]["bottom"]
-            for g in got:
-                g["bottom"] += shift
+        # 別の画像は AI が描く大きさも違うので、1 枚目の大きさに合わせる係数をポーズごとに持つ
+        area = float(np.median([g["area"] for g in got]))
+        first_area = first_area or area
+        for g in got:
+            g["scale"] = float(np.sqrt(first_area / area))
         poses += got
     return poses
 
@@ -196,14 +201,16 @@ def build(args):
         if not 0.75 <= raw <= 1.33:
             print(f"注意 {name}: ふだんの姿と大きさが {1 / raw:.2f} 倍ずれていたので {ratio:.2f} 倍にしました。"
                   "見た目がおかしければ、この本を描き直してください")
-        k = base_k * ratio
+        ks = [base_k * ratio * f.get("scale", 1.0) for f in poses]
         ground = max(f["bottom"] for f in poses)
-        lift = [(ground - f["bottom"]) * k if name == "jumping" else 0 for f in poses]
+        lift = [(ground - f["bottom"]) * k if name == "jumping" else 0 for f, k in zip(poses, ks)]
         # はみ出すなら、行全体を同じ率で縮める（コマごとに縮めると大きさがばらつく）
         fit = min([1.0] + [min(cw / (f["im"].shape[1] * k), (ch - feet) / (f["im"].shape[0] * k + l))
-                           for f, l in zip(poses, lift)])
-        k *= fit
+                           for f, k, l in zip(poses, ks, lift)])
+        if fit < 0.9:
+            print(f"注意 {name}: コマに収めるため {fit:.2f} 倍に縮めました（ふだんの姿より小さく見えるかもしれません）")
         for c, f in enumerate(poses):
+            k = ks[c] * fit
             tile = resize(f["im"], k)
             x = c * cw + round(cw / 2 - f["cx"] * k)
             x = min(max(x, c * cw), c * cw + cw - tile.width)
