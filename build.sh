@@ -19,11 +19,17 @@ codesign --force --sign - "$APP"           # 自分の Mac で使うための簡
 echo "OK $APP"
 
 if [ $INSTALL = 1 ]; then
-  pkill -x deskpet 2>/dev/null && sleep 1 || true
+  pkill -x deskpet 2>/dev/null || true
+  for _ in $(seq 50); do pgrep -x deskpet >/dev/null || break; sleep 0.2; done   # 古い方が終わるまで待つ（最大 10 秒）
+  if pgrep -x deskpet >/dev/null; then echo "NG 古い deskpet が終了しません。メニューから終了してから、もう一度実行してください"; exit 1; fi
   DEST="$HOME/Applications/deskpet.app"
   mkdir -p "$HOME/Applications"
   rm -rf "$DEST.new"; ditto "$APP" "$DEST.new"
-  rm -rf "$DEST"; mv "$DEST.new" "$DEST"     # 入れ替えるのは自分の deskpet.app だけ
+  # 入れ替えるのは自分の deskpet.app だけ。途中で失敗しても、古い方を残す順番にする
+  rm -rf "$DEST.old"
+  [ -e "$DEST" ] && mv "$DEST" "$DEST.old"
+  mv "$DEST.new" "$DEST"
+  rm -rf "$DEST.old"
   open "$DEST"
   echo "OK $DEST を起動しました"
 fi

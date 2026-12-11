@@ -207,6 +207,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     /// ログイン項目は .app から起動したときだけ扱える（裸の実行ファイルでは登録先がない）
     var inBundle: Bool { Bundle.main.bundleURL.pathExtension == "app" }
+    /// 登録するのは「入れた場所」の app だけ。build/ の app を登録すると、作り直したときに壊れる
+    var installed: Bool {
+        let dir = Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL.path
+        return inBundle && [NSHomeDirectory() + "/Applications", "/Applications"].contains(dir)
+    }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let args = Array(CommandLine.arguments.dropFirst())
@@ -258,7 +263,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         idleTimer = every(12) { [weak self] in self?.stroll() }   // ときどき歩く
 
         // ときどき話しかける（8〜15 分おき）。確認用に DESKPET_CHAT_SEC で間隔を縮められる
-        let test = ProcessInfo.processInfo.environment["DESKPET_CHAT_SEC"].flatMap(Double.init)
+        let test = ProcessInfo.processInfo.environment["DESKPET_CHAT_SEC"].flatMap(Double.init).map { max(1, $0) }
         let gap: () -> TimeInterval = { test ?? .random(in: 480...900) }
         nextChat = Date().addingTimeInterval(gap())
         chatTimer = every(min(test ?? 30, 30)) { [weak self] in
@@ -274,6 +279,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.button?.image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: "キャラ")
         item.menu = makeMenu()
     }
+
+    func applicationWillTerminate(_ n: Notification) { if panel != nil { savePosition() } }
 
     func fatal(_ message: String) -> Never {
         FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -313,14 +320,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         let chat = menu.addItem(withTitle: "ときどき話しかける", action: #selector(toggleChat), keyEquivalent: "")
         chat.target = self; chat.state = chatty ? .on : .off
-        let login = menu.addItem(withTitle: "ログイン時に起動", action: inBundle ? #selector(toggleLogin) : nil, keyEquivalent: "")
+        let login = menu.addItem(withTitle: "ログイン時に起動", action: installed ? #selector(toggleLogin) : nil, keyEquivalent: "")
         login.target = self
         switch inBundle ? SMAppService.mainApp.status : .notRegistered {
         case .enabled: login.state = .on
         case .requiresApproval: login.state = .mixed; login.toolTip = "システム設定の「ログイン項目」で許可してください"
         default: login.state = .off
         }
-        if !inBundle { login.toolTip = ".app から起動したときだけ使えます" }
+        if !installed { login.toolTip = "./build.sh install で入れた deskpet.app から起動したときだけ使えます" }
         menu.addItem(.separator())
         menu.addItem(withTitle: "終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }

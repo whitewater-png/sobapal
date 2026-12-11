@@ -11,7 +11,7 @@ final class BubbleView: NSView {
         label.font = .systemFont(ofSize: 13)
         label.textColor = .labelColor
         label.isSelectable = false
-        label.maximumNumberOfLines = 4
+        label.maximumNumberOfLines = 5
         label.lineBreakMode = .byWordWrapping
         addSubview(label)
     }

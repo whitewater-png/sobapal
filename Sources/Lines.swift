@@ -2,7 +2,7 @@
 import Foundation
 
 struct Lines {
-    static let maxLength = 80, maxPerKey = 200, maxFileSize = 256_000
+    static let maxLength = 60, maxPerKey = 200, maxFileSize = 256_000
     private var table: [String: [String]] = [:]
     private var last = ""
 
@@ -12,22 +12,27 @@ struct Lines {
               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
         for (key, value) in obj {
             guard let list = value as? [Any] else { continue }
-            let ok = list.compactMap { $0 as? String }.map(Self.clean).filter { !$0.isEmpty }
+            var seen = Set<String>()                    // 同じ台詞は 1 つにまとめる
+            let ok = list.compactMap { $0 as? String }.map(Self.clean).filter { !$0.isEmpty && seen.insert($0).inserted }
             table[key] = Array(ok.prefix(Self.maxPerKey))
         }
     }
 
-    /// 制御文字（改行を含む）を除き、長すぎる台詞は切る
+    /// 制御文字（改行・文字の向きを変える記号・ゼロ幅文字を含む）を除き、長すぎる台詞は切る
     static func clean(_ s: String) -> String {
-        let t = s.filter { ch in !ch.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) } }
+        // controlCharacters は Cc と Cf（書式文字）の両方を含む。絵文字をつなぐ ZWJ（U+200D）だけは残す
+        let t = s.filter { ch in
+            ch.unicodeScalars.count <= 8 &&               // 結合文字を大量に重ねた 1 文字は捨てる
+            !ch.unicodeScalars.contains { $0.value != 0x200D && CharacterSet.controlCharacters.contains($0) }
+        }
         return String(t.prefix(maxLength)).trimmingCharacters(in: .whitespaces)
     }
 
     /// 候補の中から 1 つ。直前と同じ台詞は続けない
     mutating func pick(_ keys: [String]) -> String? {
         let pool = keys.flatMap { table[$0] ?? [] }
-        guard var c = pool.randomElement() else { return nil }
-        if pool.count > 1 { while c == last { c = pool.randomElement()! } }
+        let fresh = pool.filter { $0 != last }           // 候補が同じ台詞だけでも止まらない（ループしない）
+        guard let c = (fresh.isEmpty ? pool : fresh).randomElement() else { return nil }
         last = c
         return c
     }
