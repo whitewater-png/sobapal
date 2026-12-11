@@ -6,8 +6,9 @@
 
 絵のフォルダに置くもの（背景は #FF00FF か #00FF00 の一色、または透明。png / webp / jpg）
   idle 6 コマ / right 8 / waving 4 / jumping 5 / failed 8 / waiting 6 / work 6 / review 6
-  left 8 は省略可（right を左右反転して作る）
-出力は 1 コマ 384×416（192×208 の 2 倍）、横 8 × 縦 9 行の透過 WebP。
+  8 コマの本は 2 枚に分けてよい：right_1.png と right_2.png に 4 コマずつ（左から順につなぐ）
+  left 8 は省略可（right を左右反転して作る）。base.png（元の絵）は置いてあっても使わない
+出力は 1 コマ 384×416（192×208 の 2 倍）、横 8 × 縦 9 行の透過 WebP（劣化なし）。
 """
 import argparse
 import os
@@ -23,6 +24,7 @@ ROWS = [("idle", 6), ("right", 8), ("left", 8), ("waving", 4), ("jumping", 5),
 CELL_W, CELL_H, SCALE = 192, 208, 2
 FEET_MARGIN = 6          # コマの下端から足もとまで（1 倍のときの px）
 BODY_HEIGHT = 0.80       # ふだんの立ち姿が、コマの高さのどれだけを占めるか
+LANCZOS = Image.Resampling.LANCZOS
 
 
 def fail(msg):
@@ -34,24 +36,41 @@ def load_rgba(path):
     im = np.asarray(Image.open(path).convert("RGBA"), dtype=np.float32) / 255
     if (im[..., 3] < 0.5).mean() > 0.2:
         return im
-    border = np.concatenate([im[0, :, :3], im[-1, :, :3], im[:, 0, :3], im[:, -1, :3]])
+    orig = im[..., :3].copy()
+    border = np.concatenate([orig[0], orig[-1], orig[:, 0], orig[:, -1]])
     key = np.median(border, axis=0)
-    rgb = im[..., :3]
-    if np.abs(key - [1, 0, 1]).max() < 0.3:        # マゼンタ：緑が少なく赤と青が多いほど背景
-        spill = np.minimum(rgb[..., 0], rgb[..., 2]) - rgb[..., 1]
-    elif np.abs(key - [0, 1, 0]).max() < 0.4:      # グリーン
-        spill = rgb[..., 1] - np.maximum(rgb[..., 0], rgb[..., 2])
-    else:
+    magenta = np.abs(key - [1, 0, 1]).max() < 0.3
+    if not magenta and np.abs(key - [0, 1, 0]).max() >= 0.4:
         fail(f"{os.path.basename(path)}: 背景がマゼンタ（#FF00FF）かグリーン（#00FF00）の一色になっていません")
-    key_spill = max(0.3, float(np.median(spill[0])))
+
+    def spill_of(c):    # 背景色らしさ（マゼンタなら「赤と青が多く緑が少ない」ほど大きい）
+        return (np.minimum(c[..., 0], c[..., 2]) - c[..., 1]) if magenta \
+            else (c[..., 1] - np.maximum(c[..., 0], c[..., 2]))
+
+    spill = spill_of(orig)
+    key_spill = max(0.3, float(spill_of(key[None])[0]))
     alpha = 1 - np.clip((spill / key_spill - 0.2) / 0.6, 0, 1)
-    # 縁に残った背景色を取る（半透明の所だけ、背景色の成分を差し引く）
+
+    # 背景は「外の縁からつながっている所」と「背景そのものの色の穴（腕と体のすき間など）」だけ。
+    # それ以外（ピンクや紫の服など、背景に似ているが体の内側にある色）は不透明に戻す
+    holes, n = ndimage.label(alpha < 0.5)
+    outside = np.unique(np.concatenate([holes[0], holes[-1], holes[:, 0], holes[:, -1]]))
+    ids = np.arange(1, n + 1)
+    mean = np.stack([ndimage.mean(orig[..., ch], holes, ids) for ch in range(3)], axis=1) if n else np.zeros((0, 3))
+    is_bg = np.zeros(n + 1, bool)
+    is_bg[ids] = np.abs(mean - key).max(axis=1) <= 0.2
+    is_bg[outside] = True
+    is_bg[0] = False
+    background = is_bg[holes]
+    near_bg = ndimage.binary_dilation(background, iterations=3)
+    alpha[~near_bg] = 1                       # 背景から 3px より内側は、すべて体
+
     a3 = alpha[..., None]
-    rgb = np.clip((rgb - (1 - a3) * key) / np.maximum(a3, 0.1), 0, 1)
-    edge = ndimage.binary_dilation(alpha < 0.5, iterations=3)
-    leftover = np.clip(np.minimum(rgb[..., 0], rgb[..., 2]) - rgb[..., 1] if key[0] > 0.5
-                       else rgb[..., 1] - np.maximum(rgb[..., 0], rgb[..., 2]), 0, 1) * edge
-    if key[0] > 0.5:
+    rgb = np.clip((orig - (1 - a3) * key) / np.maximum(a3, 0.1), 0, 1)
+    # 縁に残った背景色を取る（外の背景に近い所だけ）
+    edge = ndimage.binary_dilation(alpha < 0.5, iterations=3) & (alpha < 1)
+    leftover = np.clip(spill_of(rgb), 0, 1) * edge
+    if magenta:
         rgb[..., 0] -= leftover
         rgb[..., 2] -= leftover
     else:
@@ -61,26 +80,38 @@ def load_rgba(path):
 
 
 def split_poses(path, n):
-    """横に並んだポーズを、離れた塊ごとに n 個切り出す（左から順）"""
+    """横に並んだポーズを n 個切り出す（左から順）。離れた耳・しっぽは横位置で近いポーズに入れる"""
     im = load_rgba(path)
+    name = os.path.basename(path)
     solid = im[..., 3] > 0.4
     labels, count = ndimage.label(solid)
     if count == 0:
-        fail(f"{os.path.basename(path)}: 絵が見つかりません")
+        fail(f"{name}: 絵が見つかりません")
     sizes = ndimage.sum(solid, labels, range(1, count + 1))
     order = np.argsort(sizes)[::-1]
     big = [int(i) + 1 for i in order[:n]]
-    name = os.path.basename(path)
     if len(big) < n or sizes[big[-1] - 1] < sizes[big[0] - 1] * 0.3:
         fail(f"{name}: {n} コマ必要です。ポーズどうしがくっついていないか、数が合っているか見てください")
     if count > n and sizes[order[n]] > sizes[big[0] - 1] * 0.3:
         fail(f"{name}: {n} コマより多く見つかりました")
-    # 小さなかけら（髪の毛先など）は、いちばん近い大きな塊に入れる
-    dist, (iy, ix) = ndimage.distance_transform_edt(~np.isin(labels, big), return_indices=True)
-    owner = labels[iy, ix]
-    owner[dist > 8] = 0
+
+    # 各ポーズの横位置で列を区切り、ほかの塊（小さすぎるゴミは除く）を、重心の入る列のポーズに入れる
+    centers = sorted((ndimage.center_of_mass(labels == b)[1], b) for b in big)
+    cuts = [(centers[i][0] + centers[i + 1][0]) / 2 for i in range(n - 1)]
+    lookup = np.zeros(count + 1, dtype=np.int32)          # 塊の番号 → 持ち主のポーズ（0 は捨てる）
+    tiny = sizes[big[0] - 1] * 0.002                       # これより小さい点はゴミとして捨てる
+    all_cx = ndimage.center_of_mass(solid, labels, range(1, count + 1))
+    for i in range(1, count + 1):
+        if i in big:
+            lookup[i] = i
+        elif sizes[i - 1] >= tiny:
+            lookup[i] = centers[int(np.searchsorted(cuts, all_cx[i - 1][1]))][1]
+    # 半透明の縁は、いちばん近い塊の持ち主に付ける
+    _, (iy, ix) = ndimage.distance_transform_edt(labels == 0, return_indices=True)
+    owner = lookup[labels[iy, ix]]
+
     poses = []
-    for b in big:
+    for _, b in centers:
         mask = (owner == b) & (im[..., 3] > 0)
         ys, xs = np.where(mask)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
@@ -88,8 +119,41 @@ def split_poses(path, n):
             fail(f"{name}: 画像の端で切れているポーズがあります")
         crop = im[y0:y1, x0:x1].copy()
         crop[..., 3] *= mask[y0:y1, x0:x1]
-        poses.append({"im": crop, "x": xs.mean(), "bottom": y1, "area": float((crop[..., 3] > 0.5).sum())})
-    return sorted(poses, key=lambda p: p["x"])
+        a = crop[..., 3]
+        cx = float((np.arange(a.shape[1]) * a.sum(axis=0)).sum() / a.sum())   # 透明度で重みをつけた横の重心
+        poses.append({"im": crop, "bottom": y1, "cx": cx, "area": float((a > 0.5).sum())})
+    return poses
+
+
+def load_row(folder, name, n):
+    """name.png か、name_1.png・name_2.png… に分けた絵を読む"""
+    def find(stem):
+        for ext in ("png", "webp", "jpg", "jpeg"):
+            p = os.path.join(folder, f"{stem}.{ext}")
+            if os.path.exists(p):
+                return p
+        return None
+
+    whole = find(name)
+    if whole:
+        return split_poses(whole, n)
+    parts = []
+    while (p := find(f"{name}_{len(parts) + 1}")):
+        parts.append(p)
+    if not parts:
+        return None
+    if n % len(parts):
+        fail(f"{name}: {n} コマを {len(parts)} 枚に等分できません")
+    poses = []
+    for p in parts:
+        got = split_poses(p, n // len(parts))
+        # 足もとの高さを、1 枚目にそろえる（別の画像なので基準が違う）
+        if poses:
+            shift = poses[0]["bottom"] - got[0]["bottom"]
+            for g in got:
+                g["bottom"] += shift
+        poses += got
+    return poses
 
 
 def resize(rgba, k):
@@ -98,28 +162,20 @@ def resize(rgba, k):
     size = (max(1, round(w * k)), max(1, round(h * k)))
     pre = rgba.copy()
     pre[..., :3] *= pre[..., 3:]
-    ch = [np.asarray(Image.fromarray(pre[..., i]).resize(size, Image.Resampling.LANCZOS)) for i in range(4)]
-    out = np.dstack(ch)
+    out = np.dstack([np.asarray(Image.fromarray(pre[..., i]).resize(size, LANCZOS)) for i in range(4)])
     a = np.clip(out[..., 3], 0, 1)
     rgb = np.where(a[..., None] > 0.01, out[..., :3] / np.maximum(a[..., None], 0.01), 0)
     return Image.fromarray((np.clip(np.dstack([rgb, a]), 0, 1) * 255 + 0.5).astype(np.uint8))
 
 
 def build(args):
-    def find(name):
-        for ext in ("png", "webp", "jpg", "jpeg"):
-            p = os.path.join(args.dir, f"{name}.{ext}")
-            if os.path.exists(p):
-                return p
-        return None
-
     rows = {}
     for name, n in ROWS:
-        p = find(name)
-        if p:
-            rows[name] = split_poses(p, n)
+        got = load_row(args.dir, name, n)
+        if got:
+            rows[name] = got
         elif name == "left" and "right" in rows:
-            rows[name] = [dict(f, im=f["im"][:, ::-1]) for f in rows["right"]]
+            rows[name] = [dict(f, im=f["im"][:, ::-1], cx=f["im"].shape[1] - f["cx"]) for f in rows["right"]]
         else:
             fail(f"{name} の絵がありません（{args.dir}/{name}.png）")
 
@@ -127,33 +183,34 @@ def build(args):
     feet = FEET_MARGIN * SCALE
     idle_h = np.median([f["im"].shape[0] for f in rows["idle"]])
     idle_area = np.median([f["area"] for f in rows["idle"]])
-    base_k = ch * BODY_HEIGHT / idle_h
+    base_k = (ch - feet) * BODY_HEIGHT / idle_h
     sheet = Image.new("RGBA", (cw * 8, ch * len(ROWS)))
-    notes = []
     for r, (name, _) in enumerate(ROWS):
         poses = rows[name]
-        # AI は行ごとにキャラの大きさが少しずれるので、体の面積で ふだんの姿にそろえる（±25% まで）
-        ratio = np.sqrt(idle_area / np.median([f["area"] for f in poses]))
+        # AI はコマ数が少ない本ほどキャラを大きく描くので、体の面積で ふだんの姿にそろえる
+        raw = float(np.sqrt(idle_area / np.median([f["area"] for f in poses])))
+        ratio = raw
         if name in ("right", "left", "failed"):
-            ratio = 1.0 if abs(ratio - 1) < 0.25 else ratio   # 走る・落ち込むは姿勢で面積が変わるので弱めに
-        ratio = float(np.clip(ratio, 0.75, 1.25))
-        if abs(ratio - 1) > 0.15:
-            notes.append(f"{name}: 大きさを {ratio:.2f} 倍に直しました（ずれが大きいときは描き直しを）")
+            ratio = 1 + (raw - 1) * 0.5        # 走る・落ち込むは姿勢で面積が変わるので、補正を半分に
+        ratio = float(np.clip(ratio, 0.5, 2.0))
+        if not 0.75 <= raw <= 1.33:
+            print(f"注意 {name}: ふだんの姿と大きさが {1 / raw:.2f} 倍ずれていたので {ratio:.2f} 倍にしました。"
+                  "見た目がおかしければ、この本を描き直してください")
+        k = base_k * ratio
         ground = max(f["bottom"] for f in poses)
+        lift = [(ground - f["bottom"]) * k if name == "jumping" else 0 for f in poses]
+        # はみ出すなら、行全体を同じ率で縮める（コマごとに縮めると大きさがばらつく）
+        fit = min([1.0] + [min(cw / (f["im"].shape[1] * k), (ch - feet) / (f["im"].shape[0] * k + l))
+                           for f, l in zip(poses, lift)])
+        k *= fit
         for c, f in enumerate(poses):
-            k = base_k * ratio
             tile = resize(f["im"], k)
-            if tile.width > cw or tile.height > ch - feet:       # はみ出すなら収める
-                shrink = min(cw / tile.width, (ch - feet) / tile.height)
-                tile = resize(f["im"], k * shrink)
-            lift = round((ground - f["bottom"]) * k) if name == "jumping" else 0
-            x = c * cw + (cw - tile.width) // 2
-            y = r * ch + max(0, ch - feet - tile.height - lift)
+            x = c * cw + round(cw / 2 - f["cx"] * k)
+            x = min(max(x, c * cw), c * cw + cw - tile.width)
+            y = r * ch + max(0, round(ch - feet - tile.height - lift[c] * fit))
             sheet.paste(tile, (x, y))
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    sheet.save(args.out, "WEBP", quality=92, alpha_quality=100, method=6)
-    for n in notes:
-        print("注意", n)
+    sheet.save(args.out, "WEBP", lossless=True, method=6)
     check(args.out)
 
 
@@ -176,7 +233,7 @@ def check(path):
                 bad.append(f"{name} は {n} コマまでです")
     if bad:
         fail("\n   ".join(bad))
-    print(f"OK {path} {im.width}×{im.height}")
+    print(f"OK {path} {im.width}×{im.height} {os.path.getsize(path) // 1024}KB")
 
 
 def preview(path, out):
@@ -185,14 +242,14 @@ def preview(path, out):
     for bg, label in (((40, 40, 40), "dark"), ((235, 235, 235), "light")):
         s = Image.new("RGBA", im.size, bg + (255,))
         s.alpha_composite(im)
-        s.convert("RGB").resize((im.width // 3, im.height // 3), Image.Resampling.LANCZOS).save(f"{out}/sheet_{label}.png")
+        s.convert("RGB").resize((im.width // 3, im.height // 3), LANCZOS).save(f"{out}/sheet_{label}.png")
     w, h = im.width // 8, im.height // len(ROWS)
     for r, (name, n) in enumerate(ROWS):
         frames = []
         for c in range(n):
             f = Image.new("RGBA", (w, h), (40, 40, 40, 255))
             f.alpha_composite(im.crop((c * w, r * h, (c + 1) * w, (r + 1) * h)))
-            frames.append(f.convert("RGB").resize((w // 2, h // 2), Image.Resampling.LANCZOS))
+            frames.append(f.convert("RGB").resize((w // 2, h // 2), LANCZOS))
         frames[0].save(f"{out}/{name}.gif", save_all=True, append_images=frames[1:], duration=140, loop=0)
     print("書き出しました:", out)
 
