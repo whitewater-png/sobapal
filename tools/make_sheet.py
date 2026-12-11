@@ -108,12 +108,14 @@ def split_poses(path, n):
         elif sizes[i - 1] >= tiny:
             lookup[i] = centers[int(np.searchsorted(cuts, all_cx[i - 1][1]))][1]
         else:
-            dropped += 1
+            dropped += sizes[i - 1] >= 30          # 数 px のノイズは数えない（AI の背景にはよくある）
     if dropped:
         print(f"注意 {name}: ごく小さな点を {dropped} 個捨てました（汗の粒などが消えていないか見てください）")
     # 半透明の縁は、いちばん近い塊の持ち主に付ける
-    _, (iy, ix) = ndimage.distance_transform_edt(labels == 0, return_indices=True)
+    # ただし塊から 6px より遠い薄いもや（背景のむら・ノイズ）は捨てる。拾うと切り出しが画像の端まで広がる
+    dist, (iy, ix) = ndimage.distance_transform_edt(labels == 0, return_indices=True)
     owner = lookup[labels[iy, ix]]
+    owner[dist > 6] = 0
 
     poses = []
     for _, b in centers:
@@ -194,9 +196,10 @@ def build(args):
         poses = rows[name]
         # AI はコマ数が少ない本ほどキャラを大きく描くので、体の面積で ふだんの姿にそろえる
         raw = float(np.sqrt(idle_area / np.median([f["area"] for f in poses])))
-        ratio = raw
         if name in ("right", "left", "failed"):
-            ratio = 1 + (raw - 1) * 0.5        # 走る・落ち込むは姿勢で面積が変わるので、補正を半分に
+            # 横向き・うつむきは姿勢で面積が大きく変わるので、面積ではなく背の高さでそろえる
+            raw = float(idle_h / np.median([f["im"].shape[0] * f.get("scale", 1.0) for f in poses]))
+        ratio = raw
         ratio = float(np.clip(ratio, 0.5, 2.0))
         if not 0.75 <= raw <= 1.33:
             print(f"注意 {name}: ふだんの姿と大きさが {1 / raw:.2f} 倍ずれていたので {ratio:.2f} 倍にしました。"

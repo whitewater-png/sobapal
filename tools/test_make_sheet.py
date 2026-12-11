@@ -136,6 +136,19 @@ try:
     top = cell_box(out, "jumping", 2); land = cell_box(out, "jumping", 0)
     case("ジャンプが持ち上がる", r.returncode == 0 and land[1] - top[1] > 30, f"足もとの差 {land[1] - top[1]}px")
 
+    # 8b. 背景に薄いむら・ノイズがあっても、切り出しが画像の端まで広がらない（ChatGPT の実画像で起きた）
+    d = os.path.join(tmp, "noise"); os.makedirs(d)
+    draw_row(os.path.join(d, "n.png"), 4)
+    arr = np.asarray(Image.open(os.path.join(d, "n.png"))).astype(np.int16)
+    rng = np.random.default_rng(0)
+    arr[..., 1] += rng.integers(0, 70, arr.shape[:2]).astype(np.int16)   # 緑を足して「やや背景らしくない」もやを作る
+    Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(os.path.join(d, "n.png"))
+    try:
+        got = ms.split_poses(os.path.join(d, "n.png"), 4)
+        case("背景ノイズがあっても切り出せる", len(got) == 4)
+    except SystemExit as e:
+        case("背景ノイズがあっても切り出せる", False, str(e))
+
     # 8. 端で切れた絵は NG になる
     d = os.path.join(tmp, "cut"); os.makedirs(d); full_set(d)
     p = os.path.join(d, "waving.png"); im = Image.open(p); im.crop((0, 0, im.width - 100, im.height)).save(p)
