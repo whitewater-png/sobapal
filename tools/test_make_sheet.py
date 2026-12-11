@@ -140,8 +140,9 @@ try:
     d = os.path.join(tmp, "noise"); os.makedirs(d)
     draw_row(os.path.join(d, "n.png"), 4)
     arr = np.asarray(Image.open(os.path.join(d, "n.png"))).astype(np.int16)
-    rng = np.random.default_rng(0)
-    arr[..., 1] += rng.integers(0, 70, arr.shape[:2]).astype(np.int16)   # 緑を足して「やや背景らしくない」もやを作る
+    # 実画像で見つかったもの：角の暗いマゼンタ 1 点と、足もとの薄い線（床の影のなごり）
+    arr[0, -1] = (188, 5, 203)
+    arr[480, 20:120] = (192, 9, 180)
     Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(os.path.join(d, "n.png"))
     try:
         got = ms.split_poses(os.path.join(d, "n.png"), 4)
