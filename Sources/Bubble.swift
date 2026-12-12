@@ -17,13 +17,60 @@ final class BubbleView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// 文字に合わせた大きさを返し、中身を並べ直す
-    func layout(_ text: String) -> CGSize {
+    private var full = ""
+    private var typer: Timer?
+    /// 文字に合わせた大きさを返し、中身を並べ直す。typing なら 1 文字ずつ見せる（大きさと折り返しは最初から全文で決める）
+    func layout(_ text: String, typing: Bool = false) -> CGSize {
+        typer?.invalidate(); typer = nil
+        full = text
         label.stringValue = text
         let fit = label.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: Self.maxWidth, height: 400))
         let w = min(Self.maxWidth, ceil(fit.width)), h = ceil(fit.height)
         label.frame = NSRect(x: Self.pad, y: Self.tail + Self.pad, width: w, height: h)
+        if typing && text.count > 1 { startTyping() }
         return CGSize(width: w + Self.pad * 2, height: h + Self.pad * 2 + Self.tail)
+    }
+
+    /// まだ出していない文字は透明にして置いておく（折り返しの位置が途中で変わらない）
+    private func reveal(_ n: Int) {
+        let shown = String(full.prefix(n)), rest = String(full.dropFirst(n))
+        let a = NSMutableAttributedString(string: shown, attributes: [.font: label.font!, .foregroundColor: NSColor.labelColor])
+        a.append(NSAttributedString(string: rest, attributes: [.font: label.font!, .foregroundColor: NSColor.clear]))
+        label.attributedStringValue = a
+    }
+
+    private func startTyping() {
+        let total = full.count
+        let per = min(0.035, 1.2 / Double(total))          // 長い文でも 1.2 秒で出し切る
+        var n = 0
+        reveal(0)
+        let t = Timer(timeInterval: per, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            n += 1
+            if n >= total { t.invalidate(); self.typer = nil; self.label.stringValue = self.full; return }
+            self.reveal(n)
+        }
+        RunLoop.main.add(t, forMode: .common)
+        typer = t
+    }
+
+    /// しっぽの所を支点に、小さく出てきて少し行き過ぎて戻る
+    func pop() {
+        wantsLayer = true
+        guard let layer else { return }
+        let cx = min(max(tailX, 0), bounds.width), cy: CGFloat = 0
+        func around(_ k: CGFloat) -> CATransform3D {
+            CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-cx, -cy, 0),
+                                                    CATransform3DMakeScale(k, k, 1)),
+                                CATransform3DMakeTranslation(cx, cy, 0))
+        }
+        let a = CAKeyframeAnimation(keyPath: "transform")
+        a.values = [around(0.82), around(1.04), around(0.99), around(1)].map { NSValue(caTransform3D: $0) }
+        a.keyTimes = [0, 0.55, 0.8, 1]
+        a.duration = 0.26
+        a.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut),
+                             CAMediaTimingFunction(name: .easeInEaseOut)]
+        layer.add(a, forKey: "pop")
     }
 
     override func draw(_ dirty: NSRect) {
@@ -50,6 +97,9 @@ final class BubblePanel: NSPanel {
     /// この時刻までは、ほかの吹き出しで上書きしない（メモの知らせなど、消えると困るもの）
     private(set) var lockedUntil = Date.distantPast
     var locked: Bool { Date() < lockedUntil }
+    /// 上書き禁止で出している文と、残りの秒数（邪魔しないモードが消すときに預かり直すため）
+    private(set) var lockedText: String?
+    var lockedRemaining: TimeInterval { max(0, lockedUntil.timeIntervalSinceNow) }
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -67,15 +117,20 @@ final class BubblePanel: NSPanel {
     /// hold: 出しておく秒数。省略時は文字数から決める（最長 9 秒）
     func say(_ text: String, near pet: NSRect, hold: TimeInterval? = nil, lock: Bool = false) {
         if locked && !lock { return }
+        var text = text
+        if locked, lock, let old = lockedText, old != text { text = text + "\n" + old }   // 前の知らせ（メモなど）を消さない
         hideWork?.cancel()
-        setContentSize(bubble.layout(text))
+        let fresh = !isVisible || alphaValue < 0.5
+        setContentSize(bubble.layout(text, typing: true))
         bubble.needsDisplay = true
         follow(pet, force: true)
         if !isVisible { alphaValue = 0 }
         orderFrontRegardless()
+        if fresh { bubble.pop() }
         NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = 1 }
         let shown = hold ?? min(9, 3 + Double(text.count) * 0.12)
         lockedUntil = lock ? Date().addingTimeInterval(shown) : .distantPast
+        lockedText = lock ? text : nil
         let work = DispatchWorkItem { [weak self] in self?.hide() }
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + shown, execute: work)
@@ -84,6 +139,7 @@ final class BubblePanel: NSPanel {
     func hide() {
         hideWork?.cancel()
         lockedUntil = .distantPast
+        lockedText = nil
         guard isVisible else { return }
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; animator().alphaValue = 0 },
                                             completionHandler: { [weak self] in

@@ -163,7 +163,7 @@ final class Chat: NSObject, NSTextFieldDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(lostKey), name: NSWindow.didResignKeyNotification, object: p)
 
         // キャラの頭の上。画面からはみ出さないよう収める
-        let cf = app.panel.frame
+        let cf = app.petFrame
         let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: cf.midX, y: cf.midY)) } ?? NSScreen.main
         var origin = CGPoint(x: cf.midX - w / 2, y: cf.maxY + 6)
         if let v = screen?.visibleFrame {

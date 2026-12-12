@@ -1,6 +1,6 @@
-// デスクトップキャラの試作（Swift + SpriteKit・1ファイル）
+// デスクトップキャラ（Swift + SpriteKit）
 // 使い方: ./build.sh で build/deskpet.app を作る（README 参照）
-// シートは 8 列 × 9 行か 11 行（1 コマ 192×208 またはその 2 倍）。ChatGPT Pets / TONARI と同じ並び
+// シートは 8 列（またはコマ補間つきの 16 列）× 9 行か 11 行（1 コマ 192×208 またはその 2 倍）。ChatGPT Pets / TONARI と同じ並び
 import AppKit
 import ServiceManagement
 import SpriteKit
@@ -9,41 +9,60 @@ let petHeight: CGFloat = 150                       // 画面上の高さ（pt）
 
 // MARK: - アニメシート
 struct Sheet {
-    static let cols = 8, cellW = 192.0, cellH = 208.0
+    static let cellW = 192.0, cellH = 208.0
+    let cols: Int                                  // 8、またはコマ補間つきの 16（元のコマ c は 2c 列目、2c+1 列目はその次とのあいだ）
     let rows: Int                                  // 9 行、または視線つきの 11 行（10・11 行目は 16 方向を見る絵）
     let width: Int, height: Int
     let alpha: [UInt8]                             // クリック判定用。y=0 が画像の上端
     let frames: [[SKTexture]]                      // [行][コマ]。毎コマ作り直さないよう先に切り出す
+    let footGap: [[CGFloat]]                       // [行][コマ] 足もと（絵のいちばん下）から枠の下端まで。枠の高さに対する割合
 
     /// 表示する大きさまで縮めて持つ（2 倍シートを原寸で持つと数十 MB になる）
     init?(url: URL, pointHeight: CGFloat, backingScale: CGFloat) {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
               let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         // 大きさを先に確かめる（信頼できないファイルで巨大な確保や行のずれを起こさない）
-        let s = Double(img.width) / (Self.cellW * Double(Self.cols))
-        let n = Double(img.height) / (Self.cellH * s)
-        guard s == 1 || s == 2, n == 9 || n == 11 else { return nil }
-        rows = Int(n)
+        var shape: (cols: Int, rows: Int)?
+        for c in [8, 16] {
+            let s = Double(img.width) / (Self.cellW * Double(c))
+            let n = Double(img.height) / (Self.cellH * s)
+            if (s == 1 || s == 2) && (n == 9 || n == 11) { shape = (c, Int(n)); break }
+        }
+        guard let shape else { return nil }
+        cols = shape.cols; rows = shape.rows
 
         let cellH = Int((pointHeight * backingScale).rounded())
         let cellW = Int((Double(cellH) * Self.cellW / Self.cellH).rounded())
-        width = cellW * Self.cols; height = cellH * rows
+        width = cellW * cols; height = cellH * rows
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.interpolationQuality = .high
         ctx.draw(img, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let small = ctx.makeImage() else { return nil }
-        alpha = alphaMap(small)
+        let a = alphaMap(small)
+        alpha = a
 
         let tex = SKTexture(cgImage: small)
-        let w = 1.0 / Double(Self.cols), h = 1.0 / Double(rows)
+        let w = 1.0 / Double(cols), h = 1.0 / Double(rows)
+        let cs = cols, rs = rows, W = width
         // SpriteKit のテクスチャ座標は左下が原点。上から r 行目を下から数え直す
-        frames = (0..<rows).map { r in
-            (0..<Self.cols).map { c in
+        frames = (0..<rs).map { r in
+            (0..<cs).map { c in
                 let t = SKTexture(rect: CGRect(x: Double(c) * w, y: 1 - Double(r + 1) * h, width: w, height: h), in: tex)
                 t.filteringMode = .linear
                 return t
+            }
+        }
+        // 足もとの高さ：コマの下端から上へ、不透明な画素が出てくる行を探す
+        footGap = (0..<rs).map { r in
+            (0..<cs).map { c in
+                for k in 0..<cellH {
+                    let y = (r + 1) * cellH - 1 - k
+                    let row = y * W + c * cellW
+                    if (0..<cellW).contains(where: { a[row + $0] > 40 }) { return CGFloat(k) / CGFloat(cellH) }
+                }
+                return 0
             }
         }
     }
@@ -51,7 +70,7 @@ struct Sheet {
     /// そのコマのその位置が不透明か（u, v は 0〜1、左上原点）
     func opaque(row r: Int, col c: Int, u: Double, v: Double) -> Bool {
         guard (0..<1).contains(u), (0..<1).contains(v) else { return false }
-        let x = Int((Double(c) + u) * Double(width) / Double(Self.cols))
+        let x = Int((Double(c) + u) * Double(width) / Double(cols))
         let y = Int((Double(r) + v) * Double(height) / Double(rows))
         guard x < width, y < height else { return false }
         return alpha[y * width + x] > 40
@@ -85,12 +104,19 @@ enum Motion: CaseIterable {
         }
     }
     var walking: Bool { self == .right || self == .left }
+    /// 常態の動き（呼吸のゆらぎ・コマの長さのゆらぎを入れる）
+    var calm: Bool { self == .idle || self == .waiting || self == .work || self == .review }
 }
 
 // MARK: - キャラ
 final class PetScene: SKScene {
-    let sheet: Sheet
+    private(set) var sheet: Sheet
+    let petSize: CGSize
+    let pet = SKNode()                             // キャラ一式。足もと中央が原点（App が置き場所を決める）
     let body = SKSpriteNode()
+    private let ghost = SKSpriteNode()             // 動きの切り替えで前の絵を少しだけ重ねる
+    let shadow: SKShapeNode
+    private let zzz = SKLabelNode(text: "z")
     private(set) var motion = Motion.idle
     private(set) var col = 0
     /// 何もしていないときに戻る動き（Claude Code が作業中なら work など。App.updateRest が決める）
@@ -99,46 +125,98 @@ final class PetScene: SKScene {
     private var shown = (row: 0, col: 0)           // いま貼っている絵（クリック判定はこれで見る）
     /// 視線（0=真上から時計回りに 16 方向）。11 行シートの idle のときだけ 10・11 行目の絵に差し替える
     var gaze: Int? { didSet { if gaze != oldValue { show(motion, col) } } }
+    /// 地面からの高さ（跳んでいる・落ちている間）。影を小さく薄くする
+    var airHeight: CGFloat = 0 { didSet { if airHeight != oldValue { updateShadow() } } }
+    /// 歩きのコマ送りの速さ（移動の速さに合わせて、足が滑って見えないようにする）
+    var walkRate: CGFloat = 1 { didSet { if motion.walking { body.action(forKey: "anim")?.speed = walkRate } } }
+    private(set) var sleeping = false
+    var shadowOn = true { didSet { updateShadow() } }
+    var onFrame: ((TimeInterval) -> Void)?
 
     init(sheet: Sheet, size: CGSize) {
         self.sheet = sheet
+        petSize = size
+        shadow = SKShapeNode(ellipseOf: CGSize(width: size.width * 0.5, height: 9))
         super.init(size: size)
         backgroundColor = .clear
         scaleMode = .resizeFill
-        body.anchorPoint = CGPoint(x: 0.5, y: 0)      // 足もとを支点に（つぶす演出が自然になる）
-        body.position = CGPoint(x: size.width / 2, y: 0)
-        body.size = size
+        anchorPoint = .zero
+        pet.position = CGPoint(x: size.width / 2, y: 0)
+        addChild(pet)
+        shadow.fillColor = .black; shadow.strokeColor = .clear; shadow.zPosition = -1
+        pet.addChild(shadow)
+        for s in [body, ghost] {
+            s.anchorPoint = CGPoint(x: 0.5, y: 0)      // 足もとを支点に（つぶす演出が自然になる）
+            s.size = size
+            pet.addChild(s)
+        }
+        ghost.zPosition = 1; ghost.alpha = 0
         body.texture = sheet.frames[0][0]
-        addChild(body)
+        zzz.fontName = "HelveticaNeue-Bold"; zzz.fontSize = 18; zzz.fontColor = .systemBlue
+        zzz.position = CGPoint(x: size.width * 0.28, y: size.height * 0.78); zzz.alpha = 0; zzz.zPosition = 2
+        pet.addChild(zzz)
         play(.idle)
+        updateShadow()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// 絵を差し替える（キャラの切り替え）。大きさは同じ
+    func replaceSheet(_ s: Sheet) {
+        sheet = s
+        col = 0; shown = (0, 0)                    // 列の数が違うシートでも、古い列番号を使わない
+        gaze = nil
+        body.zRotation = 0                         // 9 行シートの「かたむけ」を残さない
+        play(oneShot || motion.calm ? rest : motion)
+    }
+
+    /// 元のコマ番号と長さ → このシートの列と長さ（16 列なら、あいだのコマを半分ずつ挟む）
+    private func steps(_ m: Motion) -> [(col: Int, dur: Double)] {
+        let f = m.frames
+        if sheet.cols == 16 { return f.enumerated().flatMap { [(2 * $0.offset, $0.element / 2), (2 * $0.offset + 1, $0.element / 2)] } }
+        return f.enumerated().map { ($0.offset, $0.element) }
+    }
 
     /// コマごとに長さが違うので animate(with:) ではなく「貼る→待つ」を並べる
     func play(_ m: Motion, loops: Int = 0, then: Motion? = nil) {
         let changed = m != motion
+        if sleeping { setSleeping(false, replay: false) }
+        if changed, let t = body.texture {             // 前の絵を一瞬重ねて、パッと切り替わらないようにする
+            ghost.texture = t
+            ghost.xScale = body.xScale; ghost.yScale = body.yScale; ghost.zRotation = body.zRotation
+            ghost.removeAllActions(); ghost.alpha = 0.9
+            ghost.run(.fadeOut(withDuration: 0.09))
+        }
         motion = m
         oneShot = loops > 0
         body.removeAction(forKey: "anim")
-        let steps = m.frames.enumerated().flatMap { (c, d) -> [SKAction] in
-            [.run { [weak self] in self?.show(m, c) }, .wait(forDuration: d)]
+        // 常態の動きはコマの長さを少しゆらす（同じループの繰り返しに見えないように）
+        let jitter = m.calm && loops == 0
+        let seq = steps(m).flatMap { (c, d) -> [SKAction] in
+            [.run { [weak self] in self?.show(m, c) },
+             jitter ? .wait(forDuration: d, withRange: d * 0.35) : .wait(forDuration: d)]
         }
-        let once = SKAction.sequence(steps)
+        let once = SKAction.sequence(seq)
+        let action: SKAction
         if loops > 0 {
-            body.run(.sequence([.repeat(once, count: loops), .run { [weak self] in
+            action = .sequence([.repeat(once, count: loops), .run { [weak self] in
                 guard let self else { return }
                 self.play(then ?? self.rest)
-            }]), withKey: "anim")
+            }])
         } else {
-            body.run(.repeatForever(once), withKey: "anim")
+            action = .repeatForever(once)
         }
+        body.run(action, withKey: "anim")
+        if m.walking { body.action(forKey: "anim")?.speed = walkRate }
         if changed { squash() }
     }
 
     private func show(_ m: Motion, _ c: Int) {
         col = c
-        if m == .idle, let g = gaze, sheet.rows >= 11 { shown = (9 + g / 8, g % 8) } else { shown = (m.row, c) }
+        if m == .idle, let g = gaze, sheet.rows >= 11 {
+            shown = (9 + g / 8, (g % 8) * (sheet.cols / 8))
+        } else { shown = (m.row, c) }
         body.texture = sheet.frames[shown.row][shown.col]
+        updateShadow()
     }
 
     /// 戻り先の動きを変える。いま戻り先を見せているときだけ、すぐ切り替える（手を振っている途中などは邪魔しない）
@@ -146,7 +224,31 @@ final class PetScene: SKScene {
         guard m != rest else { return }
         let showingRest = motion == rest && !oneShot
         rest = m
-        if showingRest { play(m) }
+        if showingRest && !sleeping { play(m) }
+    }
+
+    /// 眠る（まばたきのコマで止め、ゆっくり呼吸して z を浮かべる）。play を呼ぶと自然に起きる
+    func setSleeping(_ on: Bool, replay: Bool = true) {
+        guard on != sleeping else { return }
+        sleeping = on
+        zzz.removeAllActions()
+        if on {
+            body.removeAction(forKey: "anim")
+            let blink = min(3, Motion.idle.frames.count - 1) * (sheet.cols / 8)
+            motion = .idle; oneShot = false
+            shown = (Motion.idle.row, blink); col = blink
+            body.texture = sheet.frames[shown.row][blink]
+            let base = zzz.position
+            zzz.run(.repeatForever(.sequence([
+                .group([.fadeAlpha(to: 0.9, duration: 0.4), .moveBy(x: 6, y: 10, duration: 0.4)]),
+                .group([.fadeAlpha(to: 0, duration: 1.4), .moveBy(x: 10, y: 18, duration: 1.4)]),
+                .run { [weak self] in self?.zzz.position = base },
+                .wait(forDuration: 0.6),
+            ])))
+        } else {
+            zzz.alpha = 0
+            if replay { play(rest) }
+        }
     }
 
     func squash(_ k: CGFloat = 0.07) {
@@ -157,13 +259,32 @@ final class PetScene: SKScene {
         ]), withKey: "squash")
     }
 
-    /// 窓の中の点（左下原点）が、いま表示中の絵の上か（つぶす演出の数 % のずれは無視）
+    /// 影：足が地面から離れるほど小さく薄く（跳ねの弧が読み取りやすくなる）
+    private func updateShadow() {
+        // 地面は idle の最初のコマの足もと。そこから足がどれだけ浮いているか
+        let base = sheet.footGap[Motion.idle.row][0] * petSize.height
+        let lift = max(0, sheet.footGap[shown.row][shown.col] * petSize.height - base) + max(0, airHeight)
+        let k = max(0, 1 - lift / 110)
+        shadow.position = CGPoint(x: 0, y: base + 2 - max(0, airHeight))
+        shadow.setScale(0.55 + 0.45 * k)
+        shadow.alpha = shadowOn ? 0.17 * k : 0
+    }
+
+    /// 呼吸（常態のときだけ縦にごくわずか伸び縮み）。毎フレーム SKView から呼ばれる
+    override func update(_ t: TimeInterval) {
+        onFrame?(t)
+        let amp: CGFloat = sleeping ? 0.018 : (motion.calm ? 0.007 : 0)
+        let period = sleeping ? 4.6 : 3.4
+        pet.yScale = 1 + amp * CGFloat(sin(t * 2 * .pi / period))
+    }
+
+    /// キャラの左下を原点にした点が、いま表示中の絵の上か（つぶす演出の数 % のずれは無視）
     func hits(_ p: CGPoint) -> Bool {
-        sheet.opaque(row: shown.row, col: shown.col, u: p.x / size.width, v: 1 - p.y / size.height)
+        sheet.opaque(row: shown.row, col: shown.col, u: p.x / petSize.width, v: 1 - p.y / petSize.height)
     }
 }
 
-// MARK: - 窓（キャラの大きさだけの透明パネル。歩くときは窓ごと動かす）
+// MARK: - 窓（ふだんはキャラの大きさだけの透明パネル。「なめらか」モードでは画面全体を覆い、中でキャラだけ動かす）
 final class PetPanel: NSPanel {
     init(size: CGSize) {
         super.init(contentRect: CGRect(origin: .zero, size: size),
@@ -176,34 +297,81 @@ final class PetPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
     }
     override var canBecomeKey: Bool { false }       // 前のアプリからフォーカスを奪わない
+    override func constrainFrameRect(_ r: NSRect, to s: NSScreen?) -> NSRect { r }   // メニューバーの下へ押し戻さない
 }
 
 final class PetView: SKView {
     var onDragStart: (() -> Void)?
     var onDragEnd: (() -> Void)?
     var onClick: (() -> Void)?
+    var onMove: ((CGPoint) -> Void)?               // つかんで動かした先（キャラの左下・画面座標）
+    var originNow: (() -> CGPoint)?                // いまのキャラの左下（画面座標）
+    var onDrop: (([URL]) -> Void)?
     var menuProvider: (() -> NSMenu)?
     private(set) var dragging = false
-    private var grab: CGPoint?, start: CGPoint = .zero
+    private(set) var pressed = false               // このキャラを押している間（クリック透過を切り替えない）
+    private var grab = CGPoint.zero, start: CGPoint = .zero
 
     override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }   // 非アクティブでも最初のクリックを受ける
-    override func mouseDown(with e: NSEvent) { grab = e.locationInWindow; start = NSEvent.mouseLocation; dragging = false }
+    override func mouseDown(with e: NSEvent) {
+        let m = NSEvent.mouseLocation, o = originNow?() ?? .zero
+        grab = CGPoint(x: m.x - o.x, y: m.y - o.y); start = m; dragging = false; pressed = true
+    }
     override func mouseDragged(with e: NSEvent) {
-        guard let g = grab, let w = window else { return }
+        guard pressed else { return }
         let m = NSEvent.mouseLocation
         if !dragging {
             guard hypot(m.x - start.x, m.y - start.y) > 4 else { return }   // 手ぶれはクリックとして扱う
             dragging = true; onDragStart?()
         }
-        w.setFrameOrigin(CGPoint(x: m.x - g.x, y: m.y - g.y))
+        onMove?(CGPoint(x: m.x - grab.x, y: m.y - grab.y))
     }
     override func mouseUp(with e: NSEvent) {
-        grab = nil
-        if dragging { dragging = false; onDragEnd?() } else { onClick?() }
+        let was = pressed
+        pressed = false
+        if dragging { dragging = false; onDragEnd?() } else if was { onClick?() }
+    }
+    /// mouseUp が届かなかったとき（ほかの窓に取られたなど）に、押している扱いを解く
+    func releaseIfUp() {
+        guard pressed, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        pressed = false
+        if dragging { dragging = false; onDragEnd?() }        // ドラッグの終わりも取りこぼしていたら、ここで放したことにする
     }
     override func rightMouseDown(with e: NSEvent) {
         if let m = menuProvider?() { NSMenu.popUpContextMenu(m, with: e, for: self) }
     }
+
+    // ファイルをキャラに落とす
+    private func urls(_ s: NSDraggingInfo) -> [URL] {
+        (s.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                          options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+    }
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { urls(s).isEmpty ? [] : .copy }
+    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { urls(s).isEmpty ? [] : .copy }
+    override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
+        let u = urls(s)
+        guard !u.isEmpty else { return false }
+        DispatchQueue.main.async { [weak self] in self?.onDrop?(u) }   // ドラッグ元を待たせない（メニューは入れ子のループになる）
+        return true
+    }
+}
+
+/// 毎フレームの処理で進める動き（散歩・跳ぶ・落ちる）。p は 0〜1
+struct Tween {
+    var t0: TimeInterval?
+    let dur: Double
+    let step: (Double) -> Void
+    let done: (() -> Void)?
+}
+
+/// 台形の速さ（加速 ta 秒 → 一定 → 減速 ta 秒）で距離 d を進むときの、時刻 t の位置と速さ
+func trapezoid(t: Double, d: Double, vmax: Double, ta: Double) -> (s: Double, v: Double) {
+    let T = d / vmax + ta, a = vmax / ta
+    if t <= 0 { return (0, 0) }
+    if t >= T { return (d, 0) }
+    if t < ta { return (0.5 * a * t * t, a * t) }
+    if t > T - ta { let r = T - t; return (d - 0.5 * a * r * r, a * r) }
+    return (0.5 * a * ta * ta + vmax * (t - ta), vmax)
 }
 
 // MARK: - アプリ
@@ -213,13 +381,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var scene: PetScene!
     let bubble = BubblePanel()
     var lines = Lines(url: nil)
-    var hitTimer: Timer?
     var idleTimer: Timer?
     var chatTimer: Timer?
-    var strollTimer: Timer?
     var nextChat = Date()
     var item: NSStatusItem!
     let defaults = UserDefaults.standard
+    var petSize = CGSize(width: (petHeight * 192 / 208).rounded(), height: petHeight)
+    private var petOriginStore = CGPoint.zero      // 「なめらか」モードでのキャラの左下（画面座標）
+    private var tweens: [String: Tween] = [:]
+    private var frameHooks: [String: (TimeInterval) -> Void] = [:]
+    private var lastFrameTime: TimeInterval?
+    private(set) var frameCount = 0                // 確認用：描いたフレームの数
     // 追加機能（それぞれ別ファイル）。App を弱参照で持ち、App の口（speak・line・every・updateRest など）だけを使う
     lazy var signals = SignalCenter(app: self)     // Signals.swift  Claude Code・見張りコマンドからの合図
     lazy var pomodoro = Pomodoro(app: self)        // Pomodoro.swift
@@ -227,16 +399,27 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var perch = Perch(app: self)              // Perch.swift    窓のふちに乗る
     lazy var memos = MemoBox(app: self)            // Memo.swift     メモを預ける
     lazy var chat = Chat(app: self)                // Chat.swift     ローカル LLM と会話
+    lazy var quiet = QuietMode(app: self)          // Quiet.swift    画面共有・フルスクリーン・集中モード中は黙る
+    lazy var away = AwayWatch(app: self)           // Away.swift     離席したら眠る・戻ったらおかえり
+    lazy var drop = DropBox(app: self)             // Drop.swift     ファイルをキャラに落とす
+    lazy var autoWatch = AutoWatch(app: self)      // AutoWatch.swift 重い処理を自動で見張る
+    lazy var stats = DailyStats(app: self)         // Stats.swift    今日の記録
+    lazy var calendar = CalendarWatch(app: self)   // CalendarWatch.swift 次の予定
+    lazy var shelf = CharacterShelf(app: self)     // Characters.swift キャラの切り替え
     var gazeFar = true, gazeNoticeAt = Date.distantPast
 
     var gazeOn: Bool {
         get { defaults.object(forKey: "gaze") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "gaze") }
     }
-
     var chatty: Bool {
         get { defaults.object(forKey: "chatty") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "chatty") }
+    }
+    /// 「なめらか」モード：画面全体の透明な窓の中でキャラだけを動かす（窓を動かさない）。GPU を少し多く使う
+    var overlay: Bool {
+        get { defaults.object(forKey: "overlay") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "overlay") }
     }
     /// ログイン項目は .app から起動したときだけ扱える（裸の実行ファイルでは登録先がない）
     var inBundle: Bool { Bundle.main.bundleURL.pathExtension == "app" }
@@ -246,56 +429,158 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return inBundle && [NSHomeDirectory() + "/Applications", "/Applications"].contains(dir)
     }
 
+    // MARK: キャラの位置（どの機能もここを通す。窓を直接動かさない）
+    var petOrigin: CGPoint { overlay ? petOriginStore : (panel?.frame.origin ?? .zero) }
+    var petFrame: CGRect { CGRect(origin: petOrigin, size: petSize) }
+    /// キャラがいま居る画面（中心が入っている画面。どこにも入っていなければいちばん近い画面）
+    var petScreen: NSScreen? {
+        let c = CGPoint(x: petFrame.midX, y: petFrame.midY)
+        return NSScreen.screens.first { $0.frame.contains(c) }
+            ?? NSScreen.screens.min { dist($0.frame, c) < dist($1.frame, c) }
+    }
+    private func dist(_ r: CGRect, _ p: CGPoint) -> CGFloat {
+        hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
+    }
+
+    func movePet(to o: CGPoint) {
+        guard let panel else { return }
+        if !overlay { if panel.frame.origin != o { panel.setFrameOrigin(o) }; return }
+        petOriginStore = o
+        // 画面をまたいだら、覆う画面を移す
+        let c = CGPoint(x: o.x + petSize.width / 2, y: o.y + petSize.height / 2)
+        if !panel.frame.contains(c), let s = NSScreen.screens.first(where: { $0.frame.contains(c) }) {
+            panel.setFrame(s.frame, display: true)
+        }
+        placePetNode()
+    }
+
+    private func placePetNode() {
+        guard let scene, let panel else { return }
+        scene.pet.position = overlay
+            ? CGPoint(x: petOriginStore.x - panel.frame.minX + petSize.width / 2, y: petOriginStore.y - panel.frame.minY)
+            : CGPoint(x: petSize.width / 2, y: 0)
+    }
+
+    /// 窓の形を今のモードに合わせる（切り替えのときと起動時）
+    func applyStage(origin o: CGPoint) {
+        petOriginStore = o
+        if overlay {
+            let c = CGPoint(x: o.x + petSize.width / 2, y: o.y + petSize.height / 2)
+            let s = NSScreen.screens.first { $0.frame.contains(c) } ?? petScreen ?? NSScreen.screens.first
+            panel.setFrame(s?.frame ?? CGRect(origin: o, size: petSize), display: true)
+        } else {
+            panel.setFrame(CGRect(origin: o, size: petSize), display: true)
+        }
+        view.frame = CGRect(origin: .zero, size: panel.frame.size)
+        placePetNode()
+    }
+
+    // MARK: 毎フレームの動き（画面の描き換えに合わせて進める）
+    func animate(_ key: String, duration: Double, step: @escaping (Double) -> Void, done: (() -> Void)? = nil) {
+        tweens[key] = Tween(t0: nil, dur: max(0.001, duration), step: step, done: done)
+        updateRate()
+    }
+    func cancelAnimation(_ key: String) { tweens[key] = nil; updateRate() }
+    func isAnimating(_ key: String) -> Bool { tweens[key] != nil }
+    /// 毎フレーム呼ぶ処理を登録・解除（nil で解除）
+    func onEachFrame(_ key: String, _ f: ((TimeInterval) -> Void)?) { frameHooks[key] = f }
+
+    /// 動いている間だけ 60fps、止まっているときは 30fps（電池のため）
+    private func updateRate() {
+        guard let view else { return }
+        let want = (!tweens.isEmpty || view.dragging) ? 60 : 30
+        if view.preferredFramesPerSecond != want { view.preferredFramesPerSecond = want }
+    }
+
+    /// 描画が止まっている間（画面ロック・ディスプレイのスリープ・窓が隠れたとき）も、動き・窓の追従・クリック判定を進める予備
+    private var backupTimer: Timer?
+    private func startBackupClock() {
+        backupTimer = every(0.1) { [weak self] in
+            guard let self, let last = self.lastFrameTime else { return }
+            if CACurrentMediaTime() - last > 0.25 { self.frame(CACurrentMediaTime()) }
+        }
+    }
+
+    /// t は使わず、いつも CACurrentMediaTime で進める（描画からでも予備のタイマーからでも同じ時計）
+    private func frame(_ ignored: TimeInterval) {
+        let t = CACurrentMediaTime()
+        let dt = min(0.1, t - (lastFrameTime ?? t)); lastFrameTime = t
+        frameCount += 1
+        for f in Array(frameHooks.values) { f(t) }
+        for k in Array(tweens.keys) {
+            guard var tw = tweens[k] else { continue }
+            if tw.t0 == nil { tw.t0 = t; tweens[k] = tw }
+            let p = min(1, (t - tw.t0!) / tw.dur)
+            tw.step(p)
+            guard tweens[k] != nil, p >= 1 else { continue }   // step の中で止められたら done は呼ばない
+            tweens[k] = nil
+            tw.done?()
+        }
+        updateRate()
+        bubble.follow(petFrame)
+        gazeTick(dt)
+        hitTest()
+    }
+
+    /// 透明な所はクリックを下のアプリへ通す。強い権限は不要（マウス位置を読むだけ）
+    private func hitTest() {
+        guard let p = panel, let view else { return }
+        // このキャラを押している間は切り替えない（途中で通すと mouseUp が届かず、つかんだままになる）
+        view.releaseIfUp()
+        if view.dragging || view.pressed { return }
+        let m = NSEvent.mouseLocation, f = petFrame
+        let inside = f.contains(m) && scene.hits(CGPoint(x: m.x - f.minX, y: m.y - f.minY))
+        if p.ignoresMouseEvents == inside { p.ignoresMouseEvents = !inside }
+    }
+
     func applicationDidFinishLaunching(_ n: Notification) {
         let args = Array(CommandLine.arguments.dropFirst())
         if args.first == "--login-status" {                 // 確認用：ログイン項目の状態を表示して終わる
             print(inBundle ? "\(SMAppService.mainApp.status.rawValue) (0=未登録 1=有効 2=承認待ち 3=見つからない)" : "not-in-bundle")
             exit(0)
         }
-        // シートと台詞は .app の中のものを使う。開発中は引数・assets/ のものを使う
-        let sheetURL = args.first.map { URL(fileURLWithPath: $0) }
-            ?? Bundle.main.url(forResource: "sheet", withExtension: "webp")
+        // シートは 引数 → 選んだキャラ → .app の中、の順。台詞は .app の中（開発中は assets/）
+        let bundled = Bundle.main.url(forResource: "sheet", withExtension: "webp")
         lines = Lines(url: Bundle.main.url(forResource: "lines", withExtension: "json")
                       ?? URL(fileURLWithPath: "assets/lines.json"))
 
         // NSScreen.main は「いまキーボードがある画面」。メニューバーのある画面（screens.first）に出す
         let screen = NSScreen.screens.first
-        guard let sheetURL, let sheet = Sheet(url: sheetURL, pointHeight: petHeight,
-                                              backingScale: screen?.backingScaleFactor ?? 2) else {
-            fatal("キャラの絵（シート）を読めません。8列×9行か11行、1536×1872・1536×2288 かその 2 倍の WebP が必要です。\n\(sheetURL?.path ?? "（.app の中に sheet.webp がありません）")")
+        let scale = screen?.backingScaleFactor ?? 2
+        let candidates = [args.first.map { URL(fileURLWithPath: $0) }, shelf.startURL(), bundled].compactMap { $0 }
+        guard let sheet = candidates.lazy.compactMap({ Sheet(url: $0, pointHeight: petHeight, backingScale: scale) }).first else {
+            fatal("キャラの絵（シート）を読めません。8列（または16列）×9行か11行、1536×1872・1536×2288 かその 2 倍の WebP が必要です。\n\(candidates.first?.path ?? "（.app の中に sheet.webp がありません）")")
         }
-        let size = CGSize(width: (petHeight * 192 / 208).rounded(), height: petHeight)
-        panel = PetPanel(size: size)
-        view = PetView(frame: CGRect(origin: .zero, size: size))
+        panel = PetPanel(size: petSize)
+        view = PetView(frame: CGRect(origin: .zero, size: petSize))
+        view.autoresizingMask = [.width, .height]
         view.allowsTransparency = true
         view.ignoresSiblingOrder = true
-        view.preferredFramesPerSecond = 30               // 電池のため。演出が物足りなければ 60
-        scene = PetScene(sheet: sheet, size: size)
+        view.preferredFramesPerSecond = 30               // 動いている間だけ 60（updateRate）
+        scene = PetScene(sheet: sheet, size: petSize)
+        scene.onFrame = { [weak self] t in self?.frame(t) }
+        lastFrameTime = CACurrentMediaTime()
+        startBackupClock()
         view.presentScene(scene)
-        view.onClick = { [weak self] in self?.scene.play(.waving, loops: 2); self?.say("click") }
-        view.onDragStart = { [weak self] in self?.perch.cancelFlight(); self?.stopStroll(); self?.scene.play(.jumping) }
+        view.originNow = { [weak self] in self?.petOrigin ?? .zero }
+        view.onMove = { [weak self] o in self?.movePet(to: o) }
+        view.onClick = { [weak self] in self?.away.touched(); self?.scene.play(.waving, loops: 2); self?.say("click") }
+        view.onDragStart = { [weak self] in
+            guard let self else { return }
+            self.away.touched(); self.perch.cancelFlight(); self.stopStroll(); self.scene.play(.jumping); self.updateRate()
+        }
         view.onDragEnd = { [weak self] in
             guard let self else { return }
             self.clampToScreen(); self.perch.afterDrop(); self.savePosition()
-            self.scene.play(.jumping, loops: 1); self.say("drag")
+            self.scene.play(.jumping, loops: 1); self.say("drag"); self.updateRate()
         }
+        view.onDrop = { [weak self] urls in self?.away.touched(); self?.drop.handle(urls) }
+        view.registerForDraggedTypes([.fileURL])
         view.menuProvider = { [weak self] in self?.makeMenu() ?? NSMenu() }
         panel.contentView = view
-        restorePosition(default: screen)
+        applyStage(origin: restoredOrigin(default: screen))
         panel.orderFrontRegardless()
 
-        // 透明な所はクリックを下のアプリへ通す。強い権限は不要（マウス位置を読むだけ）
-        hitTimer = every(1 / 30) { [weak self] in
-            guard let self, let p = self.panel else { return }
-            self.bubble.follow(p.frame)
-            self.gazeTick()
-            // 押している間は切り替えない（途中で通すと mouseUp が届かず、つかんだままになる）
-            if self.view.dragging || NSEvent.pressedMouseButtons & 1 != 0 { return }
-            let m = NSEvent.mouseLocation
-            let local = CGPoint(x: m.x - p.frame.minX, y: m.y - p.frame.minY)
-            let inside = p.frame.contains(m) && self.scene.hits(local)
-            if p.ignoresMouseEvents == inside { p.ignoresMouseEvents = !inside }
-        }
         idleTimer = every(12) { [weak self] in self?.stroll() }   // ときどき歩く
 
         // ときどき話しかける（8〜15 分おき）。確認用に DESKPET_CHAT_SEC で間隔を縮められる
@@ -316,7 +601,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = makeMenu()
 
         signals.start(); pomodoro.start(); macWatch.start(); memos.start()
+        quiet.start(); away.start(); autoWatch.start(); stats.start(); calendar.start()
+        // 画面の構成が変わったら（モニタの抜き差し）、画面の中へ戻す
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.applyStage(origin: self.petOrigin); self.clampToScreen()
+        }
         if ProcessInfo.processInfo.environment["DESKPET_TEST_MENU"] == "1" { startTestHook() }
+    }
+
+    /// キャラの絵を差し替える。読めなければ false（今の絵のまま）
+    @discardableResult
+    func reloadSheet(_ url: URL) -> Bool {
+        let scale = petScreen?.backingScaleFactor ?? NSScreen.screens.first?.backingScaleFactor ?? 2
+        guard let s = Sheet(url: url, pointHeight: petHeight, backingScale: scale) else { return false }
+        scene.replaceSheet(s)
+        return true
     }
 
     // MARK: 確認用（DESKPET_TEST_MENU=1 で起動したときだけ）。メニュー項目を名前の頭で押す・会話を送る
@@ -324,17 +625,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(testHook(_:)),
             name: Notification.Name("jp.ryo.deskpet.test"), object: nil, suspensionBehavior: .deliverImmediately)
     }
+    private func testLog(_ s: String) { FileHandle.standardError.write(Data(("test: " + s + "\n").utf8)) }
     @objc func testHook(_ n: Notification) {
         guard let cmd = n.userInfo?["item"] as? String else { return }
         if cmd.hasPrefix("chat:") { chat.send(String(cmd.dropFirst(5))); return }
+        if cmd.hasPrefix("drop:") { drop.handle([URL(fileURLWithPath: String(cmd.dropFirst(5)))]); return }
         if cmd == "perch-dump" {
-            let vf = panel.screen?.visibleFrame ?? .zero
-            var out = "test: pet \(panel.frame) visible \(vf)\n"
+            var out = "pet \(petFrame) visible \(petScreen?.visibleFrame ?? .zero)\n"
             for w in perch.windows() { out += "  \(w.id) \(w.frame) span \(String(describing: w.span))\n" }
-            FileHandle.standardError.write(Data(out.utf8)); return
+            testLog(out); return
         }
-        if cmd == "perch-jump" {
-            FileHandle.standardError.write(Data("test: perch-jump \(perch.tryJump())\n".utf8)); return
+        if cmd == "perch-jump" { testLog("perch-jump \(perch.tryJump())"); return }
+        if cmd == "stroll" { stroll(force: true); testLog("stroll \(isAnimating("walk"))"); return }
+        if cmd == "state" {
+            testLog("motion=\(scene.motion) rest=\(scene.rest) sleeping=\(scene.sleeping) fps=\(view.preferredFramesPerSecond) "
+                    + "pet=\(petFrame) panel=\(panel.frame) overlay=\(overlay) rot=\(scene.body.zRotation) "
+                    + "frames=\(frameCount) quiet=\(quiet.holding) asleep=\(away.asleep) cols=\(scene.sheet.cols)")
+            return
         }
         func find(_ m: NSMenu) -> NSMenuItem? {
             for it in m.items {
@@ -345,9 +652,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let menu = makeMenu()
         guard let it = find(menu), let action = it.action else {
-            FileHandle.standardError.write(Data(("test: 見つからない \(cmd) / " + menu.items.map(\.title).joined(separator: " | ") + "\n").utf8)); return
+            testLog("見つからない \(cmd) / " + menu.items.map(\.title).joined(separator: " | ")); return
         }
-        FileHandle.standardError.write(Data("test: \(it.title)\n".utf8))
+        testLog(it.title)
         NSApp.sendAction(action, to: it.target, from: it)
     }
 
@@ -362,18 +669,22 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         exit(1)
     }
 
-    /// 台詞を出す。おしゃべりを切っていても、クリックなど本人が触ったときの返事は出す
+    /// 台詞を出す。おしゃべりを切っていても、クリックなど本人が触ったときの返事は出す。
+    /// 黙っている間（画面共有など）と眠っている間は、ひとりごとは出さない
     func say(_ keys: String...) {
         let touched = keys.contains("click") || keys.contains("drag")
-        guard chatty || touched, let text = lines.pick(keys) else { return }
-        bubble.say(text, near: panel.frame)
+        guard chatty || touched, !quiet.holding, touched || !away.asleep,
+              let text = lines.pick(keys), panel != nil else { return }
+        bubble.say(text, near: petFrame)
     }
 
     /// 機能からの知らせ。おしゃべりの設定に関係なく出す（本人が機能を入れたときだけ呼ばれる）
     /// lock: 出している間はほかの吹き出しで上書きさせない（メモの知らせ用）
+    /// 黙っている間は預けておき、黙るのが終わったら QuietMode がまとめて出す
     func speak(_ text: String, hold: TimeInterval? = nil, lock: Bool = false) {
         guard !text.isEmpty, panel != nil else { return }
-        bubble.say(text, near: panel.frame, hold: hold, lock: lock)
+        if quiet.holding { quiet.keep(text, hold: hold, lock: lock); return }
+        bubble.say(text, near: petFrame, hold: hold, lock: lock)
     }
 
     /// lines.json の key から 1 つ。無ければ fallback
@@ -389,12 +700,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // MARK: 視線（マウスの方を見る）。11 行シートは視線の絵、9 行シートは体を少しかたむける
-    func gazeTick() {
-        guard let p = panel, let scene else { return }
-        let m = NSEvent.mouseLocation
-        let head = CGPoint(x: p.frame.midX, y: p.frame.minY + p.frame.height * 0.72)
+    func gazeTick(_ dt: TimeInterval) {
+        guard let scene else { return }
+        let f = petFrame, m = NSEvent.mouseLocation
+        let head = CGPoint(x: f.midX, y: f.minY + f.height * 0.72)
         let dx = m.x - head.x, dy = m.y - head.y, dist = hypot(dx, dy)
-        let active = gazeOn && scene.motion == .idle && !view.dragging && !perch.inFlight
+        let active = gazeOn && scene.motion == .idle && !scene.sleeping && !view.dragging && !perch.inFlight
         let near = active && dist < 520 && dist > 30
         if scene.sheet.rows >= 11 {
             // 真上を 0 として時計回りに 16 方向
@@ -403,7 +714,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             let target: CGFloat = near ? -max(-1, min(1, dx / 300)) * 0.07 : 0   // 最大 4 度ほど
             let cur = scene.body.zRotation
-            if abs(target - cur) > 0.0005 { scene.body.zRotation = cur + (target - cur) * 0.18 }
+            let k = CGFloat(1 - pow(0.82, dt * 30))             // フレームの速さが変わっても同じ追い方
+            if abs(target - cur) > 0.0005 { scene.body.zRotation = cur + (target - cur) * k }
         }
         // 遠くから近づいてきたら、気づいて小さく弾む
         if dist > 400 { gazeFar = true }
@@ -436,6 +748,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: pomodoro.menuTitle, action: #selector(togglePomodoro), keyEquivalent: "").target = self
         menu.addItem(withTitle: "メモを預ける…", action: #selector(askMemo), keyEquivalent: "").target = self
         memos.fillMenu(menu)
+        shelf.fillMenu(menu)
         menu.addItem(.separator())
         let chatItem = menu.addItem(withTitle: "ときどき話しかける", action: #selector(toggleChat), keyEquivalent: "")
         chatItem.target = self; chatItem.state = chatty ? .on : .off
@@ -444,11 +757,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ("窓の上に乗る", perch.enabled, #selector(togglePerch)),
             ("Mac の調子を見る", macWatch.enabled, #selector(toggleMacWatch)),
             ("Claude Code・見張りの知らせ", signals.enabled, #selector(toggleSignals)),
+            ("重い処理を自動で見張る", autoWatch.enabled, #selector(toggleAutoWatch)),
+            ("邪魔しないモード（画面共有・全画面・集中モード）", quiet.enabled, #selector(toggleQuiet)),
+            ("離席したら眠る", away.enabled, #selector(toggleAway)),
+            ("次の予定を知らせる", calendar.enabled, #selector(toggleCalendar)),
+            ("なめらか表示（画面全体で描く・実験）", overlay, #selector(toggleOverlay)),
         ]
         for (title, on, sel) in toggles {
             let it = menu.addItem(withTitle: title, action: sel, keyEquivalent: ""); it.target = self; it.state = on ? .on : .off
         }
-        for text in [macWatch.statusLine, signals.statusText()].compactMap({ $0 }) where !text.isEmpty {
+        let infos = [stats.menuLine, macWatch.statusLine, signals.statusText(), autoWatch.statusText, drop.statusText, quiet.statusText]
+        for text in infos.compactMap({ $0 }) where !text.isEmpty {
             menu.addItem(withTitle: text, action: nil, keyEquivalent: "").isEnabled = false
         }
         menu.addItem(withTitle: "会話の設定…", action: #selector(chatSettings), keyEquivalent: "").target = self
@@ -464,7 +783,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
     @objc func wave() { scene.play(.waving, loops: 2); say("click") }
-    @objc func talk() { bubble.say(lines.pick([Lines.partOfDay(), "idle"]) ?? "……", near: panel.frame) }
+    @objc func talk() { bubble.say(lines.pick([Lines.partOfDay(), "idle"]) ?? "……", near: petFrame) }
     @objc func toggleChat() { chatty.toggle(); if !chatty { bubble.hide() } }
     @objc func openChat() { chat.open() }
     @objc func chatSettings() { chat.settings() }
@@ -474,6 +793,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func togglePerch() { perch.enabled.toggle() }
     @objc func toggleMacWatch() { macWatch.enabled.toggle() }
     @objc func toggleSignals() { signals.enabled.toggle(); updateRest() }
+    @objc func toggleAutoWatch() { autoWatch.enabled.toggle() }
+    @objc func toggleQuiet() { quiet.enabled.toggle() }
+    @objc func toggleAway() { away.enabled.toggle() }
+    @objc func toggleCalendar() { calendar.enabled.toggle() }
+    @objc func toggleOverlay() {
+        let o = petOrigin
+        overlay.toggle()
+        applyStage(origin: o)
+    }
 
     @objc func toggleLogin() {
         let svc = SMAppService.mainApp
@@ -495,51 +823,57 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: 位置（前回の場所に戻す。画面構成が変わって外に出るなら右下）
     func savePosition() {
-        defaults.set([panel.frame.minX, panel.frame.minY], forKey: "position")
+        defaults.set([petOrigin.x, petOrigin.y], forKey: "position")
     }
-    func restorePosition(default screen: NSScreen?) {
+    func restoredOrigin(default screen: NSScreen?) -> CGPoint {
         if let p = defaults.array(forKey: "position") as? [Double], p.count == 2 {
-            let f = CGRect(x: p[0], y: p[1], width: panel.frame.width, height: panel.frame.height)
-            if NSScreen.screens.contains(where: { $0.visibleFrame.insetBy(dx: -1, dy: -1).contains(f) }) {
-                panel.setFrameOrigin(f.origin); return
-            }
+            let f = CGRect(x: p[0], y: p[1], width: petSize.width, height: petSize.height)
+            if NSScreen.screens.contains(where: { $0.visibleFrame.insetBy(dx: -1, dy: -1).contains(f) }) { return f.origin }
         }
-        if let s = screen?.visibleFrame { panel.setFrameOrigin(CGPoint(x: s.maxX - 260, y: s.minY)) }
+        if let s = screen?.visibleFrame { return CGPoint(x: s.maxX - 260, y: s.minY) }
+        return .zero
     }
 
     func clampToScreen() {
-        guard let s = (panel.screen ?? NSScreen.screens.first)?.visibleFrame else { return }
-        let f = panel.frame
-        panel.setFrameOrigin(CGPoint(x: min(max(f.minX, s.minX), s.maxX - f.width),
-                                     y: min(max(f.minY, s.minY), s.maxY - f.height)))
+        guard let s = petScreen?.visibleFrame else { return }
+        let f = petFrame
+        movePet(to: CGPoint(x: min(max(f.minX, s.minX), s.maxX - f.width),
+                            y: min(max(f.minY, s.minY), s.maxY - f.height)))
     }
 
+    // MARK: 散歩（台形の速さで歩き出し・止まりをゆるやかに。歩きのコマ送りも速さに合わせる）
+    var strolling: Bool { isAnimating("walk") }
+
     func stopStroll() {
-        strollTimer?.invalidate(); strollTimer = nil
+        cancelAnimation("walk")
+        scene.walkRate = 1
         if scene.motion.walking { scene.play(scene.rest) }
         savePosition()
     }
 
-    func stroll() {
-        // 作業中（rest が idle 以外）は席を離れない
-        guard strollTimer == nil, !view.dragging, !perch.inFlight, scene.motion == .idle, scene.rest == .idle,
-              let s = panel.screen?.visibleFrame else { return }
-        if perch.strollTurn() { return }                  // 窓に飛び乗る・飛び降りる番だった
-        let range = perch.strollRange(default: s.minX...(s.maxX - panel.frame.width))
-        let start = panel.frame.minX
-        let x = min(max(start + .random(in: -220...220), range.lowerBound), range.upperBound)
-        let dist = abs(x - start)
-        guard dist > 30 else { return }
-        scene.play(x > start ? .right : .left)
-        let t0 = Date(), dur = dist / 90                 // 秒速 90pt
-        strollTimer = every(1 / 30) { [weak self] in
+    func stroll(force: Bool = false) {
+        // 作業中（rest が idle 以外）・眠っている間は席を離れない
+        guard !strolling, !view.dragging, !perch.inFlight, scene.motion == .idle, scene.rest == .idle,
+              !scene.sleeping, let s = petScreen?.visibleFrame else { return }
+        if !force && perch.strollTurn() { return }        // 窓に飛び乗る・飛び降りる番だった
+        let range = perch.strollRange(default: s.minX...(s.maxX - petSize.width))
+        let start = petOrigin.x
+        var x = min(max(start + .random(in: -220...220), range.lowerBound), range.upperBound)
+        if force && abs(x - start) <= 30 { x = start + (start - range.lowerBound > 120 ? -120 : 120) }
+        let d = abs(x - start)
+        guard d > 30 else { return }
+        let dir: Double = x > start ? 1 : -1
+        let vmax = 90.0, ta = 0.3, total = d / vmax + ta
+        scene.walkRate = 0.35
+        scene.play(dir > 0 ? .right : .left)
+        animate("walk", duration: total, step: { [weak self] k in
             guard let self else { return }
             // 歩いている途中でクリックなどで別の動きになったら、そこで止まる
             guard self.scene.motion.walking else { self.stopStroll(); return }
-            let k = min(1, Date().timeIntervalSince(t0) / dur)
-            self.panel.setFrameOrigin(CGPoint(x: start + (x - start) * k, y: self.panel.frame.minY))
-            if k >= 1 { self.stopStroll() }
-        }
+            let (pos, v) = trapezoid(t: k * total, d: d, vmax: vmax, ta: ta)
+            self.movePet(to: CGPoint(x: start + dir * pos, y: self.petOrigin.y))
+            self.scene.walkRate = CGFloat(max(0.35, v / vmax))
+        }, done: { [weak self] in self?.stopStroll() })
     }
 }
 

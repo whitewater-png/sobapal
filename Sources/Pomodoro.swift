@@ -121,6 +121,7 @@ final class Pomodoro {
         state = next
         if changed {
             if next.phase == .rest {
+                app.stats.note(.pomodoroDone)
                 if !app.view.dragging { app.scene.play(.waving, loops: 3) }
                 app.speak(app.line("pomo_break", "おつかれさまです。5 分休みましょう。"), hold: 12)
             } else {

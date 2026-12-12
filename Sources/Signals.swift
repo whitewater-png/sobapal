@@ -217,13 +217,19 @@ final class SignalCenter {
         sweeper = app?.every(60) { [weak self] in self?.sweep() }
     }
 
+    /// アプリの中から合図を入れる（ファイルを落とした見張り・重い処理の自動見張りなど）
+    func inject(_ kind: String, text: String = "", session: String) {
+        handle(["kind": kind, "text": text, "session": session], inside: true)
+    }
+
     @objc private func received(_ n: Notification) {
         if Thread.isMainThread { handle(n.userInfo) }
         else { DispatchQueue.main.async { [weak self] in self?.handle(n.userInfo) } }
     }
 
-    private func handle(_ info: [AnyHashable: Any]?) {
-        guard enabled, let app = app,
+    /// inside: アプリ内の機能（ドロップの見張り・自動見張り）からの合図。「Claude Code・見張りの知らせ」を切っていても受ける
+    private func handle(_ info: [AnyHashable: Any]?, inside: Bool = false) {
+        guard enabled || inside, let app = app,
               let kind = info?["kind"] as? String, signalKinds.contains(kind) else { return }
         let text = Lines.clean(info?["text"] as? String ?? "", limit: 80)
         var session = Lines.clean(info?["session"] as? String ?? "", limit: 100)
@@ -244,6 +250,7 @@ final class SignalCenter {
             sessions[session] = nil
             if let t = lastDone[session], now.timeIntervalSince(t) < 3 { break }
             lastDone[session] = now
+            app.stats.note(.taskDone)
             if canPlay { app.scene.play(.jumping, loops: 2) }
             app.speak(text.isEmpty ? app.line("cc_done", "終わりました。おつかれさまです。") : text)
         case "failed":

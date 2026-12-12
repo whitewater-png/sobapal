@@ -71,12 +71,12 @@ final class Perch {
     weak var app: App?
     init(app: App) { self.app = app }
 
-    private(set) var inFlight = false    // 跳んでいる／落ちている最中
+    /// 跳んでいる／落ちている最中
+    var inFlight: Bool { app?.isAnimating("flight") ?? false }
     private(set) var perched = false
     private var winID: CGWindowID?
     private var lastFrame = CGRect.zero  // 乗っている窓の、前回の位置
-    private var watch: Timer?            // 乗っている間だけ動かす
-    private var flight: Timer?
+    private var lastCheck: TimeInterval = 0
     private var fallingNow = false
 
     var enabled: Bool {
@@ -124,93 +124,90 @@ final class Perch {
         return PerchGeo.cocoa(fromCG: cg, mainHeight: mainH)
     }
 
-    /// キャラがいま居る画面
-    private func currentScreen() -> NSScreen? {
-        guard let p = app?.panel else { return nil }
-        let c = CGPoint(x: p.frame.midX, y: p.frame.midY)
-        return NSScreen.screens.first { $0.frame.contains(c) } ?? p.screen ?? NSScreen.screens.first
-    }
-
     /// 窓の上辺に乗っても、頭が画面の上からはみ出さないか
     private func fits(top: CGFloat, screen: NSScreen) -> Bool {
-        guard let p = app?.panel else { return false }
-        return top + p.frame.height <= screen.visibleFrame.maxY
+        guard let app else { return false }
+        return top + app.petSize.height <= screen.visibleFrame.maxY
     }
 
     // MARK: 落としたとき
 
     func afterDrop() {
         unperch()
-        guard enabled, let app, let p = app.panel, let screen = currentScreen() else { return }
+        guard enabled, let app, let screen = app.petScreen else { return }
+        let f = app.petFrame
         let ws = windows()
         let tops = ws.map { (y: $0.frame.maxY, span: $0.span) }
-        guard let i = PerchGeo.snapIndex(feetY: p.frame.minY, centerX: p.frame.midX, tops: tops),
+        guard let i = PerchGeo.snapIndex(feetY: f.minY, centerX: f.midX, tops: tops),
               fits(top: ws[i].frame.maxY, screen: screen) else { return }   // 乗れる窓が無ければその場に置くだけ
-        p.setFrameOrigin(CGPoint(x: p.frame.minX, y: ws[i].frame.maxY))
+        app.movePet(to: CGPoint(x: f.minX, y: ws[i].frame.maxY))
         attach(to: ws[i])
         app.scene.squash(0.05)
     }
 
     func cancelFlight() {
-        flight?.invalidate(); flight = nil
-        inFlight = false; fallingNow = false
+        app?.cancelAnimation("flight")
+        app?.scene.airHeight = 0
+        fallingNow = false
         unperch()
     }
 
-    // MARK: 乗っている間
+    // MARK: 乗っている間（毎フレーム、ただし窓の位置は 1/30 秒おきに読む）
 
     private func attach(to w: PerchWindow) {
         perched = true
         winID = w.id
         lastFrame = w.frame
-        watch?.invalidate()
-        watch = app?.every(1.0 / 15) { [weak self] in self?.tick() }
+        app?.onEachFrame("perch") { [weak self] t in
+            guard let self, t - self.lastCheck >= 1.0 / 30 else { return }
+            self.lastCheck = t
+            self.tick()
+        }
     }
 
     private func unperch() {
         perched = false; winID = nil
-        watch?.invalidate(); watch = nil
+        app?.onEachFrame("perch", nil)
     }
 
     private func tick() {
-        guard perched, let id = winID, let app, let p = app.panel, !app.view.dragging, !inFlight else { return }
+        guard perched, let id = winID, let app, !app.view.dragging, !inFlight else { return }
         guard let now = frame(of: id) else { fall(); return }
         let dx = now.minX - lastFrame.minX, dy = now.maxY - lastFrame.maxY
         lastFrame = now
         if dx != 0 || dy != 0 {
-            if app.strollTimer != nil { app.stopStroll() }
-            p.setFrameOrigin(CGPoint(x: p.frame.minX + dx, y: p.frame.minY + dy))
-            if let s = currentScreen(), p.frame.maxY > s.visibleFrame.maxY + 0.5 { fall() }
+            if app.strolling { app.stopStroll() }
+            let o = app.petOrigin
+            app.movePet(to: CGPoint(x: o.x + dx, y: o.y + dy))
+            if let s = app.petScreen, app.petFrame.maxY > s.visibleFrame.maxY + 0.5 { fall() }
         }
     }
 
-    // MARK: 落ちる
+    // MARK: 落ちる（重力っぽく加速）
 
     private func fall() {
-        guard let app, let p = app.panel else { return }
+        guard let app else { return }
         unperch()
-        flight?.invalidate()
-        inFlight = true; fallingNow = true
-        let ground = currentScreen()?.visibleFrame.minY ?? p.frame.minY
+        let start = app.petOrigin
+        let ground = app.petScreen?.visibleFrame.minY ?? start.y
+        let h = start.y - ground
+        guard h > 1 else { app.cancelAnimation("flight"); land(); return }
+        fallingNow = true
         app.scene.play(.jumping)
-        var v: CGFloat = 0
-        var last = Date()
-        flight = app.every(1.0 / 60) { [weak self] in
-            guard let self, let p = self.app?.panel else { return }
-            let now = Date()
-            let dt = CGFloat(min(0.05, now.timeIntervalSince(last))); last = now
-            v += 2400 * dt                                   // 重力っぽい加速（pt/s²）
-            let y = p.frame.minY - v * dt
-            if y > ground { p.setFrameOrigin(CGPoint(x: p.frame.minX, y: y)); return }
-            p.setFrameOrigin(CGPoint(x: p.frame.minX, y: ground))
-            self.land()
-        }
+        let g = 2400.0, dur = (2 * Double(h) / g).squareRoot()
+        app.animate("flight", duration: dur, step: { [weak self] k in
+            guard let app = self?.app else { return }
+            let t = k * dur
+            let y = max(ground, start.y - CGFloat(0.5 * g * t * t))
+            app.movePet(to: CGPoint(x: start.x, y: y))
+            app.scene.airHeight = y - ground
+        }, done: { [weak self] in self?.land() })
     }
 
     private func land() {
-        flight?.invalidate(); flight = nil
-        inFlight = false; fallingNow = false
+        fallingNow = false
         guard let app else { return }
+        app.scene.airHeight = 0
         app.scene.play(.jumping, loops: 1)
         app.scene.squash(0.12)
         app.savePosition()
@@ -230,9 +227,8 @@ final class Perch {
     }
 
     func tryJump() -> Bool {
-        guard let app, let p = app.panel, let screen = currentScreen() else { return false }
-        let w = p.frame.width
-        let feet = p.frame.minY
+        guard let app, let screen = app.petScreen else { return false }
+        let f = app.petFrame, w = f.width, feet = f.minY
         // 同じ画面で、見えている上辺がキャラ幅＋20 以上、いまの足より 40pt 以上高く、乗っても頭がはみ出さず、
         // 横 600pt 以内に着地できる窓のうち、いちばん手前のもの（遠い窓が手前にあっても、届く窓をあきらめない）
         let jitter = CGFloat.random(in: -60...60)
@@ -242,8 +238,8 @@ final class Perch {
                   win.frame.maxY >= feet + 40, fits(top: win.frame.maxY, screen: screen) else { continue }
             let probe = CGPoint(x: (s.lowerBound + s.upperBound) / 2, y: win.frame.maxY - 1)
             guard NSScreen.screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(probe) }) === screen else { continue }
-            let cx = PerchGeo.landingCenter(current: p.frame.midX, span: s, width: w, jitter: jitter)
-            guard abs(cx - p.frame.midX) <= 600 else { continue }
+            let cx = PerchGeo.landingCenter(current: f.midX, span: s, width: w, jitter: jitter)
+            guard abs(cx - f.midX) <= 600 else { continue }
             found = (win, cx); break
         }
         guard let (t, cx) = found else { return false }
@@ -251,32 +247,31 @@ final class Perch {
         return true
     }
 
-    /// 放物線で 0.75 秒かけて跳ぶ
+    /// 放物線で 0.75 秒かけて跳ぶ（横は ease-in-out、縦は放物線）
     private func jump(to end: CGPoint, window: PerchWindow) {
-        guard let app, let p = app.panel else { return }
-        flight?.invalidate()
-        inFlight = true; fallingNow = false
+        guard let app else { return }
+        fallingNow = false
         app.scene.play(.jumping)
-        let start = p.frame.origin, dur = 0.75, t0 = Date()
-        flight = app.every(1.0 / 60) { [weak self] in
-            guard let self, let p = self.app?.panel else { return }
-            let k = CGFloat(min(1, Date().timeIntervalSince(t0) / dur))
-            let arc = 90 * 4 * k * (1 - k)                   // 頂点で 90pt 持ち上げる
-            p.setFrameOrigin(CGPoint(x: start.x + (end.x - start.x) * k,
-                                     y: start.y + (end.y - start.y) * k + arc))
-            guard k >= 1 else { return }
-            self.flight?.invalidate(); self.flight = nil
-            self.inFlight = false
-            self.app?.scene.play(.jumping, loops: 1)
-            self.app?.scene.squash(0.12)
+        let start = app.petOrigin, dur = 0.75
+        app.animate("flight", duration: dur, step: { k in
+            let e = CGFloat(k * k * (3 - 2 * k))              // 横の進み（ゆっくり出てゆっくり着く）
+            let kk = CGFloat(k)
+            let arc = 90 * 4 * kk * (1 - kk)                  // 頂点で 90pt 持ち上げる
+            app.movePet(to: CGPoint(x: start.x + (end.x - start.x) * e, y: start.y + (end.y - start.y) * kk + arc))
+            app.scene.airHeight = arc
+        }, done: { [weak self] in
+            guard let self, let app = self.app else { return }
+            app.scene.airHeight = 0
+            app.scene.play(.jumping, loops: 1)
+            app.scene.squash(0.12)
             self.attach(to: window)
-            self.app?.savePosition()
-        }
+            app.savePosition()
+        })
     }
 
     /// 乗っている間は、キャラが窓の上からはみ出しすぎない範囲だけ歩く
     func strollRange(default r: ClosedRange<CGFloat>) -> ClosedRange<CGFloat> {
-        guard perched, let w = app?.panel?.frame.width else { return r }
+        guard perched, let w = app?.petSize.width else { return r }
         return PerchGeo.strollRange(default: r, winMinX: lastFrame.minX, winMaxX: lastFrame.maxX, width: w)
     }
 }

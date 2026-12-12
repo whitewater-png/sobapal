@@ -1,0 +1,313 @@
+// ファイルをキャラに落とす：できあがるまで見張る／設定した動作を実行する／Finder で表示する
+import AppKit
+
+// MARK: 判定（純粋）
+// PURE-BEGIN
+/// 動作の 1 項目（actions.json）
+struct DropAction: Equatable {
+    var name: String
+    var ext: [String]        // 小文字・ドットなし。空なら全部。"folder" はフォルダ
+    var command: String
+
+    /// 拡張子（とフォルダか）が合うか
+    func matches(ext e: String, isFolder: Bool) -> Bool {
+        if ext.isEmpty { return true }
+        if isFolder { return ext.contains("folder") }
+        return ext.contains(e.lowercased())
+    }
+
+    /// JSON のデータ → 動作の一覧。壊れていたら空（落ちない）
+    static func parse(_ data: Data) -> [DropAction] {
+        guard let arr = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return [] }
+        var out: [DropAction] = []
+        for item in arr.prefix(50) {
+            guard let d = item as? [String: Any],
+                  let name = d["name"] as? String, let cmd = d["command"] as? String else { continue }
+            let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let c = cmd.trimmingCharacters(in: .whitespacesAndNewlines)
+            if n.isEmpty || c.isEmpty { continue }
+            var exts: [String] = []
+            if let e = d["ext"] as? [Any] {
+                exts = e.compactMap { ($0 as? String)?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ". ")) }
+                    .filter { !$0.isEmpty }
+            }
+            out.append(DropAction(name: n, ext: exts, command: c))
+        }
+        return out
+    }
+}
+
+/// 完成の判定：サイズが 3 回続けて変わらなければ完成。消えたら failed
+struct FinishJudge {
+    enum Result: Equatable { case waiting, finished, vanished }
+    private var last: UInt64? = nil
+    private var same = 0
+
+    /// size = nil はファイルが無い（落とした直後は必ずあるので、無ければ消えたと見なす）
+    mutating func feed(_ size: UInt64?) -> Result {
+        guard let s = size else { return .vanished }
+        same = (s == last) ? same + 1 : 0
+        last = s
+        return same >= 3 ? .finished : .waiting
+    }
+}
+
+/// 出力の最後の 4KB だけ持つ
+struct TailBuffer {
+    private(set) var data = Data()
+    let limit: Int
+    init(limit: Int = 4096) { self.limit = limit }
+    mutating func append(_ d: Data) {
+        data.append(d)
+        if data.count > limit { data = data.suffix(limit) }
+    }
+    /// 最後の空でない 1 行
+    var lastLine: String {
+        let s = String(decoding: data, as: UTF8.self)
+        let lines = s.split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return lines.last ?? ""
+    }
+}
+// PURE-END
+
+// 見本（実害のない例だけ）
+private let sampleActions = """
+[
+  {
+    "name": "長さを調べる",
+    "ext": ["mov", "mp4", "m4v", "mkv", "wav", "mp3", "m4a"],
+    "command": "ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 \\"$1\\" | awk '{printf \\"長さは %d 分 %02d 秒です\\\\n\\", $1/60, $1%60}'"
+  },
+  {
+    "name": "縮小コピーを作る（横 1280）",
+    "ext": ["mov", "mp4", "m4v", "mkv"],
+    "command": "ffmpeg -nostdin -n -v error -i \\"$1\\" -vf scale=1280:-2 \\"${1:r}_1280.mp4\\""
+  }
+]
+
+"""
+
+final class DropBox {
+    weak var app: App?
+
+    private final class Watch {
+        var judge = FinishJudge()
+        var timer: Timer?
+        var ticks = 0
+        var busy = false
+        let name: String, session: String
+        init(name: String, session: String) { self.name = name; self.session = session }
+    }
+    private var watches: [ObjectIdentifier: Watch] = [:]
+    private var runCount = 0
+    private var running = 0
+    private var menuFiles: [URL] = []
+
+    init(app: App) { self.app = app }
+
+    static var actionsURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("deskpet/actions.json")
+    }
+
+    /// 見張り・実行中の件数
+    var statusText: String? {
+        let w = watches.count
+        if w == 0 && running == 0 { return nil }
+        var parts: [String] = []
+        if w > 0 { parts.append("見張り \(w)") }
+        if running > 0 { parts.append("実行中 \(running)") }
+        return "ドロップ：" + parts.joined(separator: "・")
+    }
+
+    // MARK: 受け取り
+    func handle(_ urls: [URL]) {
+        guard let app = app else { return }
+        let files = urls.filter { $0.isFileURL }
+        guard !files.isEmpty else { return }
+        app.scene.play(.jumping, loops: 1)
+        menuFiles = files
+        popUpMenu(for: files)
+    }
+
+    private func isFolder(_ u: URL) -> Bool {
+        (try? u.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+    }
+
+    private func loadActions() -> [DropAction] {
+        guard let size = (try? Self.actionsURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+              size <= 256_000, let data = try? Data(contentsOf: Self.actionsURL) else { return [] }
+        return DropAction.parse(data)
+    }
+
+    private func popUpMenu(for files: [URL]) {
+        guard let app = app, let view = app.view else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let multi = files.count > 1
+        let first = files[0]
+        let label = multi ? "\(files.count) 件" : Lines.clean(first.lastPathComponent, limit: 24)
+        let head = NSMenuItem(title: label, action: nil, keyEquivalent: "")
+        head.isEnabled = false
+        menu.addItem(head)
+
+        add(menu, "できあがるまで見張る") { [weak self] in files.forEach { self?.startWatch($0) } }
+
+        // 動作は 1 件だけ落としたときに出す（$1 に渡すのは 1 つだけなので）
+        if !multi {
+            let folder = isFolder(first)
+            let ext = first.pathExtension
+            for a in loadActions() where a.matches(ext: ext, isFolder: folder) {
+                add(menu, Lines.clean(a.name, limit: 40)) { [weak self] in self?.run(a, on: first) }
+            }
+        }
+        add(menu, "Finder で表示") { NSWorkspace.shared.activateFileViewerSelecting(files) }
+        menu.addItem(.separator())
+        add(menu, "ドロップの動作を設定…") { [weak self] in self?.openSettings() }
+
+        // マウス位置（画面座標）→ view のローカル座標
+        let screenPt = NSEvent.mouseLocation
+        var local = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
+        if let w = view.window {
+            let inWin = w.convertPoint(fromScreen: screenPt)
+            local = view.convert(inWin, from: nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        menu.popUp(positioning: nil, at: local, in: view)
+    }
+
+    private final class Action: NSObject {
+        let f: () -> Void
+        init(_ f: @escaping () -> Void) { self.f = f }
+        @objc func fire() { f() }
+    }
+    private var keep: [Action] = []      // メニュー項目は target を弱く持つので、ここで保つ
+
+    private func add(_ menu: NSMenu, _ title: String, _ f: @escaping () -> Void) {
+        let a = Action(f)
+        keep.append(a)
+        if keep.count > 64 { keep.removeFirst(keep.count - 64) }
+        let item = NSMenuItem(title: title, action: #selector(Action.fire), keyEquivalent: "")
+        item.target = a
+        menu.addItem(item)
+    }
+
+    // MARK: 見張り
+    private func sizeOf(_ url: URL) -> UInt64? {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return nil }
+        if !isDir.boolValue {
+            return (try? fm.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0
+        }
+        // フォルダは浅く 1 階層・最大 2000 件の合計
+        guard let items = try? fm.contentsOfDirectory(atPath: url.path) else { return 0 }
+        var total: UInt64 = 0
+        for n in items.prefix(2000) {
+            let p = url.appendingPathComponent(n).path
+            if let s = (try? fm.attributesOfItem(atPath: p)[.size] as? UInt64) ?? nil { total &+= s }
+        }
+        return total
+    }
+
+    private func startWatch(_ url: URL) {
+        guard let app = app else { return }
+        let name = Lines.clean(url.lastPathComponent, limit: 40)
+        let w = Watch(name: name, session: "drop:\(name)")
+        let id = ObjectIdentifier(w)
+        watches[id] = w
+        app.signals.inject("work", session: w.session)
+        w.timer = app.every(2) { [weak self, weak w] in
+            guard let self = self, let w = w, !w.busy else { return }
+            w.busy = true
+            DispatchQueue.global(qos: .utility).async { [weak self, weak w] in
+                let size = self?.sizeOf(url)
+                DispatchQueue.main.async { [weak self, weak w] in
+                    guard let self = self, let w = w, self.watches[id] != nil else { return }
+                    w.busy = false
+                    w.ticks += 1
+                    switch w.judge.feed(size) {
+                    case .waiting:
+                        if w.ticks % 150 == 0 { self.app?.signals.inject("work", session: w.session) }   // 5 分おき
+                    case .finished:
+                        self.endWatch(id)
+                        self.app?.signals.inject("done", text: "\(w.name) ができました。", session: w.session)
+                    case .vanished:
+                        self.endWatch(id)
+                        self.app?.signals.inject("failed", text: "\(w.name) が見つからなくなりました。", session: w.session)
+                    }
+                }
+            }
+        }
+    }
+
+    private func endWatch(_ id: ObjectIdentifier) {
+        watches[id]?.timer?.invalidate()
+        watches[id] = nil
+    }
+
+    // MARK: 動作の実行
+    private func run(_ a: DropAction, on file: URL) {
+        guard let app = app else { return }
+        runCount += 1
+        let name = Lines.clean(a.name, limit: 30)
+        let session = "drop:\(name):\(runCount)"
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = ["-lc", a.command, "deskpet", file.path]          // ファイルは $1。文字列に埋め込まない
+        p.currentDirectoryURL = file.deletingLastPathComponent()
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        p.standardInput = FileHandle.nullDevice
+        app.signals.inject("work", session: session)
+        do { try p.run() } catch {
+            app.signals.inject("failed", text: "\(name) を始められませんでした。", session: session)
+            return
+        }
+        running += 1
+        let alive = app.every(300) { [weak app] in app?.signals.inject("work", session: session) }
+        let fh = pipe.fileHandleForReading
+        let lock = NSLock()
+        var tail = TailBuffer()
+        DispatchQueue.global(qos: .utility).async {
+            while true {                                     // 大量に出ても読み続ける（詰まらせない）
+                let chunk = fh.availableData
+                if chunk.isEmpty { break }
+                lock.lock(); tail.append(chunk); lock.unlock()
+            }
+        }
+        // 終わりは本体の終了で決める（孫プロセスがパイプを持ったまま残っても、読み終わりを待たない）
+        p.terminationHandler = { [weak self] p in
+            Thread.sleep(forTimeInterval: 0.2)               // 最後の出力を読み取る猶予
+            let code = p.terminationStatus
+            lock.lock(); let last = tail.lastLine; lock.unlock()
+            let line = Lines.clean(last, limit: 200)
+            DispatchQueue.main.async {
+                alive.invalidate()
+                guard let self = self else { return }
+                self.running = max(0, self.running - 1)
+                if code == 0 {
+                    let base = "\(name) が終わりました。"
+                    self.app?.signals.inject("done", text: line.isEmpty ? base : base + line, session: session)
+                } else {
+                    self.app?.signals.inject("failed", text: "\(name) がうまくいきませんでした（コード \(code)）。", session: session)
+                }
+            }
+        }
+    }
+
+    // MARK: 設定ファイル
+    private func openSettings() {
+        let url = Self.actionsURL
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: url.path) {                 // 既にあれば絶対に上書きしない
+            try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? sampleActions.write(to: url, atomically: true, encoding: .utf8)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        NSWorkspace.shared.open(url)
+    }
+}

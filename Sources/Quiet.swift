@@ -1,0 +1,190 @@
+// 邪魔しないモード：画面共有中・全画面アプリが前面・集中モード（おやすみモード等）のあいだは黙る。
+// 黙っている間の知らせ（app.speak）は預かって、終わったらまとめて出す。
+// 判定は数秒おきに更新して覚えておく（holding は覚えた値を返すだけ）。権限ダイアログは出さない
+import AppKit
+import Darwin
+
+// PURE-BEGIN
+enum QuietPure {
+    /// 前面アプリの窓の矩形（Cocoa 座標）が、ある画面の frame とほぼ一致するか。一致した画面の番号を返す
+    static func fullScreenIndex(window: CGRect, screens: [CGRect], tol: CGFloat = 2) -> Int? {
+        screens.firstIndex { s in
+            abs(window.minX - s.minX) <= tol && abs(window.maxX - s.maxX) <= tol
+                && abs(window.minY - s.minY) <= tol && abs(window.maxY - s.maxY) <= tol
+        }
+    }
+
+    /// 預かった知らせを足す（同じ文は 1 つ・最大 max 件）。足したら true
+    static func add(_ list: inout [String], _ text: String, max: Int = 8) -> Bool {
+        guard !text.isEmpty, !list.contains(text), list.count < max else { return false }
+        list.append(text)
+        return true
+    }
+
+    /// 吹き出しは最大 8 行・幅 240pt（1 行に 17 字ほど）。見出し 1 行＋各項目が入る分だけ並べる
+    static func combine(_ items: [String], maxLines: Int = 8, perLine: Int = 17, itemLimit: Int = 40) -> String {
+        let head = "お知らせが \(items.count) 件ありました。"
+        var out = [head], used = 1
+        for t in items {
+            let n = max(1, (t.count + perLine - 1) / perLine)
+            if used + n > maxLines { break }
+            out.append(t); used += n
+        }
+        return out.joined(separator: "\n")
+    }
+
+    /// 集中モードの Assertions.json：data[0] に storeAssertionRecords が 1 件以上あればオン。読めない形式なら nil（判定なし）
+    static func focusOn(json: Data) -> Bool? {
+        guard let obj = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
+              let data = obj["data"] as? [Any] else { return nil }
+        for e in data {
+            if let d = e as? [String: Any], let r = d["storeAssertionRecords"] as? [Any], !r.isEmpty { return true }
+        }
+        return false
+    }
+}
+// PURE-END
+
+final class QuietMode {
+    weak var app: App?
+    init(app: App) { self.app = app }
+
+    var enabled: Bool {
+        get { app?.defaults.object(forKey: "quiet") as? Bool ?? true }
+        set {
+            app?.defaults.set(newValue, forKey: "quiet")
+            if newValue { refresh() } else { reason = nil; update() }
+        }
+    }
+    /// いま黙っている理由（"画面共有" / "全画面" / "集中モード"）。黙っていなければ nil。覚えた値
+    private var reason: String?
+    private var wasHolding = false
+    private var pending: [(text: String, hold: TimeInterval?, lock: Bool)] = []
+    private var flushWork: DispatchWorkItem?
+    private var timer: Timer?
+    private var busy = false
+
+    var holding: Bool { enabled && reason != nil }
+
+    var statusText: String? {
+        guard holding, let r = reason else { return nil }
+        return "邪魔しないモード中（\(r)）・お知らせ \(pending.count) 件"
+    }
+
+    func start() {
+        timer?.invalidate()
+        timer = app?.every(4) { [weak self] in self?.refresh() }
+        refresh()
+    }
+
+    // MARK: 預かる・まとめて出す
+    func keep(_ text: String, hold: TimeInterval?, lock: Bool) {
+        guard let app else { return }
+        guard holding else { app.speak(text, hold: hold, lock: lock); return }   // 預けた直後に終わった場合
+        var texts = pending.map { $0.text }
+        if QuietPure.add(&texts, text) { pending.append((text, hold, lock)) }
+    }
+
+    private func update() {
+        let now = holding
+        if now && !wasHolding {
+            flushWork?.cancel(); flushWork = nil
+            // 出ている吹き出しは消す。上書き禁止の知らせ（メモなど）は、消す前に預かり直す
+            if let b = app?.bubble, b.locked, let t = b.lockedText {
+                keep(t, hold: max(10, b.lockedRemaining), lock: true)
+            }
+            app?.bubble.hide()
+        } else if !now && wasHolding {
+            scheduleFlush(after: enabled ? 1.0 : 0)
+        }
+        wasHolding = now
+    }
+
+    private func scheduleFlush(after sec: TimeInterval) {
+        flushWork?.cancel()
+        guard !pending.isEmpty else { return }
+        let w = DispatchWorkItem { [weak self] in self?.flush() }
+        flushWork = w
+        if sec <= 0 { w.perform() } else { DispatchQueue.main.asyncAfter(deadline: .now() + sec, execute: w) }
+    }
+
+    private func flush() {
+        flushWork = nil
+        guard let app, !holding, !pending.isEmpty else { return }
+        let items = pending; pending = []
+        if items.count == 1 {
+            app.speak(items[0].text, hold: items[0].hold, lock: items[0].lock)
+            return
+        }
+        let lines = items.map { Lines.clean($0.text, limit: 40) }.filter { !$0.isEmpty }
+        let longest = items.compactMap { $0.hold }.max() ?? 0
+        let hold = min(24, max(longest, 8 + Double(items.count) * 1.5))
+        app.speak(QuietPure.combine(lines), hold: hold, lock: items.contains { $0.lock })
+    }
+
+    // MARK: 判定（4 秒おき）
+    private func refresh() {
+        guard enabled else { reason = nil; update(); return }
+        guard !busy, let app else { return }
+        // 画面まわりはメインで読む（軽い）
+        let fullscreen = fullScreenFront(app)
+        busy = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let sharing = Self.screenSharing()
+            let focus = Self.focusOn()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.busy = false
+                // 優先：画面共有 > 集中モード > 全画面
+                self.reason = sharing ? "画面共有" : focus ? "集中モード" : fullscreen ? "全画面" : nil
+                self.update()
+            }
+        }
+    }
+
+    /// 前面アプリの layer 0 の窓がキャラのいる画面いっぱいか
+    private func fullScreenFront(_ app: App) -> Bool {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              let screen = app.petScreen, let mainH = NSScreen.screens.first?.frame.height,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return false }
+        let frames = NSScreen.screens.map { $0.frame }
+        guard let mine = frames.firstIndex(of: screen.frame) else { return false }
+        for d in list {
+            guard (d[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  (d[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == front.processIdentifier,
+                  let bd = d[kCGWindowBounds as String] as? NSDictionary,
+                  let cg = CGRect(dictionaryRepresentation: bd as CFDictionary) else { continue }
+            let r = PerchGeo.cocoa(fromCG: cg, mainHeight: mainH)
+            if QuietPure.fullScreenIndex(window: r, screens: frames) == mine { return true }
+        }
+        return false
+    }
+
+    /// 画面共有の見当：公開 API が無いので、共有中だけ動くプロセスの名前で見る（ブラウザ内の共有は見えない）
+    private static let sharingProcesses: Set<String> = ["CptHost"]       // Zoom の画面共有中だけ出る
+
+    private static func screenSharing() -> Bool {
+        let n = proc_listallpids(nil, 0)
+        guard n > 0 else { return false }
+        var pids = [pid_t](repeating: 0, count: Int(n) + 64)
+        let got = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        guard got > 0 else { return false }
+        var name = [CChar](repeating: 0, count: 256)
+        for pid in pids.prefix(Int(got)) where pid > 0 {
+            let len = proc_name(pid, &name, UInt32(name.count))
+            if len > 0, sharingProcesses.contains(String(cString: name)) { return true }
+        }
+        return false
+    }
+
+    /// 集中モード：DoNotDisturb の Assertions.json を読めれば読む。読めない・形式が違うなら「オフ」と同じ扱い
+    private static func focusOn() -> Bool {
+        let url = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/DoNotDisturb/DB/Assertions.json")
+        guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size < 2_000_000,
+              let data = try? Data(contentsOf: url) else { return false }
+        return QuietPure.focusOn(json: data) ?? false
+    }
+}
