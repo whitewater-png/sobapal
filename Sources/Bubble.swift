@@ -2,7 +2,7 @@
 import AppKit
 
 final class BubbleView: NSView {
-    static let maxWidth: CGFloat = 220, pad: CGFloat = 10, tail: CGFloat = 8, radius: CGFloat = 12
+    static let maxWidth: CGFloat = 240, pad: CGFloat = 10, tail: CGFloat = 8, radius: CGFloat = 12
     let label = NSTextField(wrappingLabelWithString: "")
     var tailX: CGFloat = 0 { didSet { if tailX != oldValue { needsDisplay = true } } }
 
@@ -11,7 +11,7 @@ final class BubbleView: NSView {
         label.font = .systemFont(ofSize: 13)
         label.textColor = .labelColor
         label.isSelectable = false
-        label.maximumNumberOfLines = 5
+        label.maximumNumberOfLines = 8
         label.lineBreakMode = .byWordWrapping
         addSubview(label)
     }
@@ -47,6 +47,9 @@ final class BubbleView: NSView {
 final class BubblePanel: NSPanel {
     let bubble = BubbleView()
     private var hideWork: DispatchWorkItem?
+    /// この時刻までは、ほかの吹き出しで上書きしない（メモの知らせなど、消えると困るもの）
+    private(set) var lockedUntil = Date.distantPast
+    var locked: Bool { Date() < lockedUntil }
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -61,7 +64,9 @@ final class BubblePanel: NSPanel {
     }
     override var canBecomeKey: Bool { false }
 
-    func say(_ text: String, near pet: NSRect) {
+    /// hold: 出しておく秒数。省略時は文字数から決める（最長 9 秒）
+    func say(_ text: String, near pet: NSRect, hold: TimeInterval? = nil, lock: Bool = false) {
+        if locked && !lock { return }
         hideWork?.cancel()
         setContentSize(bubble.layout(text))
         bubble.needsDisplay = true
@@ -69,13 +74,16 @@ final class BubblePanel: NSPanel {
         if !isVisible { alphaValue = 0 }
         orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = 1 }
+        let shown = hold ?? min(9, 3 + Double(text.count) * 0.12)
+        lockedUntil = lock ? Date().addingTimeInterval(shown) : .distantPast
         let work = DispatchWorkItem { [weak self] in self?.hide() }
         hideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + min(9, 3 + Double(text.count) * 0.12), execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + shown, execute: work)
     }
 
     func hide() {
         hideWork?.cancel()
+        lockedUntil = .distantPast
         guard isVisible else { return }
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; animator().alphaValue = 0 },
                                             completionHandler: { [weak self] in

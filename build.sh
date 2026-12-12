@@ -19,9 +19,11 @@ codesign --force --sign - "$APP"           # 自分の Mac で使うための簡
 echo "OK $APP"
 
 if [ $INSTALL = 1 ]; then
-  pkill -x deskpet 2>/dev/null || true
-  for _ in $(seq 50); do pgrep -x deskpet >/dev/null || break; sleep 0.2; done   # 古い方が終わるまで待つ（最大 10 秒）
-  if pgrep -x deskpet >/dev/null; then echo "NG 古い deskpet が終了しません。メニューから終了してから、もう一度実行してください"; exit 1; fi
+  # 止めるのはアプリ本体だけ（--run・--watch-* の見張りも同じ名前なので巻き込まない）
+  BODY='deskpet\.app/Contents/MacOS/deskpet$'
+  pkill -f "$BODY" 2>/dev/null || true
+  for _ in $(seq 50); do pgrep -f "$BODY" >/dev/null || break; sleep 0.2; done   # 古い方が終わるまで待つ（最大 10 秒）
+  if pgrep -f "$BODY" >/dev/null; then echo "NG 古い deskpet が終了しません。メニューから終了してから、もう一度実行してください"; exit 1; fi
   DEST="$HOME/Applications/deskpet.app"
   mkdir -p "$HOME/Applications"
   rm -rf "$DEST.new"; ditto "$APP" "$DEST.new"

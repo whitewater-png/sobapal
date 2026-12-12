@@ -10,8 +10,50 @@
 ## できること
 - クリックで手を振る、ドラッグで移動（放すと跳ねる）、ときどき左右に歩く
 - 吹き出しで話す（起動時のあいさつ・クリック・移動・8〜15 分おきのひとこと）。台詞は `assets/lines.json`
-- メニュー（右クリック／メニューバーの足あと）: 手を振って・何か話して・ときどき話しかける・ログイン時に起動・終了
+- メニュー（右クリック／メニューバーの足あと）: 手を振って・何か話して・話しかける…・ポモドーロ・メモ・各機能のオン/オフ・会話の設定・ログイン時に起動・終了
 - 前回の位置を覚えている
+
+### 追加機能（0.3.0）
+| 機能 | 中身 | 既定 |
+|---|---|---|
+| マウスを目で追う | 近くのマウスの方へ体を少しかたむける。11 行シートなら視線の絵（0=真上から時計回りに 16 方向）に差し替える。遠くから近づくと小さく弾む | オン |
+| Claude Code・見張りの知らせ | 作業中は work、確認待ちは waiting、終わると跳ねて「終わりました」、失敗で failed。下の「合図の送り方」 | オン |
+| ポモドーロ | 作業 25 分・休憩 5 分。作業中は work の動き、メニューバーに残り時間 | 止まっている |
+| Mac の調子を見る | メモリの逼迫（kern.memorystatus_vm_pressure_level）・CPU が高い・電池 20%／10% を知らせる（同じ種類は 30 分に 1 回）。メニューに今の値 | オン |
+| 窓の上に乗る | 窓の上辺の近くで放すと乗る。ときどき自分で飛び乗る／飛び降りる。窓が動けばついていき、閉じたり隠れたりすると落ちる（権限は不要） | オフ |
+| メモを預ける… | 文と時刻を預けると、その時刻に手を振って知らせる。アプリが止まっていた間の分は起動後に「さっきのメモです」 | ― |
+| 話しかける… | OpenAI 互換の API（LM Studio・Splash など）に話しかけ、返事を吹き出しに出す。「会話の設定…」で場所（既定 `http://127.0.0.1:1234/v1`）とモデル名（空なら最初のモデル） | ― |
+
+優先順: 考え中（会話） ＞ 確認待ち ＞ 作業中（Claude Code・見張り・ポモドーロ） ＞ ふだん。作業中は散歩しない。
+
+### 合図の送り方（アプリは起動しない。この Mac の同じユーザーの中だけに届く）
+```
+DP=~/Applications/deskpet.app/Contents/MacOS/deskpet
+$DP --signal done "書き出しが終わりました"      # work / waiting / done / failed / idle / say
+$DP --run -- ffmpeg -i in.mov out.mp4          # 終わったら跳ねて知らせる（終了コードで成功・失敗）
+$DP --watch-pid 12345 書き出し                 # そのプロセスが終わったら知らせる
+$DP --watch-file ~/Movies/out.mp4              # ファイルができて大きさが落ち着いたら知らせる
+$DP --help-signal
+```
+
+### Claude Code のフック（~/.claude/settings.json の "hooks" に足す）
+`--hook` は stdin の JSON を読んで合図を送るだけ。何も出力せず、必ず 0 で終わる（Claude Code を止めない）。
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/Applications/deskpet.app/Contents/MacOS/deskpet --hook" }] }],
+    "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "~/Applications/deskpet.app/Contents/MacOS/deskpet --hook" }] }],
+    "Notification":     [{ "hooks": [{ "type": "command", "command": "~/Applications/deskpet.app/Contents/MacOS/deskpet --hook" }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "command": "~/Applications/deskpet.app/Contents/MacOS/deskpet --hook" }] }],
+    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "~/Applications/deskpet.app/Contents/MacOS/deskpet --hook" }] }]
+  }
+}
+```
+対応: UserPromptSubmit・PreToolUse・PostToolUse → 作業中、Notification → 確認待ち（入力待ちの通知は無視）、Stop → 完了、SessionEnd → 解除、名前に Fail/Error を含むイベント → 失敗。30 分合図が無いセッションは自動で解除。
+
+### 確認用
+- `DESKPET_POMO_SEC=10` ポモドーロを作業 10 秒・休憩 2 秒にする
+- `DESKPET_TEST_MENU=1` で起動すると、分散通知 `jp.ryo.deskpet.test`（userInfo `item`）でメニュー項目を名前の頭で押せる（`chat:文`・`perch-jump`・`perch-dump` も）。ふだんの起動では何もしない
 
 ## キャラの絵
 - シート: 横 8 コマ × 縦 9 行（視線つきは 11 行）、1 コマ 192×208 またはその 2 倍。ChatGPT Pets と同じ並び
@@ -19,5 +61,6 @@
 - 絵（`work/`）と `build/` は git に入れない
 
 ## 台詞（lines.json）
-キー: `hello_morning/day/evening/night`（起動時）、`click`、`drag`、`idle`、`morning/day/evening/night`（ときどき）。
+キー: `hello_morning/day/evening/night`（起動時）、`click`、`drag`、`idle`、`morning/day/evening/night`（ときどき）、
+`cc_waiting/done/failed`（知らせ）、`pomo_start/break/back/stop`、`mac_mem/cpu/batt_low/batt_crit`、`memo_ok`、`chat_error`。
 文字列だけを読み、制御文字は除き、80 文字・1 キー 200 件・ファイル 256KB までに制限する。

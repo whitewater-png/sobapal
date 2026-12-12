@@ -93,6 +93,12 @@ final class PetScene: SKScene {
     let body = SKSpriteNode()
     private(set) var motion = Motion.idle
     private(set) var col = 0
+    /// 何もしていないときに戻る動き（Claude Code が作業中なら work など。App.updateRest が決める）
+    private(set) var rest = Motion.idle
+    private var oneShot = false                    // 回数つきで再生中（終わると rest に戻る）
+    private var shown = (row: 0, col: 0)           // いま貼っている絵（クリック判定はこれで見る）
+    /// 視線（0=真上から時計回りに 16 方向）。11 行シートの idle のときだけ 10・11 行目の絵に差し替える
+    var gaze: Int? { didSet { if gaze != oldValue { show(motion, col) } } }
 
     init(sheet: Sheet, size: CGSize) {
         self.sheet = sheet
@@ -109,24 +115,38 @@ final class PetScene: SKScene {
     required init?(coder: NSCoder) { fatalError() }
 
     /// コマごとに長さが違うので animate(with:) ではなく「貼る→待つ」を並べる
-    func play(_ m: Motion, loops: Int = 0, then: Motion = .idle) {
+    func play(_ m: Motion, loops: Int = 0, then: Motion? = nil) {
         let changed = m != motion
         motion = m
+        oneShot = loops > 0
         body.removeAction(forKey: "anim")
         let steps = m.frames.enumerated().flatMap { (c, d) -> [SKAction] in
-            [.run { [weak self] in
-                guard let self else { return }
-                self.col = c
-                self.body.texture = self.sheet.frames[m.row][c]
-             }, .wait(forDuration: d)]
+            [.run { [weak self] in self?.show(m, c) }, .wait(forDuration: d)]
         }
         let once = SKAction.sequence(steps)
         if loops > 0 {
-            body.run(.sequence([.repeat(once, count: loops), .run { [weak self] in self?.play(then) }]), withKey: "anim")
+            body.run(.sequence([.repeat(once, count: loops), .run { [weak self] in
+                guard let self else { return }
+                self.play(then ?? self.rest)
+            }]), withKey: "anim")
         } else {
             body.run(.repeatForever(once), withKey: "anim")
         }
         if changed { squash() }
+    }
+
+    private func show(_ m: Motion, _ c: Int) {
+        col = c
+        if m == .idle, let g = gaze, sheet.rows >= 11 { shown = (9 + g / 8, g % 8) } else { shown = (m.row, c) }
+        body.texture = sheet.frames[shown.row][shown.col]
+    }
+
+    /// 戻り先の動きを変える。いま戻り先を見せているときだけ、すぐ切り替える（手を振っている途中などは邪魔しない）
+    func setRest(_ m: Motion) {
+        guard m != rest else { return }
+        let showingRest = motion == rest && !oneShot
+        rest = m
+        if showingRest { play(m) }
     }
 
     func squash(_ k: CGFloat = 0.07) {
@@ -139,7 +159,7 @@ final class PetScene: SKScene {
 
     /// 窓の中の点（左下原点）が、いま表示中の絵の上か（つぶす演出の数 % のずれは無視）
     func hits(_ p: CGPoint) -> Bool {
-        sheet.opaque(row: motion.row, col: col, u: p.x / size.width, v: 1 - p.y / size.height)
+        sheet.opaque(row: shown.row, col: shown.col, u: p.x / size.width, v: 1 - p.y / size.height)
     }
 }
 
@@ -200,6 +220,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var nextChat = Date()
     var item: NSStatusItem!
     let defaults = UserDefaults.standard
+    // 追加機能（それぞれ別ファイル）。App を弱参照で持ち、App の口（speak・line・every・updateRest など）だけを使う
+    lazy var signals = SignalCenter(app: self)     // Signals.swift  Claude Code・見張りコマンドからの合図
+    lazy var pomodoro = Pomodoro(app: self)        // Pomodoro.swift
+    lazy var macWatch = MacWatch(app: self)        // MacWatch.swift Mac の調子
+    lazy var perch = Perch(app: self)              // Perch.swift    窓のふちに乗る
+    lazy var memos = MemoBox(app: self)            // Memo.swift     メモを預ける
+    lazy var chat = Chat(app: self)                // Chat.swift     ローカル LLM と会話
+    var gazeFar = true, gazeNoticeAt = Date.distantPast
+
+    var gazeOn: Bool {
+        get { defaults.object(forKey: "gaze") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "gaze") }
+    }
 
     var chatty: Bool {
         get { defaults.object(forKey: "chatty") as? Bool ?? true }
@@ -240,9 +273,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         scene = PetScene(sheet: sheet, size: size)
         view.presentScene(scene)
         view.onClick = { [weak self] in self?.scene.play(.waving, loops: 2); self?.say("click") }
-        view.onDragStart = { [weak self] in self?.stopStroll(); self?.scene.play(.jumping) }
+        view.onDragStart = { [weak self] in self?.perch.cancelFlight(); self?.stopStroll(); self?.scene.play(.jumping) }
         view.onDragEnd = { [weak self] in
-            self?.clampToScreen(); self?.savePosition(); self?.scene.play(.jumping, loops: 1); self?.say("drag")
+            guard let self else { return }
+            self.clampToScreen(); self.perch.afterDrop(); self.savePosition()
+            self.scene.play(.jumping, loops: 1); self.say("drag")
         }
         view.menuProvider = { [weak self] in self?.makeMenu() ?? NSMenu() }
         panel.contentView = view
@@ -253,6 +288,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hitTimer = every(1 / 30) { [weak self] in
             guard let self, let p = self.panel else { return }
             self.bubble.follow(p.frame)
+            self.gazeTick()
             // 押している間は切り替えない（途中で通すと mouseUp が届かず、つかんだままになる）
             if self.view.dragging || NSEvent.pressedMouseButtons & 1 != 0 { return }
             let m = NSEvent.mouseLocation
@@ -278,6 +314,41 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: "キャラ")
         item.menu = makeMenu()
+
+        signals.start(); pomodoro.start(); macWatch.start(); memos.start()
+        if ProcessInfo.processInfo.environment["DESKPET_TEST_MENU"] == "1" { startTestHook() }
+    }
+
+    // MARK: 確認用（DESKPET_TEST_MENU=1 で起動したときだけ）。メニュー項目を名前の頭で押す・会話を送る
+    func startTestHook() {
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(testHook(_:)),
+            name: Notification.Name("jp.ryo.deskpet.test"), object: nil, suspensionBehavior: .deliverImmediately)
+    }
+    @objc func testHook(_ n: Notification) {
+        guard let cmd = n.userInfo?["item"] as? String else { return }
+        if cmd.hasPrefix("chat:") { chat.send(String(cmd.dropFirst(5))); return }
+        if cmd == "perch-dump" {
+            let vf = panel.screen?.visibleFrame ?? .zero
+            var out = "test: pet \(panel.frame) visible \(vf)\n"
+            for w in perch.windows() { out += "  \(w.id) \(w.frame) span \(String(describing: w.span))\n" }
+            FileHandle.standardError.write(Data(out.utf8)); return
+        }
+        if cmd == "perch-jump" {
+            FileHandle.standardError.write(Data("test: perch-jump \(perch.tryJump())\n".utf8)); return
+        }
+        func find(_ m: NSMenu) -> NSMenuItem? {
+            for it in m.items {
+                if it.title.hasPrefix(cmd), it.action != nil { return it }
+                if let sub = it.submenu, let hit = find(sub) { return hit }
+            }
+            return nil
+        }
+        let menu = makeMenu()
+        guard let it = find(menu), let action = it.action else {
+            FileHandle.standardError.write(Data(("test: 見つからない \(cmd) / " + menu.items.map(\.title).joined(separator: " | ") + "\n").utf8)); return
+        }
+        FileHandle.standardError.write(Data("test: \(it.title)\n".utf8))
+        NSApp.sendAction(action, to: it.target, from: it)
     }
 
     func applicationWillTerminate(_ n: Notification) { if panel != nil { savePosition() } }
@@ -296,6 +367,49 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let touched = keys.contains("click") || keys.contains("drag")
         guard chatty || touched, let text = lines.pick(keys) else { return }
         bubble.say(text, near: panel.frame)
+    }
+
+    /// 機能からの知らせ。おしゃべりの設定に関係なく出す（本人が機能を入れたときだけ呼ばれる）
+    /// lock: 出している間はほかの吹き出しで上書きさせない（メモの知らせ用）
+    func speak(_ text: String, hold: TimeInterval? = nil, lock: Bool = false) {
+        guard !text.isEmpty, panel != nil else { return }
+        bubble.say(text, near: panel.frame, hold: hold, lock: lock)
+    }
+
+    /// lines.json の key から 1 つ。無ければ fallback
+    func line(_ key: String, _ fallback: String) -> String { lines.pick([key]) ?? fallback }
+
+    /// 戻り先の動きを決め直す。考え中 > 確認待ち > 作業中（Claude Code・見張り・ポモドーロ） > ふだん
+    func updateRest() {
+        guard scene != nil else { return }
+        let r: Motion = chat.busy ? .review
+            : signals.hasWaiting ? .waiting
+            : (signals.hasWork || pomodoro.isFocus) ? .work : .idle
+        scene.setRest(r)
+    }
+
+    // MARK: 視線（マウスの方を見る）。11 行シートは視線の絵、9 行シートは体を少しかたむける
+    func gazeTick() {
+        guard let p = panel, let scene else { return }
+        let m = NSEvent.mouseLocation
+        let head = CGPoint(x: p.frame.midX, y: p.frame.minY + p.frame.height * 0.72)
+        let dx = m.x - head.x, dy = m.y - head.y, dist = hypot(dx, dy)
+        let active = gazeOn && scene.motion == .idle && !view.dragging && !perch.inFlight
+        let near = active && dist < 520 && dist > 30
+        if scene.sheet.rows >= 11 {
+            // 真上を 0 として時計回りに 16 方向
+            let a = atan2(dx, dy)                               // 真上から時計回りの角度（-π〜π）
+            scene.gaze = near ? (Int((a / (2 * .pi) * 16).rounded()) + 16) % 16 : nil
+        } else {
+            let target: CGFloat = near ? -max(-1, min(1, dx / 300)) * 0.07 : 0   // 最大 4 度ほど
+            let cur = scene.body.zRotation
+            if abs(target - cur) > 0.0005 { scene.body.zRotation = cur + (target - cur) * 0.18 }
+        }
+        // 遠くから近づいてきたら、気づいて小さく弾む
+        if dist > 400 { gazeFar = true }
+        if near, dist < 140, gazeFar, Date() >= gazeNoticeAt {
+            gazeFar = false; gazeNoticeAt = Date().addingTimeInterval(45); scene.squash(0.05)
+        }
     }
 
     /// メニューを開いている間（.eventTracking）も止まらないよう .common に載せる
@@ -317,9 +431,27 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func fill(_ menu: NSMenu) {
         menu.addItem(withTitle: "手を振って", action: #selector(wave), keyEquivalent: "").target = self
         menu.addItem(withTitle: "何か話して", action: #selector(talk), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "話しかける…", action: #selector(openChat), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        let chat = menu.addItem(withTitle: "ときどき話しかける", action: #selector(toggleChat), keyEquivalent: "")
-        chat.target = self; chat.state = chatty ? .on : .off
+        menu.addItem(withTitle: pomodoro.menuTitle, action: #selector(togglePomodoro), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "メモを預ける…", action: #selector(askMemo), keyEquivalent: "").target = self
+        memos.fillMenu(menu)
+        menu.addItem(.separator())
+        let chatItem = menu.addItem(withTitle: "ときどき話しかける", action: #selector(toggleChat), keyEquivalent: "")
+        chatItem.target = self; chatItem.state = chatty ? .on : .off
+        let toggles: [(String, Bool, Selector)] = [
+            ("マウスを目で追う", gazeOn, #selector(toggleGaze)),
+            ("窓の上に乗る", perch.enabled, #selector(togglePerch)),
+            ("Mac の調子を見る", macWatch.enabled, #selector(toggleMacWatch)),
+            ("Claude Code・見張りの知らせ", signals.enabled, #selector(toggleSignals)),
+        ]
+        for (title, on, sel) in toggles {
+            let it = menu.addItem(withTitle: title, action: sel, keyEquivalent: ""); it.target = self; it.state = on ? .on : .off
+        }
+        for text in [macWatch.statusLine, signals.statusText()].compactMap({ $0 }) where !text.isEmpty {
+            menu.addItem(withTitle: text, action: nil, keyEquivalent: "").isEnabled = false
+        }
+        menu.addItem(withTitle: "会話の設定…", action: #selector(chatSettings), keyEquivalent: "").target = self
         let login = menu.addItem(withTitle: "ログイン時に起動", action: installed ? #selector(toggleLogin) : nil, keyEquivalent: "")
         login.target = self
         switch inBundle ? SMAppService.mainApp.status : .notRegistered {
@@ -334,6 +466,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func wave() { scene.play(.waving, loops: 2); say("click") }
     @objc func talk() { bubble.say(lines.pick([Lines.partOfDay(), "idle"]) ?? "……", near: panel.frame) }
     @objc func toggleChat() { chatty.toggle(); if !chatty { bubble.hide() } }
+    @objc func openChat() { chat.open() }
+    @objc func chatSettings() { chat.settings() }
+    @objc func togglePomodoro() { if pomodoro.running { pomodoro.stop() } else { pomodoro.begin() } }
+    @objc func askMemo() { memos.ask() }
+    @objc func toggleGaze() { gazeOn.toggle(); if !gazeOn { scene.gaze = nil; scene.body.zRotation = 0 } }
+    @objc func togglePerch() { perch.enabled.toggle() }
+    @objc func toggleMacWatch() { macWatch.enabled.toggle() }
+    @objc func toggleSignals() { signals.enabled.toggle(); updateRest() }
 
     @objc func toggleLogin() {
         let svc = SMAppService.mainApp
@@ -376,15 +516,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func stopStroll() {
         strollTimer?.invalidate(); strollTimer = nil
-        if scene.motion.walking { scene.play(.idle) }
+        if scene.motion.walking { scene.play(scene.rest) }
         savePosition()
     }
 
     func stroll() {
-        guard strollTimer == nil, !view.dragging, scene.motion == .idle,
+        // 作業中（rest が idle 以外）は席を離れない
+        guard strollTimer == nil, !view.dragging, !perch.inFlight, scene.motion == .idle, scene.rest == .idle,
               let s = panel.screen?.visibleFrame else { return }
+        if perch.strollTurn() { return }                  // 窓に飛び乗る・飛び降りる番だった
+        let range = perch.strollRange(default: s.minX...(s.maxX - panel.frame.width))
         let start = panel.frame.minX
-        let x = min(max(start + .random(in: -220...220), s.minX), s.maxX - panel.frame.width)
+        let x = min(max(start + .random(in: -220...220), range.lowerBound), range.upperBound)
         let dist = abs(x - start)
         guard dist > 30 else { return }
         scene.play(x > start ? .right : .left)
@@ -392,13 +535,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         strollTimer = every(1 / 30) { [weak self] in
             guard let self else { return }
             // 歩いている途中でクリックなどで別の動きになったら、そこで止まる
-            guard self.scene.motion.walking else { self.strollTimer?.invalidate(); self.strollTimer = nil; return }
+            guard self.scene.motion.walking else { self.stopStroll(); return }
             let k = min(1, Date().timeIntervalSince(t0) / dur)
             self.panel.setFrameOrigin(CGPoint(x: start + (x - start) * k, y: self.panel.frame.minY))
             if k >= 1 { self.stopStroll() }
         }
     }
 }
+
+// 合図を送るだけの呼び出し（--signal・--hook・--run など）は、アプリを起動せずにここで終わる
+if let code = CLI.run(Array(CommandLine.arguments.dropFirst())) { exit(code) }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)                // Dock に出さない（LSUIElement と同じ）
