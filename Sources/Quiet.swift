@@ -57,7 +57,7 @@ final class QuietMode {
         }
     }
     /// いま黙っている理由（"画面共有" / "全画面" / "集中モード"）。黙っていなければ nil。覚えた値
-    private var reason: String?
+    private(set) var reason: String?
     private var wasHolding = false
     private var pending: [(text: String, hold: TimeInterval?, lock: Bool)] = []
     private var flushWork: DispatchWorkItem?

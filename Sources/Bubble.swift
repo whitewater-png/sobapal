@@ -17,7 +17,16 @@ final class BubbleView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    private var full = ""
+    private(set) var full = ""
+    /// 確認用：いま見えている文字数（透明にしていない文字）
+    var shownCount: Int {
+        var n = 0
+        let a = label.attributedStringValue
+        a.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: a.length)) { v, r, _ in
+            if (v as? NSColor) != NSColor.clear { n += (a.string as NSString).substring(with: r).count }
+        }
+        return n
+    }
     private var typer: Timer?
     /// 文字に合わせた大きさを返し、中身を並べ直す。typing なら 1 文字ずつ見せる（大きさと折り返しは最初から全文で決める）
     func layout(_ text: String, typing: Bool = false) -> CGSize {
@@ -94,6 +103,7 @@ final class BubbleView: NSView {
 final class BubblePanel: NSPanel {
     let bubble = BubbleView()
     private var hideWork: DispatchWorkItem?
+    private var generation = 0                      // 出すたびに増やす。消すアニメの終わりが、後から出した吹き出しを閉じないように
     /// この時刻までは、ほかの吹き出しで上書きしない（メモの知らせなど、消えると困るもの）
     private(set) var lockedUntil = Date.distantPast
     var locked: Bool { Date() < lockedUntil }
@@ -117,6 +127,7 @@ final class BubblePanel: NSPanel {
     /// hold: 出しておく秒数。省略時は文字数から決める（最長 9 秒）
     func say(_ text: String, near pet: NSRect, hold: TimeInterval? = nil, lock: Bool = false) {
         if locked && !lock { return }
+        generation += 1
         var text = text
         if locked, lock, let old = lockedText, old != text { text = text + "\n" + old }   // 前の知らせ（メモなど）を消さない
         hideWork?.cancel()
@@ -141,9 +152,11 @@ final class BubblePanel: NSPanel {
         lockedUntil = .distantPast
         lockedText = nil
         guard isVisible else { return }
+        let g = generation
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; animator().alphaValue = 0 },
                                             completionHandler: { [weak self] in
-            if self?.alphaValue == 0 { self?.orderOut(nil) }
+            guard let self, self.generation == g else { return }
+            self.orderOut(nil)
         })
     }
 

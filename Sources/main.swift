@@ -4,6 +4,7 @@
 import AppKit
 import ServiceManagement
 import SpriteKit
+import EventKit
 
 let petHeight: CGFloat = 150                       // 画面上の高さ（pt）
 
@@ -115,6 +116,7 @@ final class PetScene: SKScene {
     let pet = SKNode()                             // キャラ一式。足もと中央が原点（App が置き場所を決める）
     let body = SKSpriteNode()
     private let ghost = SKSpriteNode()             // 動きの切り替えで前の絵を少しだけ重ねる
+    var ghostAlpha: CGFloat { ghost.alpha }
     let shadow: SKShapeNode
     private let zzz = SKLabelNode(text: "z")
     private(set) var motion = Motion.idle
@@ -128,7 +130,12 @@ final class PetScene: SKScene {
     /// 地面からの高さ（跳んでいる・落ちている間）。影を小さく薄くする
     var airHeight: CGFloat = 0 { didSet { if airHeight != oldValue { updateShadow() } } }
     /// 歩きのコマ送りの速さ（移動の速さに合わせて、足が滑って見えないようにする）
-    var walkRate: CGFloat = 1 { didSet { if motion.walking { body.action(forKey: "anim")?.speed = walkRate } } }
+    /// 歩き（回数なし）のコマ送りは SKAction でなく update で自前に進める。
+    /// 走っているアクションの speed を途中で変えると SpriteKit ではアクションが止まる（2026-12 実測・最小再現あり）
+    var walkRate: CGFloat = 1
+    private var walkPhase = 0.0, walkLast: TimeInterval?
+    private var manualWalk = false
+    private let animator = SKNode()                // コマ送りのアクションだけを走らせるノード
     private(set) var sleeping = false
     var shadowOn = true { didSet { updateShadow() } }
     var onFrame: ((TimeInterval) -> Void)?
@@ -143,6 +150,7 @@ final class PetScene: SKScene {
         anchorPoint = .zero
         pet.position = CGPoint(x: size.width / 2, y: 0)
         addChild(pet)
+        addChild(animator)
         shadow.fillColor = .black; shadow.strokeColor = .clear; shadow.zPosition = -1
         pet.addChild(shadow)
         for s in [body, ghost] {
@@ -188,7 +196,9 @@ final class PetScene: SKScene {
         }
         motion = m
         oneShot = loops > 0
-        body.removeAction(forKey: "anim")
+        animator.removeAction(forKey: "anim")
+        manualWalk = m.walking && loops == 0
+        if manualWalk { walkPhase = 0; walkLast = nil; show(m, steps(m)[0].col); if changed { squash() }; return }
         // 常態の動きはコマの長さを少しゆらす（同じループの繰り返しに見えないように）
         let jitter = m.calm && loops == 0
         let seq = steps(m).flatMap { (c, d) -> [SKAction] in
@@ -205,8 +215,7 @@ final class PetScene: SKScene {
         } else {
             action = .repeatForever(once)
         }
-        body.run(action, withKey: "anim")
-        if m.walking { body.action(forKey: "anim")?.speed = walkRate }
+        animator.run(action, withKey: "anim")
         if changed { squash() }
     }
 
@@ -233,7 +242,7 @@ final class PetScene: SKScene {
         sleeping = on
         zzz.removeAllActions()
         if on {
-            body.removeAction(forKey: "anim")
+            animator.removeAction(forKey: "anim")
             let blink = min(3, Motion.idle.frames.count - 1) * (sheet.cols / 8)
             motion = .idle; oneShot = false
             shown = (Motion.idle.row, blink); col = blink
@@ -273,6 +282,14 @@ final class PetScene: SKScene {
     /// 呼吸（常態のときだけ縦にごくわずか伸び縮み）。毎フレーム SKView から呼ばれる
     override func update(_ t: TimeInterval) {
         onFrame?(t)
+        if manualWalk {
+            let dt = min(0.1, t - (walkLast ?? t)); walkLast = t
+            let st = steps(motion), cycle = st.reduce(0) { $0 + $1.dur }
+            walkPhase = (walkPhase + dt * Double(walkRate)).truncatingRemainder(dividingBy: cycle)
+            var acc = 0.0, c = st[0].col
+            for s in st { acc += s.dur; if walkPhase < acc { c = s.col; break } }
+            if c != col { show(motion, c) }
+        }
         let amp: CGFloat = sleeping ? 0.018 : (motion.calm ? 0.007 : 0)
         let period = sleeping ? 4.6 : 3.4
         pet.yScale = 1 + amp * CGFloat(sin(t * 2 * .pi / period))
@@ -635,12 +652,27 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             for w in perch.windows() { out += "  \(w.id) \(w.frame) span \(String(describing: w.span))\n" }
             testLog(out); return
         }
+        if cmd == "calendar" {
+            testLog("calendar enabled=\(calendar.enabled) status=\(EKEventStore.authorizationStatus(for: .event).rawValue)（0=未決定 1=制限 2=拒否 3=許可 4=書き込みのみ）"); return
+        }
+        if cmd == "bubble" {
+            let b = bubble.bubble
+            testLog("bubble visible=\(bubble.isVisible) alpha=\(String(format: "%.2f", bubble.alphaValue)) frame=\(bubble.frame) "
+                    + "shown=\(b.shownCount)/\(b.full.count) pop=\(b.layer?.animation(forKey: "pop") != nil) locked=\(bubble.locked) text=\(b.full.replacingOccurrences(of: "\n", with: "⏎"))")
+            return
+        }
+        if cmd.hasPrefix("speak:") { speak(String(cmd.dropFirst(6))); return }
+        if cmd.hasPrefix("speaklock:") { speak(String(cmd.dropFirst(10)), hold: 30, lock: true); return }
+        if cmd.hasPrefix("play:") {
+            if let m = Motion.allCases.first(where: { "\($0)" == String(cmd.dropFirst(5)) }) { scene.play(m, loops: 1) }
+            testLog("ghost=\(String(format: "%.2f", scene.ghostAlpha))"); return
+        }
         if cmd == "perch-jump" { testLog("perch-jump \(perch.tryJump())"); return }
         if cmd == "stroll" { stroll(force: true); testLog("stroll \(isAnimating("walk"))"); return }
         if cmd == "state" {
             testLog("motion=\(scene.motion) rest=\(scene.rest) sleeping=\(scene.sleeping) fps=\(view.preferredFramesPerSecond) "
                     + "pet=\(petFrame) panel=\(panel.frame) overlay=\(overlay) rot=\(scene.body.zRotation) "
-                    + "frames=\(frameCount) quiet=\(quiet.holding) asleep=\(away.asleep) cols=\(scene.sheet.cols)")
+                    + "frames=\(frameCount) quiet=\(quiet.holding)(\(quiet.reason ?? "-")) shadow=\(String(format: "%.3f", scene.shadow.alpha)) ghost=\(String(format: "%.2f", scene.ghostAlpha)) yScale=\(String(format: "%.4f", scene.pet.yScale)) asleep=\(away.asleep) cols=\(scene.sheet.cols)")
             return
         }
         func find(_ m: NSMenu) -> NSMenuItem? {
