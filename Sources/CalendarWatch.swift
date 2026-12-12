@@ -47,6 +47,8 @@ final class CalendarWatch {
     }
 
     private func requestAccess(_ done: @escaping (Bool) -> Void) {
+        // Dock に出ないアプリは、前に出ていないと許可のダイアログが出るのが遅れる（2026-12 実機）
+        NSApp.activate(ignoringOtherApps: true)
         let reply: (Bool, Error?) -> Void = { ok, _ in DispatchQueue.main.async { done(ok) } }
         if #available(macOS 14.0, *) { store.requestFullAccessToEvents(completion: reply) }
         else { store.requestAccess(to: .event, completion: reply) }
