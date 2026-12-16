@@ -179,6 +179,17 @@
                 require(ok && !t.hasPrefix("お知らせが") && t.contains("言いません"), "P1 隠れ LEAK: 隠れている間に預かった休憩が、「今日はもう言わない」のあとに出た：\(t)")
                 bubble.hide(); defaults.removeObject(forKey: App.breakMutedKey)
             }
+            // P3 隠れている間に日が変わった：出てきても出ない（預かりに新しい知らせが入らなくても、出す直前に確かめ直す）
+            step(0.3) { [self] in
+                hidePet(minutes: 5)
+                fresh(); companion.breakCheck(idle: 0, elapsedMin: 60)
+                companion.nowProvider = { Date().addingTimeInterval(86_400) }
+                revealPet()
+            }
+            step(2.5) { [self] in
+                require(!bubble.showing, "P3 隠れ LEAK: 隠れている間に日が変わったのに、預かった休憩が出た：\(bubble.bubble.full)")
+                companion.nowProvider = { Date() }
+            }
 
             step(0.2) { [self] in
                 print("OK live polish（\(String(format: "%.1f", Date().timeIntervalSince(started))) 秒）")
