@@ -17,10 +17,10 @@ enum StudioPrefs {
         ("bubbleSeconds", .double(6, 3...20)), ("bubbleFont", .double(14, 12...22)),
         ("petName", .string("")), ("petMood", .int(0, 0...5)),
         ("workMinutes", .int(25, 1...90)), ("restMinutes", .int(5, 1...30)), ("petChime", .bool(false)),
-    ]
         // LANE-SPECS: perf
         //
         // LANE-SPECS: guard
+        ("quietCall", .bool(true)),
         //
         // LANE-SPECS: assist
         //
@@ -30,6 +30,7 @@ enum StudioPrefs {
         //
         // LANE-SPECS: touch
         //
+    ]
     static let moodNames = ["いつも通り", "おっとり", "元気", "甘えん坊", "しっかり者", "無口"]
     static let nameLimit = 20
     static let notification = Notification.Name("DeskpetPreferences")
@@ -515,6 +516,7 @@ struct WatchPage: View {
             StepRow(m: m, key: "restMinutes", title: "休憩", detail: nil, range: 1...30, last: true)
         }
         // LANE-STUDIO-WatchPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
+        GuardCard(m: m)
     }
 }
 

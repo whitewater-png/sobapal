@@ -74,6 +74,7 @@ extension App {
         // LANE-START: perf
         //
         // LANE-START: guard
+        guardStart()
         //
         // LANE-START: assist
         //

@@ -14,6 +14,19 @@ struct AWState {
 }
 enum AWEvent: Equatable { case none, started, ended }
 
+/// 走査の間隔（案 3）。対象が 1 つも見つからない走査が続いたら 5 → 15 → 30 秒に伸ばし、見つかったら 5 秒に戻す
+struct AWBackoff: Equatable {
+    static let steps: [Double] = [5, 15, 30]
+    static let emptyPerStep = 6                 // 空振りがこの回数続くごとに 1 段伸ばす
+    private(set) var empty = 0
+    var interval: Double { Self.steps[min(empty / Self.emptyPerStep, Self.steps.count - 1)] }
+    /// 1 回の走査の結果を入れて、次の間隔（秒）を返す
+    mutating func feed(found: Bool) -> Double {
+        empty = found ? 0 : min(empty + 1, Self.emptyPerStep * Self.steps.count)
+        return interval
+    }
+}
+
 enum AWRule {
     static let minAge = 20.0, highUsage = 0.3, appHigh = 30.0, appLow = 60.0
 
@@ -196,6 +209,8 @@ final class AutoWatch: NSObject {
     private var timer: Timer?
     private var busy = false
     private var announced: [String: Date] = [:]      // 名前ごとの「見張ります」の最終時刻
+    private var backoff = AWBackoff()                // 走査の間隔（見つからない間は伸ばす）
+    private(set) var interval = AWBackoff.steps[0]
 
     init(app: App) { self.app = app }
 
@@ -205,6 +220,7 @@ final class AutoWatch: NSObject {
             let was = enabled
             app?.defaults.set(newValue, forKey: "autoWatch")
             if was && !newValue { clearAll() }
+            if !was && newValue { backoff = AWBackoff(); if timer != nil, interval != backoff.interval { schedule(backoff.interval) } }
         }
     }
 
@@ -219,8 +235,12 @@ final class AutoWatch: NSObject {
         return live.count == 1 ? "自動見張り中：\(first.name)" : "自動見張り中：\(first.name) ほか \(live.count - 1) 件"
     }
 
-    func start() {
-        timer = app?.every(5) { [weak self] in self?.tick() }
+    func start() { schedule(backoff.interval) }
+
+    private func schedule(_ sec: Double) {
+        timer?.invalidate()
+        interval = sec
+        timer = app?.every(sec) { [weak self] in self?.tick() }
     }
 
     private var ignored = Set<String>()
@@ -256,8 +276,11 @@ final class AutoWatch: NSObject {
         }
     }
 
-    private func apply(_ seen: [ProcReader.Seen], now: Double) {
+    func apply(_ seen: [ProcReader.Seen], now: Double) {
         guard let app = app else { return }
+        // 対象が 1 つも見つからない走査が続くあいだは、間隔を伸ばす（見つかったら 5 秒に戻る）
+        let next = backoff.feed(found: !seen.isEmpty || tracks.values.contains { $0.st.started })
+        if next != interval { schedule(next) }
         var present = Set<String>()
         for s in seen {
             let key = "\(s.pid):\(Int(s.start))"
