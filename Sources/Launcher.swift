@@ -7,6 +7,7 @@ struct LauncherEntry: Codable, Equatable { var name: String; var kind: String; v
 
 enum LauncherLogic {
     static let maxCount = 30, nameLimit = 30, pathLimit = 1024, urlLimit = 2000, scriptLimit = 2000
+    static let maxFileSize = 256_000                       // これより大きい launcher.json は読まない（メニューを開くたびに読むため）
     static let kinds = ["app", "folder", "url", "script"]
 
     struct Loaded: Equatable {
@@ -19,6 +20,7 @@ enum LauncherLogic {
     /// 1 件ずつ読む。壊れた件は飛ばして数え、31 件目からは「超えた」と数える（黙って消さない）
     static func load(_ data: Data?) -> Loaded {
         guard let data else { return Loaded() }
+        guard data.count <= maxFileSize else { return Loaded(unreadable: true) }
         guard let list = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return Loaded(unreadable: true) }
         var out = Loaded()
         for item in list {
@@ -71,27 +73,29 @@ enum LauncherLogic {
         return path
     }
 
-    // 確認済みの印：launcher.json の中身の SHA-256
     static func sha256Hex(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
-    static func needsApproval(hash: String, approved: String?) -> Bool { approved != hash }
 
-    /// 実行前の確認ダイアログの本文。押したスクリプトの名前とコマンド、同じ一覧のほかのスクリプトも見せる
-    static func approvalText(picked: LauncherEntry, all: [LauncherEntry]) -> String {
-        var s = "「\(picked.name)」を実行します。\n\nコマンド：\n\(String(picked.target.prefix(300)))"
-        let others = all.filter { $0.kind == "script" && $0 != picked }
-        if !others.isEmpty {
-            s += "\n\nこの一覧には、ほかにもスクリプトがあります："
-            for o in others.prefix(6) { s += "\n・\(o.name)：\(String(o.target.prefix(60)).replacingOccurrences(of: "\n", with: " "))" }
-            if others.count > 6 { s += "\n・ほか \(others.count - 6) 件" }
-        }
-        s += "\n\n一覧のファイルが書き換わるまで、この確認はもう出ません。"
-        return s
+    // スクリプトは 1 本ずつ確認する。許可した「名前＋中身」の印（SHA-256）を、許可した分だけ覚える。
+    // 名前か中身が 1 文字でも変われば別の印になり、また確認する（ファイル全体の一括許可はしない）
+    static let approvedLimit = 200
+
+    /// 名前と中身（全文）から作る印。境目をずらしても同じにならないよう、間に NUL（名前からは制御文字を除いてあるので入らない）を挟む
+    static func scriptMark(_ e: LauncherEntry) -> String { sha256Hex(Data((e.name + "\u{0}" + e.target).utf8)) }
+    static func needsApproval(mark: String, approved: [String]) -> Bool { !approved.contains(mark) }
+    /// 許可を 1 つ足す（重ねない。上限を超えたら古いものから忘れる＝また確認するだけで、安全側）
+    static func approved(adding mark: String, to list: [String]) -> [String] {
+        Array((list.filter { $0 != mark } + [mark]).suffix(approvedLimit))
+    }
+
+    /// 確認ダイアログの本文。コマンドの全文は、本文ではなく下のスクロールできる文字欄に出す
+    static func approvalMessage(_ e: LauncherEntry) -> String {
+        "「\(e.name)」を実行します。\n下の欄が、実行するコマンドの全文です（\(e.target.count) 文字。長いときは欄を動かして最後まで読めます）。\n許可すると、名前もコマンドも同じあいだは、次から確認しません。"
     }
 
     /// メニューに添える注意書き（読めなかった件数など）
     static func notices(_ l: Loaded) -> [String] {
         var out: [String] = []
-        if l.unreadable { out.append("launcher.json を読めませんでした（形式を確かめてください）") }
+        if l.unreadable { out.append("よく使うものの一覧を読めませんでした（大きすぎるか、書き方がちがいます）") }
         if l.invalid > 0 { out.append("読めなかった項目が \(l.invalid) 件あります（飛ばしています）") }
         if l.overflow > 0 { out.append("\(maxCount) 件を超えた \(l.overflow) 件は表示していません") }
         return out
@@ -112,30 +116,51 @@ enum LauncherLogic {
 
 final class LauncherBox: NSObject {
     weak var app: App?
-    /// 確認ダイアログ（確認用アプリでは差し替えて、画面を止めない）
-    var confirmScript: (String) -> Bool = { text in
-        NSApp.activate(ignoringOtherApps: true)
-        let a = NSAlert()
-        a.messageText = "スクリプトを実行しますか？"
-        a.informativeText = text
-        a.addButton(withTitle: "実行する"); a.addButton(withTitle: "やめる")
-        return a.runModal() == .alertFirstButtonReturn
-    }
-    static let approvedKey = "launcherApprovedHash"
+    /// 確認ダイアログ（確認用アプリでは差し替えて、画面を止めない）。許可するなら true
+    var confirmScript: (LauncherEntry) -> Bool = { LauncherBox.askConfirm($0) }
+    /// 許可したスクリプトの印（名前＋中身の SHA-256）の配列。古い launcherApprovedHash（ファイル全体の一括許可）は読まない
+    static let approvedKey = "launcherApproved"
     private var snapshot = LauncherLogic.Loaded()
-    private var snapshotHash = ""
     private var running: [Process] = []
 
     init(app: App) { self.app = app; super.init() }
 
     static var fileURL: URL { DeskpetPaths.support.appendingPathComponent("launcher.json") }
 
-    /// 毎回読み直す（外から書き換えられても追従）。読んだ中身から作ったハッシュと一覧を、同じ瞬間のものとして持つ
+    /// 確認ダイアログの「コマンドの全文」欄：スクロールできる読み取り専用の文字欄（先頭だけ見せて残りを走らせる、を防ぐ）
+    static func commandView(for e: LauncherEntry) -> NSScrollView {
+        let sv = NSScrollView(frame: NSRect(x: 0, y: 0, width: 440, height: 170))
+        sv.hasVerticalScroller = true; sv.autohidesScrollers = false; sv.borderType = .bezelBorder
+        let tv = NSTextView(frame: NSRect(origin: .zero, size: sv.contentSize))
+        tv.isEditable = false; tv.isSelectable = true; tv.isRichText = false
+        tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        tv.textContainerInset = NSSize(width: 4, height: 4)
+        tv.autoresizingMask = [.width]; tv.isVerticallyResizable = true; tv.isHorizontallyResizable = false
+        tv.textContainer?.widthTracksTextView = true
+        tv.string = e.target
+        sv.documentView = tv
+        return sv
+    }
+
+    static func askConfirm(_ e: LauncherEntry) -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = "スクリプトを実行しますか？"
+        a.informativeText = LauncherLogic.approvalMessage(e)
+        a.accessoryView = commandView(for: e)
+        a.addButton(withTitle: "実行する"); a.addButton(withTitle: "やめる")
+        return a.runModal() == .alertFirstButtonReturn
+    }
+
+    /// 毎回読み直す（外から書き換えられても追従）。大きすぎるファイルは読まない
     @discardableResult
     func reload() -> LauncherLogic.Loaded {
-        let data = try? Data(contentsOf: Self.fileURL)
-        snapshot = LauncherLogic.load(data)
-        snapshotHash = LauncherLogic.sha256Hex(data ?? Data())
+        let url = Self.fileURL
+        if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > LauncherLogic.maxFileSize {
+            snapshot = LauncherLogic.Loaded(unreadable: true)
+        } else {
+            snapshot = LauncherLogic.load(try? Data(contentsOf: url))
+        }
         return snapshot
     }
     var entries: [LauncherEntry] { snapshot.entries }
@@ -193,12 +218,14 @@ final class LauncherBox: NSObject {
         return false
     }
 
-    /// スクリプト：/bin/zsh -c（ログインシェルにしない）。一覧のファイルの中身が前に確認したものと違うときだけ、実行前に確認する
+    /// スクリプト：/bin/zsh -c（ログインシェルにしない）。1 本ずつ、名前＋中身（全文）の印が許可済みでなければ、実行前に確認する。
+    /// 見せた中身と走らせる中身は同じ `e`（メニューを開いたときに読んだ一覧のもの）
     private func runScript(_ e: LauncherEntry) -> Bool {
-        let approved = app?.defaults.string(forKey: Self.approvedKey)
-        if LauncherLogic.needsApproval(hash: snapshotHash, approved: approved) {
-            guard confirmScript(LauncherLogic.approvalText(picked: e, all: snapshot.entries)) else { return false }
-            app?.defaults.set(snapshotHash, forKey: Self.approvedKey)
+        let mark = LauncherLogic.scriptMark(e)
+        let approved = app?.defaults.stringArray(forKey: Self.approvedKey) ?? []
+        if LauncherLogic.needsApproval(mark: mark, approved: approved) {
+            guard confirmScript(e) else { return false }
+            app?.defaults.set(LauncherLogic.approved(adding: mark, to: approved), forKey: Self.approvedKey)
         }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
@@ -211,7 +238,7 @@ final class LauncherBox: NSObject {
         p.terminationHandler = { [weak self] done in DispatchQueue.main.async { self?.running.removeAll { $0 === done } } }
         do { try p.run() } catch { return fail(e) }
         running.append(p)
-        if let app, !app.quiet.holding { app.bubble.say("「\(e.name)」を実行しました。", near: app.petFrame, hold: 3) }
+        if let app, !app.quiet.holding { app.bubble.say("「\(e.name)」の実行を始めました。", near: app.petFrame, hold: 3) }
         return true
     }
 

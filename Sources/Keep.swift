@@ -203,6 +203,17 @@ final class KeepBox: NSObject {
         app.speak(app.line("keep_ok", "キープしました。"))
     }
 
+    /// 案 16：キャラに落とされた文字を 1 件足す（ダイアログなし。吹き出しには出さない）。足せたら .keep、断ったら理由
+    func addDropped(_ raw: String) -> TextDropLogic.Outcome {
+        load()
+        let r = TextDropLogic.judge(raw, existing: keeps.count)
+        guard case .keep(let t) = r else { return r }
+        guard let next = KeepLogic.added(keeps, text: t, id: UUID().uuidString, now: Date()) else { return .full }
+        keeps = next
+        save()
+        return r
+    }
+
     // MARK: メニュー
     func fillMenu(_ menu: NSMenu) {
         load()

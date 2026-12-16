@@ -134,6 +134,13 @@ final class MotionKit {
     /// 省エネかどうかが変わったかもしれないとき（描く回数と絵のコマ数に反映する）
     private func ecoChanged() { app?.updateRate(); app?.scene?.thin = eco }
 
+    /// システムの「視差効果を減らす」が切り替わった。止まっている描画も起こして、すぐ見た目に反映する
+    func systemReduceChanged() {
+        systemReduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        app?.scene?.still = reduced
+        app?.scene?.onWake?()
+    }
+
     init(app: App) {
         self.app = app
         reloadPrefs(); reloadSystem()
@@ -146,9 +153,7 @@ final class MotionKit {
                 self?.reloadSystem(); self?.ecoChanged()
             },
             ws.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                guard let self else { return }
-                self.systemReduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                self.app?.scene?.still = self.reduced
+                self?.systemReduceChanged()
             },
             nc.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.prefsDirty = true },
         ]
@@ -257,9 +262,9 @@ final class MotionKit {
     }
 
     // MARK: 毎フレーム（重なりフェード・頭なで・回避）
-    func tick(_ dt: TimeInterval) {
+    func tick(_ dt: TimeInterval, mouse: CGPoint? = nil) {
         guard let app, let panel = app.panel, let scene = app.scene, let view = app.view, panel.isVisible else { return }
-        let f = app.petFrame, m = NSEvent.mouseLocation
+        let f = app.petFrame, m = mouse ?? NSEvent.mouseLocation          // mouse は確認用（マウス位置を与えて試す）
         let down = NSEvent.pressedMouseButtons != 0
         let over = f.contains(m) && !view.dragging && !view.pressed
         let target = CGFloat(MotionPure.fadeTarget(opacity: cached.opacity, fade: cached.fade, over: over))
@@ -281,7 +286,7 @@ final class MotionKit {
         }
 
         // 回避：マウスが近づいたら離れる（動きを減らす設定・眠っている間・つかまれている間はしない）
-        if cached.dodge, !reduced, !down, !hidden, Date() >= dodgeAt, !app.strolling, !scene.sleeping,
+        if cached.dodge, !reduced, !down, !hidden, Date() >= dodgeAt, !app.strolling, !scene.sleeping, !app.peek.waiting,
            !app.perch.inFlight, scene.motion == .idle, scene.rest == .idle {
             let c = CGPoint(x: f.midX, y: f.midY)
             if hypot(m.x - c.x, m.y - c.y) < max(60, f.width * 0.55), let s = app.petScreen?.visibleFrame {

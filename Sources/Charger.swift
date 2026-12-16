@@ -53,6 +53,9 @@ final class ChargerWatch: NSObject {
     private(set) var noticeCount = 0
     private(set) var lastNotice = ""
     var clock: () -> Double = { ProcessInfo.processInfo.systemUptime }
+    /// スリープ復帰後の静かな時間の終わり（復帰後 30 秒は言わない。状態は覚える）
+    static let wakeQuiet = 30.0
+    private(set) var wakeUntil = 0.0
     var hasBattery: () -> Bool = { MacProbe.battery() != nil }
     var pluggedProvider: () -> Bool? = { ChargerProbe.pluggedIn() }
 
@@ -69,16 +72,22 @@ final class ChargerWatch: NSObject {
         guard let src = IOPSNotificationCreateRunLoopSource({ raw in
             guard let raw else { return }
             let me = Unmanaged<ChargerWatch>.fromOpaque(raw).takeUnretainedValue()
-            DispatchQueue.main.async { me.changed() }
+            // 1 秒おいてから見る：スリープ復帰の通知（didWake）より先に電源の通知が来ても、復帰直後の判定が間に合うように
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { me.changed() }
         }, ctx)?.takeRetainedValue() else { return }
         CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
         source = src
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
     }
 
     func stop() {
         if let src = source { CFRunLoopRemoveSource(CFRunLoopGetMain(), src, .commonModes) }
         source = nil
+        NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.didWakeNotification, object: nil)
     }
+
+    /// スリープ中に抜き差しがあっても、復帰直後には言わない（状態だけ覚える）
+    @objc func didWake() { wakeUntil = clock() + Self.wakeQuiet }
 
     /// 電源の情報が変わった（つないだ・外した・電池の残りが変わった）
     func changed() {
@@ -88,7 +97,7 @@ final class ChargerWatch: NSObject {
 
     func evaluate(plugged: Bool) {
         guard let app else { return }
-        let muted = !enabled || app.quiet.holding || app.mo.concealed || app.petHidden
+        let muted = !enabled || app.guardMuted || clock() < wakeUntil
         switch ChargerPure.step(&state, plugged: plugged, now: clock(), day: ChargerPure.dayKey(Date()), muted: muted) {
         case .plugged: say(app.line("charger_plug", "ありがとうございます。"))
         case .unplugged: say(app.line("charger_unplug", "いってらっしゃい。"))

@@ -214,7 +214,14 @@ final class SignalCenter {
         }
     }
     /// 自分で頼んだ見張り（--run・--watch-pid・--watch-file・ファイルを落とした見張り）で作業中のものの数（案 8）
-    var requestedWatchCount: Int { sessions.reduce(0) { $0 + ($1.value.state == "work" && AwakePure.isRequested(session: $1.key) ? 1 : 0) } }
+    /// --run と --watch-file は送っている CLI 自身の pid が分かるので、CLI が消えていたら（SIGKILL など）数えない
+    var requestedWatchCount: Int {
+        sessions.reduce(0) { n, kv in
+            guard kv.value.state == "work", AwakePure.isRequested(session: kv.key) else { return n }
+            if let pid = AwakePure.ownerPid(session: kv.key), !AwakeProbe.alive(pid) { return n }
+            return n + 1
+        }
+    }
     var hasWork: Bool { enabled && sessions.values.contains { $0.state == "work" } }
     var hasWaiting: Bool { enabled && sessions.values.contains { $0.state == "waiting" } }
 

@@ -49,8 +49,10 @@ enum StatsText {
         return "\(h)\(sp)時間\(sp)\(r)\(sp)分"
     }
 
-    /// 打鍵だけの日（ほかの記録が無い日）は、この回数以上のときだけまとめに入れる（数回の打鍵で 18 時に話しかけない）
+    /// キーを打った回数だけの日（ほかの記録が無い日）は、この回数以上のときだけまとめに入れる（数回の打鍵で 18 時に話しかけない）
     static let typingOnlyMin = 500
+    /// 表示の言い方（専門語の「打鍵」を避ける）
+    static let keysLabel = "キーを打った回数"
 
     /// 夕方のまとめ。0 の項目は言わない。何も無ければ nil
     static func summary(_ d: StatsDay, tail: String) -> String? {
@@ -59,7 +61,7 @@ enum StatsText {
         if let t = duration(d.workSec, spaced: true) { parts.append("作業 \(t)") }
         let done = d.task            // 自動見張りの完了も合図の done として task に数えられている（auto は内訳）
         if done > 0 { parts.append("できあがり \(done) 件") }
-        if d.keys > 0 && (!parts.isEmpty || d.keys >= typingOnlyMin) { parts.append("打鍵 \(KeyCountLogic.amount(d.keys))") }
+        if d.keys > 0 && (!parts.isEmpty || d.keys >= typingOnlyMin) { parts.append("\(keysLabel) \(KeyCountLogic.amount(d.keys))") }
         guard !parts.isEmpty else { return nil }
         return "今日は" + parts.joined(separator: "、") + "でした。" + tail
     }
@@ -71,7 +73,7 @@ enum StatsText {
         if let t = duration(d.workSec) { parts.append("作業 \(t)") }
         let done = d.task            // 自動見張りの完了も合図の done として task に数えられている（auto は内訳）
         if done > 0 { parts.append("完了 \(done)") }
-        if d.keys > 0 { parts.append("打鍵 \(KeyCountLogic.amount(d.keys))") }
+        if d.keys > 0 { parts.append("\(keysLabel) \(KeyCountLogic.amount(d.keys))") }
         return parts.isEmpty ? nil : "今日：" + parts.joined(separator: "・")
     }
 
@@ -98,7 +100,7 @@ final class DailyStats {
     private var timer: Timer?
     private var lastTick: Date?
     private let keyData = "stats", keySummaryDay = "statsSummaryDay"
-    private let keyCounter = KeyCounter()             // 案 13：打鍵の回数（KeyCount.swift）
+    var keyCounter = KeyCounter()                     // 案 13：打鍵の回数（KeyCount.swift）。確認用アプリが読み取りを差し替える
 
     /// 設定 keyCount（既定オン）。キーの中身は読まず、回数だけ数える
     var keyCountOn: Bool { app?.defaults.object(forKey: "keyCount") as? Bool ?? true }
@@ -107,7 +109,7 @@ final class DailyStats {
         guard keyCountOn, app?.defaults.object(forKey: "typingQuiet") as? Bool ?? true else { return false }
         return keyCounter.busy()
     }
-    /// 打鍵を数えているか確認用に今日の回数を返す
+    /// 確認用：今日の回数
     var keysToday: Int { days[todayIndex()].keys }
 
     init(app: App) {
@@ -197,4 +199,6 @@ final class DailyStats {
     }
 
     var menuLine: String? { StatsText.menuLine(shown(days[todayIndex()])) }
+    /// 今日の記録（打鍵を数えない設定のときは打鍵 0）。案 19 のホバーの吹き出しが読む
+    var todayRecord: StatsDay { shown(days[todayIndex()]) }
 }

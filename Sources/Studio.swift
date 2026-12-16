@@ -34,6 +34,7 @@ enum StudioPrefs {
         ("fxDecor", .bool(true)), ("musicSway", .bool(true)), ("seasonal", .bool(true)),   // 案 21・22・26・30 の飾り／案 25／案 27
         //
         // LANE-SPECS: touch
+        ("petToss", .bool(true)), ("petPeek", .bool(true)), ("hoverInfo", .bool(true)),   // 案 24・23・19
         //
     ]
     static let moodNames = ["いつも通り", "おっとり", "元気", "甘えん坊", "しっかり者", "無口"]
@@ -462,7 +463,8 @@ struct MotionPage: View {
             SliderRow(m: m, key: "bubbleFont", title: "文字の大きさ", detail: nil, range: 12...22, step: 1, format: { "\(Int($0)) pt" }, last: true)
         }
         // LANE-STUDIO-MotionPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
-        FxCard(m: m)
+        FxCard(m: m)                                             // 案 21・22・25・26・27・30（FxCards.swift）
+        TouchCard(m: m)                                          // 案 24・23・19（StudioTouch.swift）
     }
 }
 
@@ -486,8 +488,8 @@ struct DisplayPage: View {
             KeyToggleRow(m: m, key: "petFade", title: "マウスが近いと薄くする", detail: nil)
             KeyToggleRow(m: m, key: "petShareHide", title: "Zoom の画面共有中は隠れる", detail: "検出には数秒かかります。機密画面は共有前に手動で隠してください")
             ToggleRow(m: m, id: "overlay")
-            KeyToggleRow(m: m, key: "petEco", title: "省エネ（自動）", detail: "低電力モードや本体が熱いときに、描く回数を減らします")
-            KeyToggleRow(m: m, key: "petEcoBattery", title: "電池のときも省エネ", detail: "電源につながっていないときも、描く回数を減らします")
+            KeyToggleRow(m: m, key: "petEco", title: "省エネ（自動）", detail: "低電力モードや本体が熱いときに、描く回数を減らします。なめらかな絵は動きが少し粗くなります")
+            KeyToggleRow(m: m, key: "petEcoBattery", title: "電池のときも省エネ", detail: "「省エネ（自動）」がオンのとき、電源につながっていなくても同じようにします")
             KeyToggleRow(m: m, key: "petIdlePause", title: "止まっている間は描かない", detail: "じっとしている間は、絵が変わるときだけ描きます。動きがおかしいときはオフにしてください", last: true)
         }
         if m.hidePet != nil {
