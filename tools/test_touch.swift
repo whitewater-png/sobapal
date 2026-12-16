@@ -125,6 +125,8 @@ let fromWin = TossPure.plan(start: (500 - 69, 300), v: (900, 0), bounds: bnd, wi
 check("24 窓の上から横に投げると浮いて、窓のふちを越えれば床へ落ちる", fromWin.duration > 0.3 && fromWin.landedOn == nil && fromWin.end.y == gnd)
 check("24 手前の窓（先に当たる窓）を選ぶ", { let hi = TossPure.Surface(y: 500, lo: 0, hi: 2000), lo = TossPure.Surface(y: 200, lo: 0, hi: 2000)
     let p = TossPure.plan(start: (500, gnd), v: (0, 2000), bounds: bnd, width: 138, surfaces: [lo, hi]); return p.landedOn == 1 && near(p.end.y, 500) }())
+check("24 窓の並びが逆でも、先に当たる窓を選ぶ（並び順に左右されない）", { let hi = TossPure.Surface(y: 500, lo: 0, hi: 2000), lo = TossPure.Surface(y: 200, lo: 0, hi: 2000)
+    let p = TossPure.plan(start: (500, gnd), v: (0, 2000), bounds: bnd, width: 138, surfaces: [hi, lo]); return p.landedOn == 0 && near(p.end.y, 500) }())
 var rnd = SystemRandomNumberGenerator(); var allIn = true
 for _ in 0..<2000 {
     let b = TossPure.Bounds(xMin: 0, xMax: Double.random(in: 50...3000, using: &rnd), ground: 20, ceiling: Double.random(in: 200...1200, using: &rnd))

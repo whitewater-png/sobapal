@@ -69,6 +69,7 @@ final class HoverPanel: NSPanel {
         ignoresMouseEvents = true
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        bubble.widthLimit = 340                                  // 「作業 1 時間 20 分・ポモドーロ 2 回・打鍵 1.2 万回」が 1 行に収まる幅
         contentView = bubble
     }
     override var canBecomeKey: Bool { false }
@@ -124,7 +125,7 @@ final class HoverBox {
         b.strokeRecent = now - strokeAt < HoverPure.strokeQuiet
         b.otherBubble = app.bubble.isVisible
         b.concealed = app.mo.concealed; b.disabled = !enabled
-        b.flying = app.perch.inFlight || app.toss.tossing
+        b.flying = app.perch.inFlight                    // 投げて飛んでいる間も同じ "flight"（途中でつかまれても、窓に乗る設定を切っても、残らない）
         return b
     }
 
