@@ -21,6 +21,7 @@ enum CompanionLogic {
     }
 
     /// 連続作業 60 分ごとに 1 回だけ。まだ知らせていない節目の番号（無ければ nil）
+    /// ※ アプリはもう呼んでいない（案 14 で BreakLogic.decide に置き換え。既定の 60 分が同じ回に言うことは tools/test_assist で確認）。既存の試験のために残してある
     static func longWorkMilestone(elapsedMin: Int, notified: Int) -> Int? {
         let n = elapsedMin / 60
         return n > notified ? n : nil

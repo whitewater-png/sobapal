@@ -7,8 +7,8 @@ final class PetKeys {
     private var handler: EventHandlerRef?
     weak var owner: App?
     /// P・M・J の 3 つがそろっていれば有効。K（呼ぶ）は他のアプリと重なっても、ほかの 3 つは使える
-    var active: Bool { refs.count >= SummonLogic.requiredChords }
-    var summonReady: Bool { refs.count >= SummonLogic.totalChords }
+    var active: Bool { SummonLogic.keysActive(registered: refs.count) }
+    var summonReady: Bool { SummonLogic.summonReady(registered: refs.count) }
     func stop() {
         refs.forEach { UnregisterEventHotKey($0) }; refs.removeAll()
         if let handler { RemoveEventHandler(handler) }; handler = nil
@@ -39,7 +39,7 @@ final class PetKeys {
             var ref: EventHotKeyRef?
             let ok = RegisterEventHotKey(UInt32(key), UInt32(controlKey | optionKey | cmdKey), EventHotKeyID(signature:0x44735074,id:UInt32(i+1)), GetApplicationEventTarget(), 0, &ref) == noErr
             if ok, let ref { refs.append(ref) }
-            else if i < SummonLogic.requiredChords { stop(); return false }       // K だけ重なっていても、ほかの 3 つは使えるようにする
+            else if SummonLogic.mustRegister(index: i) { stop(); return false }       // K だけ重なっていても、ほかの 3 つは使えるようにする
         }
         return true
     }

@@ -19,6 +19,11 @@ enum MorningLogic {
         return stored == dayKey(now, cal: cal)
     }
 
+    /// まだ始まっていない予定だけ（すでに始まった予定を「最初は…」と言わない）。始まりの早い順
+    static func upcoming(_ events: [Event], now: Date) -> [Event] {
+        events.filter { $0.start >= now }.sorted { $0.start < $1.start }
+    }
+
     static func greeting(hour: Int) -> String {
         switch hour { case 4..<11: return "おはようございます。"; case 11..<17: return "こんにちは。"; default: return "こんばんは。" }
     }
@@ -28,12 +33,13 @@ enum MorningLogic {
         let w = (weather ?? "").trimmingCharacters(in: .whitespaces)
         guard events != nil || !w.isEmpty else { return nil }
         var s = greeting(hour: hour)
+        let morning = (4..<11).contains(hour)       // 昼以降は「これから」の分だけを数えているので、そう言う
         if let events {
             if let first = events.min(by: { $0.start < $1.start }) {
                 let c = cal.dateComponents([.hour, .minute], from: first.start)
                 let t = Lines.clean(first.title, limit: titleLimit)
-                s += "今日の予定は \(events.count) 件、最初は \(c.hour ?? 0):\(String(format: "%02d", c.minute ?? 0))「\(t.isEmpty ? "予定" : t)」です。"
-            } else { s += "今日は予定がありません。" }
+                s += "\(morning ? "今日の予定は" : "今日のこれからの予定は") \(events.count) 件、最初は \(c.hour ?? 0):\(String(format: "%02d", c.minute ?? 0))「\(t.isEmpty ? "予定" : t)」です。"
+            } else { s += morning ? "今日は予定がありません。" : "今日はもう予定がありません。" }
         }
         if !w.isEmpty { s += "今日の天気は、\(w)です。" }
         return s
@@ -45,10 +51,15 @@ final class MorningBox: NSObject {
     weak var app: App?
     enum Source { case launch, welcomeBack }
     /// 天気の取得（試験では差し替えて、本物に送らない）
-    var fetchWeather: (String, @escaping (String?) -> Void) -> Void = WeatherService.fetch
+    var fetchWeather: (String, @escaping (String?) -> Void) -> Void = { WeatherService.fetch(place: $0, completion: $1) }
+    /// 今日の予定（カレンダーがオフ・未許可なら nil）。試験では差し替える（EventKit の許可が要らないように）
+    var eventsProvider: (Date) -> [MorningLogic.Event]? = { _ in nil }
     static let sayKey = "morningDay", weatherDayKey = "weatherDay", weatherTextKey = "weatherText"
 
-    init(app: App) { self.app = app; super.init() }
+    init(app: App) {
+        self.app = app; super.init()
+        eventsProvider = { [weak app] now in app?.calendar.todaysEvents(now: now) }
+    }
 
     /// その日はじめてなら、一言を出す（天気を待つときは最大 5 秒後に出す）。置き換えたら true（呼び出し側は通常のあいさつを出さない）
     @discardableResult
@@ -56,8 +67,9 @@ final class MorningBox: NSObject {
         guard let app, app.panel != nil else { return false }
         let d = app.defaults
         guard !MorningLogic.alreadySaid(stored: d.string(forKey: Self.sayKey), now: now),
+              app.chatty,                                                       // 「ときどき話しかける」がオフなら、いつものあいさつの判断（＝黙る）に任せる
               !app.quiet.holding, !app.mo.concealed else { return false }       // 邪魔しない・隠れているときは、その日の分を残しておく
-        let events = app.calendar.todaysEvents(now: now)
+        let events = eventsProvider(now).map { MorningLogic.upcoming($0, now: now) }
         let place = (d.object(forKey: "weatherPlace") as? String ?? "").trimmingCharacters(in: .whitespaces)
         let weatherWanted = (d.object(forKey: "weatherOn") as? Bool ?? false) && !place.isEmpty
         guard events != nil || weatherWanted else { return false }              // 予定も天気も添えられないなら、いつものあいさつのまま
