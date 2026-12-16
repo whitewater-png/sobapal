@@ -131,6 +131,10 @@ final class Companion: NSObject {
     private var custom: CustomLines
     private var timer: Timer?
     private var workStart = Date(), lastActive = Date(), breakState = BreakLogic.State(), breakKept = BreakLogic.Kept()
+    /// 連続作業を数え直した回数（席を離れて idle > 600 のたびに増える）と、預かりの印（P1・P3）。確認用に時計を差し替えられる
+    private var workEpoch = 0, keptStamp = BreakLogic.Stamp(day: "", epoch: 0)
+    var nowProvider: () -> Date = { Date() }
+    private var stamp: BreakLogic.Stamp { BreakLogic.Stamp(day: BreakLogic.dayKey(nowProvider()), epoch: workEpoch) }
     private var strokes: [Date] = []
     private var last: Date = .distantPast
     private var window: NSWindow?
@@ -154,14 +158,14 @@ final class Companion: NSObject {
         return CompanionLogic.reactions(event: builtin ?? key, mood: mood).randomElement().map { CompanionLogic.fill($0, name: name) }
     }
 
-    private func say(_ t: String?, hold: TimeInterval = 5) { if let t { app?.speak(t, hold: hold) } }
+    private func say(_ t: String?, hold: TimeInterval = 5, valid: (() -> Bool)? = nil) { if let t { app?.speak(t, hold: hold, valid: valid) } }
 
     // MARK: 公開 API
     var preview: NSImage? { app?.shelf.previewImage(for: app?.shelf.chosenName ?? "") }
 
     func start() {
         timer?.invalidate()
-        workStart = Date(); lastActive = Date(); breakState = BreakLogic.State()
+        workStart = Date(); lastActive = Date(); breakState = BreakLogic.State(); workEpoch += 1
         let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common); timer = t
     }
@@ -213,8 +217,13 @@ final class Companion: NSObject {
     private func tick() {
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         let now = Date()
-        if idle > 600 { workStart = now; breakState = BreakLogic.State() } else { lastActive = now }
+        if idle > 600 { workRestarted(at: now) } else { lastActive = now }
         breakCheck(idle: idle, elapsedMin: Int(now.timeIntervalSince(workStart) / 60))
+    }
+
+    /// 席を離れて（idle > 600）連続作業を数え直す。預かっている声かけは古くなるので、出す直前に捨てられる（P3）。確認用にも呼べる
+    func workRestarted(at now: Date) {
+        workStart = now; breakState = BreakLogic.State(); workEpoch += 1
     }
 
     /// 連続作業の分数に応じた声かけ（tick から。確認用に切り出してある）
@@ -223,13 +232,22 @@ final class Companion: NSObject {
         // 間隔・目の休憩は設定（案 14）。節目は言わなくても進める（あとでまとめて言わない）
         let r = BreakLogic.decide(elapsedMin: min, state: breakState, interval: app.breakMinutes, eye: app.eyeBreakOn)
         breakState = r.state
+        // 日が変わった・連続作業が数え直された：前の預かりは出す直前に捨てられるので、「預けた」印も戻す（新しい節目を預けられるように）
+        let cur = stamp
+        if cur != keptStamp { breakKept = BreakLogic.Kept(); keptStamp = cur }
         // 邪魔しないモード中・隠れている間は、捨てずに預かる（app.speak → quiet.keep / mo.keep）。終わったあと 1 回だけ出る（S1）
         let g = BreakLogic.route(action: r.action, mutedToday: app.breakMutedToday, held: app.quiet.holding || app.mo.concealed, kept: breakKept)
         breakKept = g.kept
         guard g.route != .drop else { return }
+        // 預かるものは、出す直前に今の状態で出してよいか確かめ直す（預けたあとに「今日はもう休憩を言わない」・目の休憩オフ・日またぎ・席を離れた、なら捨てる。P1・P3）
+        let action = r.action
+        let valid: (() -> Bool)? = g.route == .keep ? { [weak self] in
+            guard let self, let app = self.app else { return false }
+            return BreakLogic.stillValid(action: action, kept: cur, now: self.stamp, mutedToday: app.breakMutedToday, eyeOn: app.eyeBreakOn)
+        } : nil
         switch r.action {
-        case .rest: if g.route == .now { app.scene.play(.waving, loops: 1) }; say(pickLine("longwork"), hold: 8)
-        case .eye: say(app.line("eye_break", "20 秒だけ、遠くを見ませんか。"), hold: 8)
+        case .rest: if g.route == .now { app.scene.play(.waving, loops: 1) }; say(pickLine("longwork"), hold: 8, valid: valid)
+        case .eye: say(app.line("eye_break", "20 秒だけ、遠くを見ませんか。"), hold: 8, valid: valid)
         case .none: break
         }
     }

@@ -97,7 +97,7 @@ final class MotionKit {
     private var fade: CGFloat = 1
     private var dodgeAt = Date.distantPast
     private var overflow = 0
-    private var kept: [(text:String,hold:TimeInterval?,lock:Bool)] = []                    // 隠れている間の知らせ（出てきたときにまとめて出す）
+    private var kept: [(text:String,hold:TimeInterval?,lock:Bool,valid:(() -> Bool)?)] = []                    // 隠れている間の知らせ（出てきたときにまとめて出す）
     private var appliedScale = 1.0
 
     private var d: UserDefaults { app?.defaults ?? .standard }
@@ -247,18 +247,26 @@ final class MotionKit {
         }
     }
     /// 隠れている間の知らせは捨てずに預かる
-    func keep(_ text: String, hold: TimeInterval?, lock: Bool) {
+    func keep(_ text: String, hold: TimeInterval?, lock: Bool, valid: (() -> Bool)? = nil) {
+        kept = kept.filter { $0.valid?() ?? true }            // もう出さないと決まった分は場所を取らない
         if kept.count >= 8 { overflow += 1; kept.removeFirst() }
-        kept.append((text,hold,lock))
+        kept.append((text,hold,lock,valid))
     }
     private func flushKept() {
         guard !kept.isEmpty, let app else { return }
-        let items = kept, extra = overflow
+        // 出す直前に、今の状態で出してよいか確かめ直す（預けたあとに「今日はもう休憩を言わない」を選んだ・日が変わった、など。P1・P3）
+        let items = kept.filter { $0.valid?() ?? true }, extra = overflow
         kept = []; overflow = 0
         let summary = extra > 0 ? "ほかに \(extra) 件。通知履歴をご確認ください。\n" : ""
+        guard !items.isEmpty else {
+            if extra > 0 { app.presentNotice(summary.trimmingCharacters(in: .newlines)) }
+            return
+        }
         let text = items.count == 1 ? items[0].text : QuietPure.combine(items.map { $0.text })
         let hold = items.compactMap { $0.hold }.max()
-        app.presentNotice(summary + text, hold:hold, lock:items.contains { $0.lock })
+        // 邪魔しないモード中でまた預かり直すときも、確かめ直しを引き継ぐ
+        let carry: (() -> Bool)? = items.contains { $0.valid != nil } ? { items.contains { $0.valid?() ?? true } } : nil
+        app.presentNotice(summary + text, hold:hold, lock:items.contains { $0.lock }, valid: carry)
     }
 
     // MARK: 毎フレーム（重なりフェード・頭なで・回避）

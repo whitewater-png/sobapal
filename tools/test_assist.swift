@@ -114,6 +114,15 @@ do {
         let x = L.route(action: d.action, mutedToday: false, held: (121...240).contains(m), kept: kk); kk = x.kept
         switch x.route { case .now: said += 1; case .keep: kept2 += 1; case .drop: if d.action != .none { dropped += 1 } }
     }
+    // P1・P3：預かった声かけは、出す直前に今の状態で出してよいか確かめ直す
+    let t0 = L.Stamp(day: "2026-12-16", epoch: 3)
+    func ok(_ a: L.Action, kept: L.Stamp = t0, now: L.Stamp = t0, muted: Bool = false, eye: Bool = true) -> Bool { L.stillValid(action: a, kept: kept, now: now, mutedToday: muted, eyeOn: eye) }
+    check("14 預かった声かけ：そのままなら出してよい", ok(.rest) && ok(.eye))
+    check("14 預かったあとに「今日はもう休憩を言わない」を選んだら捨てる（休憩・目の休憩とも）", !ok(.rest, muted: true) && !ok(.eye, muted: true))
+    check("14 預かったあとに目の休憩を切ったら、目の休憩だけ捨てる（休憩は残る）", !ok(.eye, eye: false) && ok(.rest, eye: false))
+    check("14 日が変わったら捨てる", !ok(.rest, now: L.Stamp(day: "2026-12-17", epoch: 3)) && !ok(.eye, now: L.Stamp(day: "2026-12-17", epoch: 3)))
+    check("14 席を離れて連続作業が数え直されたら捨てる", !ok(.rest, now: L.Stamp(day: "2026-12-16", epoch: 4)) && !ok(.eye, now: L.Stamp(day: "2026-12-16", epoch: 4)))
+    check("14 言うことが無い（none）は出さない", !ok(.none))
     check("14 長い通話（2 時間）をはさんでも休憩は消えない（今すぐ 3・預かる 1・重ねない 1）", said == 3 && kept2 == 1 && dropped == 1, "said=\(said) kept=\(kept2) dropped=\(dropped)")
 }
 

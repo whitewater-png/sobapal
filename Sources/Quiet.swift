@@ -81,13 +81,13 @@ final class QuietMode {
         return screenScan()
     }
     private var wasHolding = false
-    private var pending: [(text: String, hold: TimeInterval?, lock: Bool)] = []
+    private var pending: [(text: String, hold: TimeInterval?, lock: Bool, valid: (() -> Bool)?)] = []
     private var flushWork: DispatchWorkItem?
     private var timer: Timer?
     private var busy = false
 
     var holding: Bool { enabled && reason != nil }
-    var pendingCount: Int { pending.count }                    // 預かっている知らせの数（案 22：頭の上の「！」）
+    var pendingCount: Int { pending.filter { $0.valid?() ?? true }.count }       // 預かっている知らせの数（案 22：頭の上の「！」）。出す前に捨てられるもの（休憩の声かけ）は数えない
 
     var statusText: String? {
         guard holding, let r = reason else { return nil }
@@ -101,11 +101,12 @@ final class QuietMode {
     }
 
     // MARK: 預かる・まとめて出す
-    func keep(_ text: String, hold: TimeInterval?, lock: Bool) {
+    func keep(_ text: String, hold: TimeInterval?, lock: Bool, valid: (() -> Bool)? = nil) {
         guard let app else { return }
-        guard holding else { app.presentNotice(text, hold: hold, lock: lock); return }   // 預けた直後に終わった場合
+        guard holding else { app.presentNotice(text, hold: hold, lock: lock, valid: valid); return }   // 預けた直後に終わった場合
+        pending = pending.filter { $0.valid?() ?? true }      // もう出さないと決まった分は、同じ文の新しい知らせの邪魔をしない（日またぎ・席を離れたあとの預け直し）
         var texts = pending.map { $0.text }
-        if QuietPure.add(&texts, text) { pending.append((text, hold, lock)) }
+        if QuietPure.add(&texts, text) { pending.append((text, hold, lock, valid)) }
         app.fx.marksChanged()
     }
 
@@ -136,16 +137,20 @@ final class QuietMode {
     private func flush() {
         flushWork = nil
         guard let app, !holding, !pending.isEmpty else { return }
-        let items = pending; pending = []
+        // 出す直前に、今の状態で出してよいか確かめ直す（預けたあとに「今日はもう休憩を言わない」を選んだ・日が変わった、など。P1・P3）
+        let items = pending.filter { $0.valid?() ?? true }; pending = []
         app.fx.marksChanged()
+        guard !items.isEmpty else { return }
+        // 別の道（隠れている間の預かり）へ回るときも、確かめ直しを引き継ぐ
+        let carry: (() -> Bool)? = items.contains { $0.valid != nil } ? { items.contains { $0.valid?() ?? true } } : nil
         if items.count == 1 {
-            app.presentNotice(items[0].text, hold: items[0].hold, lock: items[0].lock)
+            app.presentNotice(items[0].text, hold: items[0].hold, lock: items[0].lock, valid: items[0].valid)
             return
         }
         let lines = items.map { Lines.clean($0.text, limit: 40) }.filter { !$0.isEmpty }
         let longest = items.compactMap { $0.hold }.max() ?? 0
         let hold = min(24, max(longest, 8 + Double(items.count) * 1.5))
-        app.presentNotice(QuietPure.combine(lines), hold: hold, lock: items.contains { $0.lock })
+        app.presentNotice(QuietPure.combine(lines), hold: hold, lock: items.contains { $0.lock }, valid: carry)
     }
 
     // MARK: 判定（4 秒おき）

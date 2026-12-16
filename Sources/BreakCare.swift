@@ -49,6 +49,16 @@ enum BreakLogic {
         return (.keep, k)
     }
 
+    /// 預けた時点の印：その日と、連続作業の数え直しの回数（席を離れて idle > 600 で数え直すたびに増える）
+    struct Stamp: Equatable { var day: String; var epoch: Int }
+
+    /// 預かった声かけを、出す直前の今の状態で出してよいか（P1・P3）。
+    /// 預けたあとに「今日はもう休憩を言わない」を選んだ・目の休憩を切った・日が変わった・席を離れて連続作業が数え直された、なら捨てる
+    static func stillValid(action: Action, kept: Stamp, now: Stamp, mutedToday: Bool, eyeOn: Bool) -> Bool {
+        guard action != .none, kept == now, !mutedToday else { return false }
+        return action == .eye ? eyeOn : true
+    }
+
     // 今日はもう言わない：その日の日付を覚える。0 時を過ぎると日付が合わなくなって自然に戻る
     static func dayKey(_ d: Date, cal: Calendar = .current) -> String {
         let c = cal.dateComponents([.year, .month, .day], from: d)
@@ -75,6 +85,7 @@ extension App {
     @objc func toggleBreakMute() {
         let v = BreakLogic.toggled(stored: defaults.string(forKey: Self.breakMutedKey), now: Date())
         defaults.set(v, forKey: Self.breakMutedKey)
+        fx.marksChanged()                                    // 預かっていた休憩の声かけは捨てられる（頭の上の「！」も合わせる）
         speak(v.isEmpty ? line("break_unmute_ok", "休憩の声かけを戻しました。") : line("break_mute_ok", "わかりました。今日はもう休憩を言いません。"))
     }
 }

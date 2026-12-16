@@ -100,6 +100,86 @@
                 bubble.hide()
             }
 
+            // ===== P1・P3・P4 預かったあとに事情が変わったら、出す直前に捨てる（査読者の LEAK の場面と同じ） =====
+            func fresh() { companion.workRestarted(at: Date()) }                    // 連続作業を数え直す（節目の記録も戻る）
+            // P1 休憩：邪魔しないモード中に預かる → 「今日はもう休憩を言わない」→ 終わっても出ない（言いません、の返事だけ）
+            step(0.3) { [self] in quiet.call.forced = true; quiet.refreshNow() }
+            stepWait(3, { [self] in quiet.holding }) { [self] ok in
+                require(ok, "P1: 邪魔しないモード（\(state())）")
+                fresh(); companion.breakCheck(idle: 0, elapsedMin: 60)
+                require(quiet.pendingCount == 1, "P1: （前提）休憩が 1 件預かられた（\(state())）")
+                toggleBreakMute()                                                    // メニュー「今日はもう休憩を言わない」
+                require(breakMutedToday, "P1: 今日はもう言わない（印）")
+                quiet.call.forced = false; quiet.refreshNow()
+            }
+            stepWait(8, { [self] in !quiet.holding && quiet.pendingCount == 0 && bubble.showing }) { [self] ok in
+                let t = bubble.bubble.full
+                require(ok, "P1: 終わったあとに「言いません」の返事は出る（\(state())）")
+                require(!t.hasPrefix("お知らせが") && t.contains("言いません"), "P1 LEAK: 今日はもう休憩を言わない を選んだのに、預かった休憩の声かけが出た：\(t)")
+                bubble.hide(); defaults.removeObject(forKey: App.breakMutedKey)
+            }
+            // P1 目の休憩：預かったあとに目の休憩を切る → 終わっても出ない
+            step(0.3) { [self] in defaults.set(true, forKey: "eyeBreak"); quiet.call.forced = true; quiet.refreshNow() }
+            stepWait(3, { [self] in quiet.holding }) { [self] ok in
+                fresh(); companion.breakCheck(idle: 0, elapsedMin: 20)
+                require(ok && quiet.pendingCount == 1, "P1 目: （前提）目の休憩が 1 件預かられた（\(state())）")
+                defaults.set(false, forKey: "eyeBreak")
+                require(quiet.pendingCount == 0, "P1 目: 目の休憩を切ったら、預かった分は数えない（頭の上の「！」も消える。\(state())）")
+                quiet.call.forced = false; quiet.refreshNow()
+            }
+            stepWait(4, { [self] in !quiet.holding }) { _ in }
+            step(2.2) { [self] in require(!bubble.showing, "P1 目 LEAK: 目の休憩を切ったのに、預かった分が出た：\(bubble.bubble.full)") }
+            // P3 日またぎ：預けたあとに日が変わったら捨てる。同じ日の新しい節目は、また預けられる（同じ文でも消されない）
+            step(0.3) { [self] in quiet.call.forced = true; quiet.refreshNow() }
+            stepWait(3, { [self] in quiet.holding }) { [self] ok in
+                fresh(); companion.breakCheck(idle: 0, elapsedMin: 60)
+                require(ok && quiet.pendingCount == 1, "P3: （前提）休憩が 1 件預かられた（\(state())）")
+                companion.nowProvider = { Date().addingTimeInterval(86_400) }        // 日が変わった
+                require(quiet.pendingCount == 0, "P3: 日が変わったら、預かった分は古い（\(state())）")
+                companion.breakCheck(idle: 0, elapsedMin: 120)
+                require(quiet.pendingCount == 1, "P3: 次の日の新しい節目は、また預かる（\(state())）")
+                quiet.call.forced = false; quiet.refreshNow()
+            }
+            stepWait(8, { [self] in !quiet.holding && quiet.pendingCount == 0 && bubble.showing }) { [self] ok in
+                require(ok && !bubble.bubble.full.hasPrefix("お知らせが"), "P3: 終わったあとは、新しい日の分だけが 1 回出る（古い分は出ない）：\(bubble.bubble.full)")
+                bubble.hide(); companion.nowProvider = { Date() }
+            }
+            // P3 席を離れた：連続作業が数え直されたら捨てる
+            step(0.3) { [self] in quiet.call.forced = true; quiet.refreshNow() }
+            stepWait(3, { [self] in quiet.holding }) { [self] ok in
+                fresh(); companion.breakCheck(idle: 0, elapsedMin: 60)
+                require(ok && quiet.pendingCount == 1, "P3 席: （前提）休憩が 1 件預かられた（\(state())）")
+                companion.workRestarted(at: Date())                                  // 10 分以上の離席で数え直された（tick の idle > 600 と同じ道）
+                require(quiet.pendingCount == 0, "P3 席: 席を離れて数え直されたら、預かった分は古い（\(state())）")
+                quiet.call.forced = false; quiet.refreshNow()
+            }
+            stepWait(4, { [self] in !quiet.holding }) { _ in }
+            step(2.2) { [self] in require(!bubble.showing, "P3 席 LEAK: 席を離れたあとなのに、預かった休憩が出た：\(bubble.bubble.full)") }
+            // P4 隠れている間：節目が 2 回来ても 1 回だけ（held の `|| app.mo.concealed` を外すと 2 件預かって、まとめの文になる）
+            step(0.3) { [self] in
+                hidePet(minutes: 5)
+                require(mo.concealed, "P4: 隠れた")
+                fresh(); companion.breakCheck(idle: 0, elapsedMin: 60); companion.breakCheck(idle: 0, elapsedMin: 120)
+                require(!bubble.showing, "P4: 隠れている間は吹き出しを出さない")
+                revealPet()
+            }
+            stepWait(4, { [self] in bubble.showing }) { [self] ok in
+                require(ok && !bubble.bubble.full.hasPrefix("お知らせが"), "P4: 隠れている間に 2 回節目が来ても、出てきたときは 1 回だけ（まとめの文ではない）：\(bubble.bubble.full)")
+                bubble.hide()
+            }
+            // P1 隠れている間：預かったあとに「今日はもう休憩を言わない」→ 出てきても出ない
+            step(0.3) { [self] in
+                hidePet(minutes: 5)
+                fresh(); companion.breakCheck(idle: 0, elapsedMin: 60)
+                toggleBreakMute()
+                revealPet()
+            }
+            stepWait(4, { [self] in bubble.showing }) { [self] ok in
+                let t = bubble.bubble.full
+                require(ok && !t.hasPrefix("お知らせが") && t.contains("言いません"), "P1 隠れ LEAK: 隠れている間に預かった休憩が、「今日はもう言わない」のあとに出た：\(t)")
+                bubble.hide(); defaults.removeObject(forKey: App.breakMutedKey)
+            }
+
             step(0.2) { [self] in
                 print("OK live polish（\(String(format: "%.1f", Date().timeIntervalSince(started))) 秒）")
                 exit(0)

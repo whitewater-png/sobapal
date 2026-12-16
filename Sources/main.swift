@@ -915,14 +915,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 機能からの知らせ。おしゃべりの設定に関係なく出す（本人が機能を入れたときだけ呼ばれる）
     /// lock: 出している間はほかの吹き出しで上書きさせない（メモの知らせ用）
     /// 黙っている間は預けておき、黙るのが終わったら QuietMode がまとめて出す
-    func speak(_ text: String, hold: TimeInterval? = nil, lock: Bool = false) {
+    func speak(_ text: String, hold: TimeInterval? = nil, lock: Bool = false, valid: (() -> Bool)? = nil) {
         guard !text.isEmpty, panel != nil else { return }
         inbox.record(text)
-        presentNotice(text, hold:hold, lock:lock)
+        presentNotice(text, hold:hold, lock:lock, valid: valid)
     }
-    func presentNotice(_ text:String, hold:TimeInterval? = nil, lock:Bool = false) {
-        if mo.concealed { mo.keep(text, hold: hold, lock: lock); return }
-        if quiet.holding { quiet.keep(text, hold: hold, lock: lock); return }
+    /// valid: 預かっている間に事情が変わったら、出す直前に捨てられる知らせ用（nil なら必ず出す。休憩の声かけ）
+    func presentNotice(_ text:String, hold:TimeInterval? = nil, lock:Bool = false, valid: (() -> Bool)? = nil) {
+        if mo.concealed { mo.keep(text, hold: hold, lock: lock, valid: valid); return }
+        if quiet.holding { quiet.keep(text, hold: hold, lock: lock, valid: valid); return }
         if defaults.bool(forKey:"petChime") { NSSound(named:"Pop")?.play() }
         bubble.say(text, near: petFrame, hold: hold, lock: lock)
     }
