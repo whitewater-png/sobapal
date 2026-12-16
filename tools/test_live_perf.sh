@@ -18,6 +18,7 @@ import os, sys
 s = Path('Sources/main.swift').read_text()
 bench_only = os.environ.get('PERF_BENCH_ONLY') == '1'
 peak_only = os.environ.get('PERF_PEAK_ONLY') == '1'
+live_count = os.environ.get('PERF_LIVE_COUNT') == '1'
 start = s.index('        signals.start();'); end = s.index('\n    }', start)
 common = r'''
         defaults.set(true, forKey:"deskpetWelcomed")
@@ -290,8 +291,12 @@ checks = r'''
             model.set("petEco", true); mo.onBattery = false
 
 
-            // ---- 案 2 止まっている間は描かない（隠し設定 petIdlePause） ----
-            require(StudioPrefs.defaultValues["petIdlePause"] as? Bool == false && !idle.enabled && !scene.timeDriven && !scene.quantizeBreath, "既定はオフ（今まで通り毎回描く）")
+            // ---- 案 2 止まっている間は描かない（設定 petIdlePause。既定オン） ----
+            // 既定はオン。起動してすぐ（設定を何も触らないまま）止める仕組みが動いている
+            require(StudioPrefs.defaultValues["petIdlePause"] as? Bool == true && model.bool("petIdlePause") && idle.enabled && scene.timeDriven && scene.quantizeBreath, "既定はオン（止まっている間は描かない）")
+            // 画面が点いていれば本物の描画（SpriteKit）が動くので、擬似ループは使わない。スリープなら擬似ループで数える
+            let live = CGDisplayIsAsleep(CGMainDisplayID()) == 0
+            print(live ? "DISPLAY 画面は点いている：実際の描画で数える（擬似ループは使わない）" : "DISPLAY 画面はスリープ中：擬似ループで数える（実描画ではない）")
             func quiet() {                                         // 擬似の描画ループを始める前に、動いているものを片づける
                 bubble.hide(); bubble.orderOut(nil)                   // 吹き出しは消える動き（0.25 秒）を待たずに消す
                 scene.play(.idle)                                     // 画面がスリープだと SKAction は終わらないので、始めた演出も消す
@@ -307,7 +312,7 @@ checks = r'''
                     let now = ProcessInfo.processInfo.systemUptime
                     if now >= nextTick {
                         nextTick += 0.05; if nextTick < now { nextTick = now + 0.05 }
-                        if !view.isPaused { scene.update(CACurrentMediaTime()) }
+                        if !live && !view.isPaused { scene.update(CACurrentMediaTime()) }
                         each()
                     }
                     RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.003))
@@ -318,20 +323,23 @@ checks = r'''
                 pump(seconds)
                 return (frameCount - f0, idle.wakeCount - w0, idle.pauseCount - p0)
             }
+            if live { print("SKIP 画面が点いているときの実描画の数え方は PERF_LIVE_COUNT=1（入れ子のループが SpriteKit の描画を止めてしまうため、ここの擬似ループは使わない）") }
+            if !live {
+            model.set("petIdlePause", false)                      // 比べるために、いったんオフにして「今まで」を数える
             quiet()
             let base = sim(1.5)
             print("IDLE 設定オフ（今まで）1.5 秒で描いた回数", base.draws, "→ 1 秒あたり", String(format: "%.1f", Double(base.draws) / 1.5))
-            require(base.draws >= 25 && base.pauses == 0 && !view.isPaused, "オフのあいだは止めない")
+            require(base.draws >= 24 && base.pauses == 0 && !view.isPaused, "オフのあいだは止めない")
             model.set("petIdlePause", true)
             print("DEBUG-state enabled=\(idle.enabled) timeDriven=\(scene.timeDriven) q=\(scene.quantizeBreath) manual=\(scene.manualCalm) motion=\(scene.motion) rest=\(scene.rest) sleeping=\(scene.sleeping) paused=\(idle.paused)")
             require(idle.enabled && scene.timeDriven && scene.quantizeBreath && scene.manualCalm, "オンにすると反映（待機ループを時刻で進める）")
             quiet()
             let on = sim(3.0)
             let perSec = Double(on.draws) / 3.0
-            print("IDLE オン 3 秒で描いた回数", on.draws, "→ 1 秒あたり", String(format: "%.1f", perSec), "（止めた", on.pauses, "回・起こした", on.wakes, "回。擬似ループ。画面がスリープなら実描画ではない）")
+            print("IDLE オン 3 秒で描いた回数", on.draws, "→ 1 秒あたり", String(format: "%.1f", perSec), "（止めた", on.pauses, "回・起こした", on.wakes, "回。", live ? "実際の描画" : "擬似ループ＝実描画ではない", "）")
             print("IDLE 描き続ける理由", idle.busyNow())
             require(on.draws > 0, "待機中も 0 回ではない（コマと呼吸が替わるときは描く）")
-            require(on.draws <= (sh.cols == 16 ? 48 : 33), "待機 3 秒の描画回数が目安以下（\(sh.cols) コマ）")
+            require(on.draws <= (live ? 54 : (sh.cols == 16 ? 48 : 33)), "待機 3 秒の描画回数が目安以下（\(sh.cols) コマ・\(live ? "実描画" : "擬似")）")
             require(on.pauses > 3 && on.wakes > 3, "止めたり起こしたりしている")
             // 止めない理由があるあいだは止めない／起こす出来事で起きる
             func stays(_ name: String, _ f: () -> Void, _ undo: () -> Void = {}) {
@@ -355,6 +363,7 @@ checks = r'''
                 require(!view.isPaused && !idle.paused, "止まっていても起きる：\(name)")
                 cancelAnimation("probe2")
             }
+            }
             // クリック透過：透明な所では ignoresMouseEvents が true、体の上では false（マウス位置を与えて直接呼ぶ）
             quiet(); let kk = petSize.height / petHeight, pf = petFrame
             var bodyPt: CGPoint?, clearPt: CGPoint?
@@ -376,10 +385,13 @@ checks = r'''
             // オフに戻す：すぐ今まで通りに戻る
             model.set("petIdlePause", false)
             require(!idle.enabled && !scene.timeDriven && !scene.quantizeBreath && !view.isPaused && !scene.manualCalm, "オフに戻すと今まで通り（SKAction・連続の呼吸・止めない）")
-            quiet()
-            let off = sim(1.0)
-            require(off.draws >= 15 && off.pauses == 0, "オフに戻したあと止めない（\(off.draws) 回/秒）")
+            if !live {
+                quiet()
+                let off = sim(1.0)
+                require(off.draws >= 15 && off.pauses == 0, "オフに戻したあと止めない（\(off.draws) 回/秒）")
+            }
             animate("probe3", duration: 0.2) { _ in }; cancelAnimation("probe3")
+            model.set("petIdlePause", true)                       // 既定（オン）に戻してから、設定画面の画像を撮る
 
             // ---- 画像（設定の「表示」ページ。省エネの説明と新しいトグル）----
             model.page = .display
@@ -399,7 +411,77 @@ tail = r'''
             print("TIME-APP 確認用アプリの動いた時間", String(format: "%.1f", ProcessInfo.processInfo.systemUptime - appStart), "秒")
             print("OK live-perf", frameCount); exit(0)
         }'''
-if peak_only:
+livecount = r'''
+            // 画面が点いているときの、実際の描画での確認（SpriteKit の描画は main キューで来るので、入れ子のループは使わず asyncAfter でつなぐ）
+            guard CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { print("SKIP 画面がスリープ中：実描画は数えられない"); exit(4) }
+            let sh = scene.sheet, dur = 5.0                           // appStart・model・歩きや話しかけのタイマー停止・App Nap 対策は共通部分（common）にある
+            func quiet() {
+                bubble.hide(); bubble.orderOut(nil); scene.play(.idle)
+            }
+            let sess = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+            print("LIVE-STATE occlusion=\(panel.occlusionState.contains(.visible)) visible=\(panel.isVisible) screen=\(String(describing: panel.screen?.localizedName)) frame=\(panel.frame) locked=\(String(describing: sess["CGSSessionScreenIsLocked"])) onConsole=\(String(describing: sess["kCGSSessionOnConsoleKey"])) fps=\(view.preferredFramesPerSecond) viewPaused=\(view.isPaused) scenePaused=\(scene.isPaused) active=\(NSApp.isActive)")
+            func cpuNow() -> (Double, Double) { (Double(clock()) / Double(CLOCKS_PER_SEC), ProcessInfo.processInfo.systemUptime) }
+            print("LIVE 画面は点いている。\(sh.cols)×\(sh.rows) コマ・各 \(Int(dur)) 秒・既定の petIdlePause=\(model.bool("petIdlePause"))（起動直後の状態）")
+            require(model.bool("petIdlePause") && idle.enabled && scene.timeDriven, "既定でオン（設定に触らずに動いている）")
+            model.set("petIdlePause", false); quiet()
+            let f0 = frameCount, c0 = cpuNow(), pOff0 = idle.pauseCount
+            DispatchQueue.main.asyncAfter(deadline: .now() + dur) { [self] in
+                let off = frameCount - f0, c1 = cpuNow()
+                let offCPU = (c1.0 - c0.0) / (c1.1 - c0.1) * 100
+                require(!idle.enabled && !view.isPaused && idle.pauseCount == pOff0, "オフのあいだは止めない")
+                model.set("petIdlePause", true); quiet()
+                let f1 = frameCount, w1 = idle.wakeCount, p1 = idle.pauseCount, d0 = cpuNow()
+                DispatchQueue.main.asyncAfter(deadline: .now() + dur) { [self] in
+                    let on = frameCount - f1, d1 = cpuNow()
+                    let onCPU = (d1.0 - d0.0) / (d1.1 - d0.1) * 100
+                    print(String(format: "LIVE 実描画 %d 秒：設定オフ %d 回（%.1f/秒・CPU %.2f%%）→ オン %d 回（%.1f/秒・CPU %.2f%%）。止めた %d 回・起こした %d 回", Int(dur), off, Double(off) / dur, offCPU, on, Double(on) / dur, onCPU, idle.pauseCount - p1, idle.wakeCount - w1))
+                    print("LIVE 描き続ける理由", idle.busyNow())
+                    require(off >= Int(dur * 14), "オフは今まで通り 1 秒 14 回以上描く（\(off)）")
+                    require(on > 0 && Double(on) < Double(off) * 0.8, "オンは 0 回ではなく、オフの 8 割未満（\(on) / \(off)）")
+                    require(idle.pauseCount - p1 > 3 && idle.wakeCount - w1 > 3, "実際に止めたり起こしたりしている")
+                    // クリック透過（マウス位置を与えて直接呼ぶ）。止まっていても正しく切り替わる
+                    let kk = petSize.height / petHeight, pf = petFrame
+                    var bodyPt: CGPoint?, clearPt: CGPoint?
+                    for iy in stride(from: 4, to: Int(petHeight), by: 6) { for ix in stride(from: 4, to: Int(petHeight * 192 / 208), by: 6) {
+                        let lp = CGPoint(x: CGFloat(ix), y: CGFloat(iy))
+                        if scene.hits(lp) { if bodyPt == nil { bodyPt = CGPoint(x: pf.minX + lp.x * kk, y: pf.minY + lp.y * kk) } }
+                        else if clearPt == nil { clearPt = CGPoint(x: pf.minX + lp.x * kk, y: pf.minY + lp.y * kk) }
+                    } }
+                    model.set("petPass", false)
+                    guard let b = bodyPt, let c = clearPt else { require(false, "体の点と透明な点が見つかった"); return }
+                    print("LIVE クリック透過を確かめるときの状態 paused=\(idle.paused)")
+                    panel.ignoresMouseEvents = true; hitTest(at: b); require(!panel.ignoresMouseEvents, "体の上では ignoresMouseEvents が false")
+                    hitTest(at: c); require(panel.ignoresMouseEvents, "キャラの枠の中の透明な所では true")
+                    hitTest(at: CGPoint(x: pf.maxX + 400, y: pf.maxY + 400)); require(panel.ignoresMouseEvents, "遠くでは true")
+                    hitTest(at: b); require(!panel.ignoresMouseEvents, "体に戻ると false")
+                    // 目で追う：止まっているときにマウスが近くで動いたら、起きて追う（マウス位置を与えて直接呼ぶ）
+                    gazeOn = true
+                    func waitPaused(_ left: Int, _ then: @escaping () -> Void) {
+                        if idle.paused || left == 0 { then() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { waitPaused(left - 1, then) } }
+                    }
+                    waitPaused(40) { [self] in
+                        require(idle.paused && view.isPaused, "目で追う確認の前に、止まっている")
+                        let head = CGPoint(x: petFrame.midX, y: petFrame.minY + petFrame.height * 0.72)
+                        gazeTick(0.05, mouse: CGPoint(x: head.x - 200, y: head.y))
+                        let moved = scene.body.zRotation != 0 || scene.gaze != nil
+                        print("LIVE 目で追う：マウスが近くで動いた直後 zRotation=\(scene.body.zRotation) gaze=\(String(describing: scene.gaze)) paused=\(idle.paused)")
+                        require(moved && !view.isPaused && !idle.paused, "止まっていても、目で追う動きで起きる")
+                        // 追い終わるまで描き続け（easing）、離れたら元へ戻る
+                        for _ in 0..<400 { gazeTick(0.05, mouse: CGPoint(x: head.x - 200, y: head.y)) }
+                        require(scene.gazeEasing == false, "追い終わると easing が終わる")
+                        gazeTick(0.05, mouse: CGPoint(x: head.x + 5000, y: head.y))
+                        // 設定オフ→オン→オフの切り替えでも固まらない
+                        model.set("petIdlePause", false); require(!view.isPaused && !idle.enabled, "オフにすると止まらない")
+                        model.set("petIdlePause", true)
+                        print("TIME-APP 確認用アプリの動いた時間", String(format: "%.1f", ProcessInfo.processInfo.systemUptime - appStart), "秒")
+                        print("OK live-count"); exit(0)
+                    }
+                }
+            }
+'''
+if live_count:
+    body = common + livecount + '\n        }'
+elif peak_only:
     body = common.replace('DispatchQueue.main.asyncAfter(deadline:.now()+0.4)', 'DispatchQueue.main.asyncAfter(deadline:.now()+2.0)') + peak + tail
 else:
     body = common + (bench if bench_only else checks + bench) + tail

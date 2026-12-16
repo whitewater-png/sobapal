@@ -18,7 +18,7 @@ enum StudioPrefs {
         ("petName", .string("")), ("petMood", .int(0, 0...5)),
         ("workMinutes", .int(25, 1...90)), ("restMinutes", .int(5, 1...30)), ("petChime", .bool(false)),
         // LANE-SPECS: perf
-        ("petEcoBattery", .bool(true)), ("petIdlePause", .bool(false)),
+        ("petEcoBattery", .bool(true)), ("petIdlePause", .bool(true)),
         //
         // LANE-SPECS: guard
         ("quietCall", .bool(true)), ("awakeWhileWatching", .bool(true)), ("netNotice", .bool(true)), ("chargerNotice", .bool(true)), ("downloadNotice", .bool(false)),
@@ -485,7 +485,8 @@ struct DisplayPage: View {
             KeyToggleRow(m: m, key: "petShareHide", title: "Zoom の画面共有中は隠れる", detail: "検出には数秒かかります。機密画面は共有前に手動で隠してください")
             ToggleRow(m: m, id: "overlay")
             KeyToggleRow(m: m, key: "petEco", title: "省エネ（自動）", detail: "低電力モードや本体が熱いときに、描く回数を減らします")
-            KeyToggleRow(m: m, key: "petEcoBattery", title: "電池のときも省エネ", detail: "電源につながっていないときも、描く回数を減らします", last: true)
+            KeyToggleRow(m: m, key: "petEcoBattery", title: "電池のときも省エネ", detail: "電源につながっていないときも、描く回数を減らします")
+            KeyToggleRow(m: m, key: "petIdlePause", title: "止まっている間は描かない", detail: "じっとしている間は、絵が変わるときだけ描きます。動きがおかしいときはオフにしてください", last: true)
         }
         if m.hidePet != nil {
             Card("ちょっと隠す", footer: "メニューバーのメニューからも戻せます。") {

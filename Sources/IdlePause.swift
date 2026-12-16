@@ -1,5 +1,5 @@
 // 止まっている間は描かない（案 2）。待機中に「見た目が変わるときだけ」描く。
-// ・隠し設定 petIdlePause（Bool。設定画面には出さない）。false なら今まで通り毎回描く（戻し道）
+// ・設定 petIdlePause（Bool、既定 true。設定画面の「表示」に出る）。false なら今まで通り毎回描く（戻し道）
 // ・待機のコマ送りを SKAction ではなく「次に替わる時刻」で自前に進める（描かない間も、次に替わる時刻が分かるように）
 // ・呼吸の揺れは 1 画素ずつの段階に丸め、段が変わる時刻だけ描く
 // ・クリック透過・目で追う・頭なで・重なりフェード・回避は、描画ではなくマウスの動き（許可の要らない NSEvent の監視）と
@@ -87,7 +87,7 @@ final class IdleGovernor {
     private var nearTimer: Timer?
     private var lastPointer = 0.0, lastPointerTick = CACurrentMediaTime()
 
-    // MARK: 設定（隠し設定 petIdlePause。MotionKit.refresh から）
+    // MARK: 設定（petIdlePause。MotionKit.refresh から）
     func configure(enabled on: Bool) {
         guard on != enabled else { return }
         enabled = on
