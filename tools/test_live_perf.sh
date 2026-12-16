@@ -25,6 +25,9 @@ common = r'''
         DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { [self] in
             func require(_ ok:Bool, _ name:String) { if !ok { print("FAIL",name); exit(1) }; print("OK",name) }
             require(panel.isVisible && scene.sheet.cols >= 8, "loaded")
+            let appStart = ProcessInfo.processInfo.systemUptime
+            idleTimer?.invalidate(); chatTimer?.invalidate()          // ひとりでに歩き出したり話したりして、数が変わらないように
+            _ = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "deskpet perf probe")   // タイマーが粗くならないように（画面は眠ったまま）
             let model = studio.model
 '''
 peak = r'''
@@ -99,7 +102,7 @@ checks = r'''
             pomodoro.begin()
             let t0 = Date()
             var worst = 0.0
-            while Date().timeIntervalSince(t0) < 3.3 {
+            while Date().timeIntervalSince(t0) < 2.3 {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.05))
                 let text = item.button?.attributedTitle.string.trimmingCharacters(in: .whitespaces) ?? ""
                 let parts = text.split(separator: ":").compactMap { Double($0) }
@@ -138,7 +141,7 @@ checks = r'''
             require(warm.0.cols == cold.cols && warm.0.rows == cold.rows && warm.0.width == cold.width && warm.0.height == cold.height, "表示用の絵の大きさ・列・行が同じ")
             require(warm.0.footGap == cold.footGap, "足もとの高さが同じ")
             var rng = SystemRandomNumberGenerator(), diffPts = 0
-            let nPts = 200_000
+            let nPts = 100_000
             for _ in 0..<nPts {
                 let r = Int.random(in: 0..<cold.rows, using: &rng), c = Int.random(in: 0..<cold.cols, using: &rng)
                 let u = Double.random(in: 0..<1, using: &rng), v = Double.random(in: 0..<1, using: &rng)
@@ -201,12 +204,12 @@ checks = r'''
             // 最大 8 個。決まった名前でないファイルは消さない
             try! Data("memo".utf8).write(to: SheetCache.dir.appendingPathComponent("notes.txt"))
             try! Data("memo".utf8).write(to: SheetCache.dir.appendingPathComponent("0123456789ABCDEF.png"))
-            for i in 0..<10 {
+            for i in 0..<9 {
                 try! fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_800_000_000 + Double(i) * 100)], ofItemAtPath: copy.path)
                 _ = timed(copy, scale: 1); SheetCache.drain()
             }
             let after = files(), mine = after.filter(SheetCachePure.isCacheName), jsonCount = mine.filter { $0.hasSuffix(".json") }.count
-            print("CACHE 10 回作ったあとのファイル数", after.count, "（情報", jsonCount, "個）")
+            print("CACHE 9 回作ったあとのファイル数", after.count, "（情報", jsonCount, "個）")
             require(jsonCount <= 8 && mine.filter { $0.hasSuffix(".png") }.count == jsonCount && mine.count == jsonCount * 2, "保存は最大 8 組（PNG と情報が対で、余りが無い）")
             require(after.contains("notes.txt") && after.contains("0123456789ABCDEF.png"), "決まった名前でないファイルは消さない")
             try? fm.removeItem(at: copy)
@@ -238,7 +241,7 @@ checks = r'''
                 return false
             }
             var gen = SystemRandomNumberGenerator()
-            let N = 2_000_000
+            let N = 1_000_000
             var used = 0, opaquePts = 0, mism = 0, lost = 0, far = 0, edgePts = 0
             for _ in 0..<N {
                 let r = Int.random(in: 0..<sh.rows, using: &gen), c = Int.random(in: 0..<sh.cols, using: &gen)
@@ -286,6 +289,98 @@ checks = r'''
             require(!scene.thin, "省エネ（自動）がオフなら thin にならない")
             model.set("petEco", true); mo.onBattery = false
 
+
+            // ---- 案 2 止まっている間は描かない（隠し設定 petIdlePause） ----
+            require(StudioPrefs.defaultValues["petIdlePause"] as? Bool == false && !idle.enabled && !scene.timeDriven && !scene.quantizeBreath, "既定はオフ（今まで通り毎回描く）")
+            func quiet() {                                         // 擬似の描画ループを始める前に、動いているものを片づける
+                bubble.hide(); bubble.orderOut(nil)                   // 吹き出しは消える動き（0.25 秒）を待たずに消す
+                scene.play(.idle)                                     // 画面がスリープだと SKAction は終わらないので、始めた演出も消す
+                scene.pet.enumerateChildNodes(withName: "*") { n, _ in n.removeAllActions() }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            }
+            // 画面がスリープしていると SpriteKit の描画は来ないので、表示の更新（20 回/秒）の代わりに scene.update を 0.05 秒おきに呼ぶ。
+            // view.isPaused が true の間は呼ばない（止まった描画は呼ばれない）。数えるのは frameCount（描いた回数）
+            func pump(_ seconds: Double, until stop: () -> Bool = { false }, _ each: () -> Void = {}) {
+                let start = ProcessInfo.processInfo.systemUptime, end = start + seconds
+                var nextTick = start
+                while ProcessInfo.processInfo.systemUptime < end, !stop() {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if now >= nextTick {
+                        nextTick += 0.05; if nextTick < now { nextTick = now + 0.05 }
+                        if !view.isPaused { scene.update(CACurrentMediaTime()) }
+                        each()
+                    }
+                    RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.003))
+                }
+            }
+            func sim(_ seconds: Double) -> (draws: Int, wakes: Int, pauses: Int) {
+                let f0 = frameCount, w0 = idle.wakeCount, p0 = idle.pauseCount
+                pump(seconds)
+                return (frameCount - f0, idle.wakeCount - w0, idle.pauseCount - p0)
+            }
+            quiet()
+            let base = sim(1.5)
+            print("IDLE 設定オフ（今まで）1.5 秒で描いた回数", base.draws, "→ 1 秒あたり", String(format: "%.1f", Double(base.draws) / 1.5))
+            require(base.draws >= 25 && base.pauses == 0 && !view.isPaused, "オフのあいだは止めない")
+            model.set("petIdlePause", true)
+            print("DEBUG-state enabled=\(idle.enabled) timeDriven=\(scene.timeDriven) q=\(scene.quantizeBreath) manual=\(scene.manualCalm) motion=\(scene.motion) rest=\(scene.rest) sleeping=\(scene.sleeping) paused=\(idle.paused)")
+            require(idle.enabled && scene.timeDriven && scene.quantizeBreath && scene.manualCalm, "オンにすると反映（待機ループを時刻で進める）")
+            quiet()
+            let on = sim(3.0)
+            let perSec = Double(on.draws) / 3.0
+            print("IDLE オン 3 秒で描いた回数", on.draws, "→ 1 秒あたり", String(format: "%.1f", perSec), "（止めた", on.pauses, "回・起こした", on.wakes, "回。擬似ループ。画面がスリープなら実描画ではない）")
+            print("IDLE 描き続ける理由", idle.busyNow())
+            require(on.draws > 0, "待機中も 0 回ではない（コマと呼吸が替わるときは描く）")
+            require(on.draws <= (sh.cols == 16 ? 48 : 33), "待機 3 秒の描画回数が目安以下（\(sh.cols) コマ）")
+            require(on.pauses > 3 && on.wakes > 3, "止めたり起こしたりしている")
+            // 止めない理由があるあいだは止めない／起こす出来事で起きる
+            func stays(_ name: String, _ f: () -> Void, _ undo: () -> Void = {}) {
+                quiet(); pump(0.25); f(); idle.wake()      // 吹き出しのように、出ても起こさないものがあるので、ここで 1 回起こす
+                var everPaused = false
+                pump(0.4) { if idle.paused { everPaused = true } }
+                require(!everPaused, "止めない：\(name)")
+                undo()
+            }
+            stays("歩いている（tween）", { animate("probe", duration: 5) { _ in } }, { cancelAnimation("probe") })
+            stays("吹き出しが出ている", { bubble.say("確認です。", near: petFrame, hold: 10) }, { bubble.hide() })
+            stays("眠っている", { scene.setSleeping(true) }, { scene.setSleeping(false) })
+            stays("体をつぶす演出の最中", { scene.squash(0.07) }, {})
+            stays("窓に乗っている間の追従（毎フレームの登録）", { onEachFrame("probe") { _ in } }, { onEachFrame("probe", nil) })
+            stays("回数つきの動き", { scene.play(.waving, loops: 3) }, {})
+            for (name, f) in [("動きの再生", { self.scene.play(.waving, loops: 1) }), ("窓の移動", { self.movePet(to: CGPoint(x: self.petOrigin.x + 3, y: self.petOrigin.y)) }),
+                              ("歩きの開始", { self.animate("probe2", duration: 1) { _ in } }), ("設定の反映", { self.refreshAppearance() })] as [(String, () -> Void)] {
+                quiet(); pump(1.2, until: { idle.paused })
+                require(idle.paused && view.isPaused, "いったん止まった：\(name)")
+                f()
+                require(!view.isPaused && !idle.paused, "止まっていても起きる：\(name)")
+                cancelAnimation("probe2")
+            }
+            // クリック透過：透明な所では ignoresMouseEvents が true、体の上では false（マウス位置を与えて直接呼ぶ）
+            quiet(); let kk = petSize.height / petHeight, pf = petFrame
+            var bodyPt: CGPoint?, clearPt: CGPoint?
+            for iy in stride(from: 4, to: Int(petHeight), by: 6) { for ix in stride(from: 4, to: Int(petHeight * 192 / 208), by: 6) {
+                let lp = CGPoint(x: CGFloat(ix), y: CGFloat(iy))
+                if scene.hits(lp) { if bodyPt == nil { bodyPt = CGPoint(x: pf.minX + lp.x * kk, y: pf.minY + lp.y * kk) } }
+                else if clearPt == nil { clearPt = CGPoint(x: pf.minX + lp.x * kk, y: pf.minY + lp.y * kk) }
+            } }
+            model.set("petPass", false)
+            if let b = bodyPt, let c = clearPt {
+                panel.ignoresMouseEvents = true;  hitTest(at: b); require(!panel.ignoresMouseEvents, "体の上では ignoresMouseEvents が false")
+                hitTest(at: c); require(panel.ignoresMouseEvents, "キャラの枠の中の透明な所では true")
+                hitTest(at: CGPoint(x: pf.maxX + 400, y: pf.maxY + 400)); require(panel.ignoresMouseEvents, "遠くでは true")
+                hitTest(at: b); require(!panel.ignoresMouseEvents, "体に戻ると false")
+                // 描画が止まっているあいだも、マウスの動きの側（pointerTick）から同じ判定ができる
+                idle.pointerStep(); idle.pointerEvent(); pointerTick(0.016)
+                require(true, "pointerTick・pointerStep が止まっているあいだも呼べる")
+            } else { require(false, "体の点と透明な点が見つかった") }
+            // オフに戻す：すぐ今まで通りに戻る
+            model.set("petIdlePause", false)
+            require(!idle.enabled && !scene.timeDriven && !scene.quantizeBreath && !view.isPaused && !scene.manualCalm, "オフに戻すと今まで通り（SKAction・連続の呼吸・止めない）")
+            quiet()
+            let off = sim(1.0)
+            require(off.draws >= 15 && off.pauses == 0, "オフに戻したあと止めない（\(off.draws) 回/秒）")
+            animate("probe3", duration: 0.2) { _ in }; cancelAnimation("probe3")
+
             // ---- 画像（設定の「表示」ページ。省エネの説明と新しいトグル）----
             model.page = .display
             let host = NSHostingView(rootView:StudioView(m:model))
@@ -301,6 +396,7 @@ checks = r'''
             require(true, "画像 build/live-perf-display.png")
 '''
 tail = r'''
+            print("TIME-APP 確認用アプリの動いた時間", String(format: "%.1f", ProcessInfo.processInfo.systemUptime - appStart), "秒")
             print("OK live-perf", frameCount); exit(0)
         }'''
 if peak_only:

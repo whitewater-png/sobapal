@@ -159,5 +159,83 @@ do {
     check(m.byteCount * 30 < w * h && m.byteCount < 500_000, "判定用の大きさ 14.6MB → 0.5MB 未満")
 }
 
+// ---- 案 2 止まっている間は描かない ----
+// コマの長さのゆらぎ（SKAction の wait(forDuration:withRange:) と同じ ±17.5%）
+check(abs(IdlePure.jittered(1, unit: 0.5) - 1) < 1e-12 && abs(IdlePure.jittered(1, unit: 0) - 0.825) < 1e-12 && abs(IdlePure.jittered(1, unit: 1) - 1.175) < 1e-12, "ゆらぎは ±17.5%")
+check(IdlePure.jittered(1, unit: -3) == IdlePure.jittered(1, unit: 0) && IdlePure.jittered(1, unit: 9) == IdlePure.jittered(1, unit: 1), "乱数が範囲外でも丸める")
+// コマ送り
+let durs = [0.28, 0.11, 0.11, 0.14, 0.14, 0.32]
+let half = { 0.5 }
+var a0 = IdlePure.advance(index: 0, next: 10, now: 9.99, durs: durs, rnd: half)
+check(!a0.advanced && a0.index == 0 && a0.next == 10, "まだ時刻でなければ進めない")
+a0 = IdlePure.advance(index: 0, next: 10, now: 10.0, durs: durs, rnd: half)
+check(a0.advanced && a0.index == 1 && abs(a0.next - 10.11) < 1e-9, "時刻ちょうどで 1 コマ進む（次は +0.11）")
+a0 = IdlePure.advance(index: 0, next: 10, now: 10.2, durs: durs, rnd: half)
+check(a0.index == 2 && abs(a0.next - 10.22) < 1e-9, "遅れても数コマ分を一度に追いつく（0.11+0.11 → コマ 2）")
+a0 = IdlePure.advance(index: 5, next: 10, now: 10.0, durs: durs, rnd: half)
+check(a0.index == 0, "最後のコマの次は最初に戻る")
+a0 = IdlePure.advance(index: 0, next: 10, now: 500, durs: durs, rnd: half)
+check(a0.advanced && a0.next > 500 && a0.next <= 500.4, "ものすごく遅れたら追いつかず、いまから数え直す（\(a0.next)）")
+check(!IdlePure.advance(index: 0, next: 0, now: 1, durs: [], rnd: half).advanced, "コマが無くても落ちない")
+// 呼吸の段（キャラの高さ 300 画素・振れ幅 0.007 → ±2.1 画素 → 段は -2…2）
+let amp = 0.007, per = 3.4, hpx = 300.0
+check(IdlePure.breathLevel(t: 0, amp: amp, period: per, heightPx: hpx) == 0, "呼吸 t=0 は段 0")
+check(IdlePure.breathLevel(t: per / 4, amp: amp, period: per, heightPx: hpx) == 2 && IdlePure.breathLevel(t: per * 3 / 4, amp: amp, period: per, heightPx: hpx) == -2, "いちばん伸びたとき +2、縮んだとき -2")
+check(IdlePure.breathLevel(t: 1, amp: 0, period: per, heightPx: hpx) == 0 && IdlePure.breathLevel(t: 1, amp: amp, period: per, heightPx: 0) == 0 && IdlePure.breathLevel(t: 1, amp: amp, period: 0, heightPx: hpx) == 0, "振れ幅 0・高さ 0・周期 0 は段 0")
+var lo = 0, hi = 0
+for i in 0..<3400 { let l = IdlePure.breathLevel(t: Double(i) / 1000, amp: amp, period: per, heightPx: hpx); lo = min(lo, l); hi = max(hi, l) }
+check(lo == -2 && hi == 2, "段は -2〜2 のあいだ（\(lo)〜\(hi)）")
+// 次に段が変わる時刻
+let n0 = IdlePure.breathNextChange(after: 0, amp: amp, period: per, heightPx: hpx)
+check(n0 != nil && n0! > 0.12 && n0! < 0.14, "t=0 のあと最初に段が変わるのは 0.13 秒ごろ（\(n0 ?? -1)）")
+var okNoChange = true, changes = 0, tcur = 100.0
+let endT = tcur + per
+while tcur < endT {
+    guard let nx = IdlePure.breathNextChange(after: tcur, amp: amp, period: per, heightPx: hpx) else { okNoChange = false; break }
+    let before = IdlePure.breathLevel(t: tcur, amp: amp, period: per, heightPx: hpx)
+    var s = tcur + 0.001
+    while s < nx - 0.0051 { if IdlePure.breathLevel(t: s, amp: amp, period: per, heightPx: hpx) != before { okNoChange = false }; s += 0.001 }
+    if IdlePure.breathLevel(t: nx, amp: amp, period: per, heightPx: hpx) == before { okNoChange = false }
+    changes += 1; tcur = nx
+}
+check(okNoChange, "次の変わり目まで段は変わらず、変わり目では必ず変わる")
+check(changes >= 7 && changes <= 9, "呼吸の 1 周（3.4 秒）で段が変わるのは 8 回ほど（\(changes)）")
+check(IdlePure.breathNextChange(after: 0, amp: 0, period: per, heightPx: hpx) == nil, "振れ幅 0 なら変わらない")
+check(IdlePure.breathNextChange(after: 0, amp: 0.0005, period: per, heightPx: 100) == nil, "振れ幅が 0.5 画素未満なら変わらない（nil）")
+// 次に描く時刻
+check(IdlePure.nextDraw(now: 5, calmNext: 5.3, breathNext: 5.1, lastDraw: 5) == 5.1, "コマと呼吸の早い方")
+check(IdlePure.nextDraw(now: 5, calmNext: 5.3, breathNext: nil, lastDraw: 5) == 5.3, "呼吸が無ければコマの時刻")
+check(IdlePure.nextDraw(now: 5, calmNext: nil, breathNext: nil, lastDraw: 5) == 6, "どちらも無くても 1 秒後には描く（取りこぼしの保険）")
+check(IdlePure.nextDraw(now: 5, calmNext: 9, breathNext: 8, lastDraw: 5) == 6, "遠い先の予定でも 1 秒を超えて待たない")
+check(IdlePure.nextDraw(now: 5, calmNext: 4.9, breathNext: nil, lastDraw: 4.95) == 5, "過ぎた時刻は「いま」")
+// 止めない理由
+let flags: [WritableKeyPath<IdlePure.Busy, Bool>] = [\.tweens, \.dragging, \.pressed, \.hooks, \.overlay, \.bubble, \.sleeping, \.actions, \.fading, \.easing, \.pointer]
+check(flags.count == 11 && IdlePure.mayPause(enabled: true, busy: IdlePure.Busy()), "何も無ければ止めてよい")
+check(!IdlePure.mayPause(enabled: false, busy: IdlePure.Busy()), "設定がオフなら止めない（今まで通り毎回描く）")
+for (i, f) in flags.enumerated() { var b = IdlePure.Busy(); b[keyPath: f] = true; check(!IdlePure.mayPause(enabled: true, busy: b) && b.any, "理由 #\(i) が 1 つでもあれば止めない") }
+// 描画回数の見積もり：表示の更新 20 回/秒のもとで、待機のコマ送り＋呼吸の段だけ描く（実際の描画ではなく、時刻の計算の確認）
+func simulate(_ durs: [Double], seconds: Double, fps: Double = 20) -> Double {
+    var idx = 0, next = IdlePure.jittered(durs[0], unit: 0.37), wakeAt = 0.0, draws = 0, tick = 0.0
+    var seed: UInt64 = 12345
+    func r() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 11) / Double(1 << 53) }
+    while tick < seconds {
+        if tick >= wakeAt {
+            draws += 1
+            let adv = IdlePure.advance(index: idx, next: next, now: tick, durs: durs, rnd: r); idx = adv.index; next = adv.next
+            let nb = IdlePure.breathNextChange(after: tick, amp: amp, period: per, heightPx: hpx)
+            wakeAt = IdlePure.nextDraw(now: tick, calmNext: next, breathNext: nb, lastDraw: tick)
+        }
+        tick += 1 / fps
+    }
+    return Double(draws) / seconds
+}
+let idle8 = [0.28, 0.11, 0.11, 0.14, 0.14, 0.32]      // Motion.idle.frames と同じ（main.swift の中なのでここへ写した）
+let idle16 = idle8.flatMap { [$0 / 2, $0 / 2] }
+let r8 = simulate(idle8, seconds: 120), r16 = simulate(idle16, seconds: 120), r1 = simulate([10.0], seconds: 120)
+print("INFO 待機の描画（見積もり・1 秒あたり）8 コマ \(String(format: "%.1f", r8))、16 コマ \(String(format: "%.1f", r16))、コマ送り無し（呼吸だけ）\(String(format: "%.1f", r1))、今まで 20")
+check(r8 > 4 && r8 < 9, "8 コマの待機：1 秒 4〜9 回（今まで 20）")
+check(r16 > 9 && r16 < 15, "16 コマの待機：1 秒 9〜15 回（今まで 20）")
+check(r1 > 1.5 && r1 < 3.2, "呼吸の段だけなら 1 秒 2〜3 回")
+
 print(failed == 0 ? "OK test_perf \(total) 件" : "NG test_perf \(failed)/\(total) 件失敗")
 exit(failed == 0 ? 0 : 1)

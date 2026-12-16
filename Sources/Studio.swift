@@ -18,7 +18,7 @@ enum StudioPrefs {
         ("petName", .string("")), ("petMood", .int(0, 0...5)),
         ("workMinutes", .int(25, 1...90)), ("restMinutes", .int(5, 1...30)), ("petChime", .bool(false)),
         // LANE-SPECS: perf
-        ("petEcoBattery", .bool(true)),
+        ("petEcoBattery", .bool(true)), ("petIdlePause", .bool(false)),
         //
         // LANE-SPECS: guard
         //

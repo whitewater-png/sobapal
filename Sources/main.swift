@@ -166,6 +166,17 @@ final class PetScene: SKScene {
     var shadowOn = true { didSet { updateShadow() } }
     var onFrame: ((TimeInterval) -> Void)?
     var still = false                              // 動きを減らす（呼吸・つぶす演出を止める）
+    // 描かない間も次に描く時刻が分かるようにするための部品（IdlePause.swift。petIdlePause がオンのときだけ使う）
+    var timeDriven = false                         // 待機などのループを SKAction でなく時刻で進める
+    var quantizeBreath = false                     // 呼吸を 1 画素ずつの段階に丸める
+    var onWake: (() -> Void)?                      // 見た目が変わりうるときに呼ぶ（止まっている描画を起こす）
+    var onFrameEnd: (() -> Void)?                  // 1 回描いた最後に呼ぶ（止めてよいか決める）
+    var gazeEasing = false                         // 目で追う（9 行の絵のかたむけ）の最中
+    private(set) var manualCalm = false
+    private var calmSteps: [(col: Int, dur: Double)] = [], calmDurs: [Double] = [], calmIndex = 0, calmNext = 0.0
+    var calmDeadline: Double? { manualCalm && !sleeping ? calmNext : nil }
+    /// 体をつぶす・前の絵を重ねる・z が浮かぶ・回数つきの動きなど、SKAction が動いている最中か
+    var hasActiveActions: Bool { oneShot || (animator.hasActions() && !manualCalm) || body.hasActions() || ghost.hasActions() || zzz.hasActions() }
     /// 省エネ中：16 コマの絵でも、偶数列だけ（元のコマを元の長さで）使う。絵は読み直さず、次の動きの再生から切り替わる
     var thin = false
 
@@ -227,9 +238,19 @@ final class PetScene: SKScene {
         oneShot = loops > 0
         animator.removeAction(forKey: "anim")
         manualWalk = m.walking && loops == 0
-        if manualWalk { walkPhase = 0; walkLast = nil; show(m, steps(m)[0].col); if changed { squash() }; return }
+        manualCalm = false
+        if manualWalk { walkPhase = 0; walkLast = nil; show(m, steps(m)[0].col); if changed { squash() }; onWake?(); return }
         // 常態の動きはコマの長さを少しゆらす（同じループの繰り返しに見えないように）
         let jitter = m.calm && loops == 0
+        if jitter && timeDriven {                  // 時刻で進める（次に替わる時刻が分かるので、描かない間も待てる）
+            manualCalm = true
+            calmSteps = steps(m); calmDurs = calmSteps.map { $0.dur }; calmIndex = 0
+            show(m, calmSteps[0].col)
+            calmNext = CACurrentMediaTime() + IdlePure.jittered(calmSteps[0].dur, unit: .random(in: 0..<1))
+            if changed { squash() }
+            onWake?()
+            return
+        }
         let seq = steps(m).flatMap { (c, d) -> [SKAction] in
             [.run { [weak self] in self?.show(m, c) },
              jitter ? .wait(forDuration: d, withRange: d * 0.35) : .wait(forDuration: d)]
@@ -246,6 +267,13 @@ final class PetScene: SKScene {
         }
         animator.run(action, withKey: "anim")
         if changed { squash() }
+        onWake?()
+    }
+
+    /// 進め方（SKAction か時刻か）が変わったとき、いまの待機ループを新しい進め方で作り直す
+    func adoptDriving() {
+        guard !sleeping, !oneShot, !manualWalk, motion.calm, timeDriven != manualCalm else { return }
+        play(motion)
     }
 
     private func show(_ m: Motion, _ c: Int) {
@@ -255,6 +283,7 @@ final class PetScene: SKScene {
         } else { shown = (m.row, c) }
         body.texture = sheet.frames[shown.row][shown.col]
         updateShadow()
+        onWake?()
     }
 
     /// 戻り先の動きを変える。いま戻り先を見せているときだけ、すぐ切り替える（手を振っている途中などは邪魔しない）
@@ -270,6 +299,8 @@ final class PetScene: SKScene {
         guard on != sleeping else { return }
         sleeping = on
         zzz.removeAllActions()
+        manualCalm = false
+        onWake?()
         if on {
             animator.removeAction(forKey: "anim")
             let blink = min(3, Motion.idle.frames.count - 1) * (sheet.cols / 8)
@@ -291,6 +322,7 @@ final class PetScene: SKScene {
 
     func squash(_ k: CGFloat = 0.07) {
         guard !still else { return }
+        onWake?()
         body.run(.sequence([
             .group([.scaleX(to: 1 + k, duration: 0.08), .scaleY(to: 1 - k * 1.2, duration: 0.08)]),
             .group([.scaleX(to: 1 - k * 0.5, duration: 0.12), .scaleY(to: 1 + k * 0.6, duration: 0.12)]),
@@ -307,11 +339,25 @@ final class PetScene: SKScene {
         shadow.position = CGPoint(x: 0, y: base + 2 - max(0, airHeight))
         shadow.setScale(0.55 + 0.45 * k)
         shadow.alpha = shadowOn ? 0.17 * k : 0
+        onWake?()
+    }
+
+    /// 呼吸の振れ幅・周期・キャラの高さ（画素）。update と、次に段が変わる時刻の計算で同じ値を使う
+    private var breathAmp: CGFloat { still ? 0 : sleeping ? 0.018 : (motion.calm ? 0.007 : 0) }
+    private var breathPeriod: Double { sleeping ? 4.6 : 3.4 }
+    private var breathHeightPx: Double { Double(petSize.height * pet.xScale) * Double(view?.window?.backingScaleFactor ?? 2) }
+    /// 呼吸の段が次に変わる時刻（段に丸めていないときは nil）
+    func breathNextChange(now: Double) -> Double? {
+        quantizeBreath ? IdlePure.breathNextChange(after: now, amp: Double(breathAmp), period: breathPeriod, heightPx: breathHeightPx) : nil
     }
 
     /// 呼吸（常態のときだけ縦にごくわずか伸び縮み）。毎フレーム SKView から呼ばれる
     override func update(_ t: TimeInterval) {
         onFrame?(t)
+        if manualCalm && !sleeping {
+            let r = IdlePure.advance(index: calmIndex, next: calmNext, now: CACurrentMediaTime(), durs: calmDurs, rnd: { .random(in: 0..<1) })
+            if r.advanced { calmIndex = r.index; calmNext = r.next; show(motion, calmSteps[calmIndex].col) }
+        }
         if manualWalk {
             let dt = min(0.1, t - (walkLast ?? t)); walkLast = t
             let st = steps(motion), cycle = st.reduce(0) { $0 + $1.dur }
@@ -320,9 +366,16 @@ final class PetScene: SKScene {
             for s in st { acc += s.dur; if walkPhase < acc { c = s.col; break } }
             if c != col { show(motion, c) }
         }
-        let amp: CGFloat = still ? 0 : sleeping ? 0.018 : (motion.calm ? 0.007 : 0)
-        let period = sleeping ? 4.6 : 3.4
-        pet.yScale = pet.xScale * (1 + amp * CGFloat(sin(t * 2 * .pi / period)))
+        let amp = breathAmp
+        let period = breathPeriod
+        let hp = breathHeightPx
+        if quantizeBreath, hp > 0 {                // 1 画素ずつの段。段が変わる時刻だけ見た目が変わる
+            let lv = IdlePure.breathLevel(t: CACurrentMediaTime(), amp: Double(amp), period: period, heightPx: hp)
+            pet.yScale = pet.xScale * (1 + CGFloat(Double(lv) / hp))
+        } else {
+            pet.yScale = pet.xScale * (1 + amp * CGFloat(sin(t * 2 * .pi / period)))
+        }
+        onFrameEnd?()
     }
 
     /// キャラの左下を原点にした点が、いま表示中の絵の上か（つぶす演出の数 % のずれは無視）
@@ -473,6 +526,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var mo = MotionKit(app: self)             // Motion.swift   大きさ・透明度・隠す・回避・頭なで など
     // ==== 30 案の追加。各レーンは自分の印の直後にだけ行を足す ====
     // LANE-PROPS: perf
+    lazy var idle = IdleGovernor(app: self)        // IdlePause.swift 止まっている間は描かない（petIdlePause）
     //
     // LANE-PROPS: guard
     //
@@ -524,7 +578,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func movePet(to o: CGPoint) {
         guard let panel else { return }
-        if !overlay { if panel.frame.origin != o { panel.setFrameOrigin(o) }; return }
+        if !overlay { if panel.frame.origin != o { panel.setFrameOrigin(o); idle.wake() }; return }
         petOriginStore = o
         // 画面をまたいだら、覆う画面を移す
         let c = CGPoint(x: o.x + petSize.width / 2, y: o.y + petSize.height / 2)
@@ -544,6 +598,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 窓の形を今のモードに合わせる（切り替えのときと起動時）
     func applyStage(origin o: CGPoint) {
         petOriginStore = o
+        idle.wake()
         if overlay {
             let c = CGPoint(x: o.x + petSize.width / 2, y: o.y + petSize.height / 2)
             let s = NSScreen.screens.first { $0.frame.contains(c) } ?? petScreen ?? NSScreen.screens.first
@@ -557,13 +612,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: 毎フレームの動き（画面の描き換えに合わせて進める）
     func animate(_ key: String, duration: Double, step: @escaping (Double) -> Void, done: (() -> Void)? = nil) {
+        idle.wake()
         tweens[key] = Tween(t0: nil, dur: max(0.001, duration), step: step, done: done)
         updateRate()
     }
     func cancelAnimation(_ key: String) { tweens[key] = nil; updateRate() }
     func isAnimating(_ key: String) -> Bool { tweens[key] != nil }
+    var hasTweens: Bool { !tweens.isEmpty }
+    var hasFrameHooks: Bool { !frameHooks.isEmpty }
     /// 毎フレーム呼ぶ処理を登録・解除（nil で解除）
-    func onEachFrame(_ key: String, _ f: ((TimeInterval) -> Void)?) { frameHooks[key] = f }
+    func onEachFrame(_ key: String, _ f: ((TimeInterval) -> Void)?) { frameHooks[key] = f; idle.wake() }
 
     /// 動いている間だけ 60fps、止まっているときは 30fps（電池のため）
     func updateRate() {
@@ -578,6 +636,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         backupTimer = every(0.1) { [weak self] in
             guard let self, let last = self.lastFrameTime else { return }
             guard CACurrentMediaTime() - last > 0.25 else { return }
+            if self.idle.paused { self.idle.watchdog(); return }      // 描かずに待っている最中（起こす時刻を過ぎても止まったままなら起こす）
             if self.tweens.isEmpty && self.frameHooks.isEmpty && self.view?.pressed != true,
                (self.mo.concealed || CGDisplayIsAsleep(CGMainDisplayID()) != 0) { return }
             self.frame(CACurrentMediaTime())
@@ -608,13 +667,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// 透明な所はクリックを下のアプリへ通す。強い権限は不要（マウス位置を読むだけ）
-    private func hitTest() {
+    func hitTest(at mouse: CGPoint? = nil) {
         guard let p = panel, let view else { return }
         // このキャラを押している間は切り替えない（途中で通すと mouseUp が届かず、つかんだままになる）
         view.releaseIfUp()
         if view.dragging || view.pressed { return }
         if mo.pass { if !p.ignoresMouseEvents { p.ignoresMouseEvents = true }; return }   // クリック透過
-        let m = NSEvent.mouseLocation, f = petFrame
+        let m = mouse ?? NSEvent.mouseLocation, f = petFrame          // mouse は確認用（マウス位置を与えて試す）
         let k = petSize.height / petHeight
         let inside = f.contains(m) && scene.hits(CGPoint(x: (m.x - f.minX) / k, y: (m.y - f.minY) / k))
         if p.ignoresMouseEvents == inside { p.ignoresMouseEvents = !inside }
@@ -646,6 +705,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.preferredFramesPerSecond = 30               // 動いている間だけ 60（updateRate）
         scene = PetScene(sheet: sheet, size: petSize)
         scene.onFrame = { [weak self] t in self?.frame(t) }
+        scene.onFrameEnd = { [weak self] in self?.idle.frameEnd() }
+        scene.onWake = { [weak self] in self?.idle.wake() }
         lastFrameTime = CACurrentMediaTime()
         startBackupClock()
         view.presentScene(scene)
@@ -829,7 +890,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let target: CGFloat = near ? -max(-1, min(1, dx / 300)) * 0.07 : 0   // 最大 4 度ほど
             let cur = scene.body.zRotation
             let k = CGFloat(1 - pow(0.82, dt * 30))             // フレームの速さが変わっても同じ追い方
-            if abs(target - cur) > 0.0005 { scene.body.zRotation = cur + (target - cur) * k }
+            if abs(target - cur) > 0.0005 { scene.body.zRotation = cur + (target - cur) * k; scene.gazeEasing = true; scene.onWake?() } else { scene.gazeEasing = false }
         }
         // 遠くから近づいてきたら、気づいて小さく弾む
         if dist > 400 { gazeFar = true }
