@@ -27,11 +27,11 @@
                 require(idle.enabled && !idle.busyNow().any, "fx21: 飾りが消えたあとは、描き続ける理由が何も残っていない（止まれる状態）")
                 pauses0 = idle.pauseCount
             }
-            step(0.9) { [self] in
+            step(3.0) { [self] in                                                  // 止まるまでの待ちに余裕を持たせる（0.9 秒では、1 秒に 1 回の取りこぼしの保険の描画と重なって落ちることがある）
                 let vis = panel.occlusionState.contains(.visible), disp = CGDisplayIsAsleep(CGMainDisplayID()) == 0
                 print("LIVE 窓が見えている（occlusion）", vis, "・画面が点いている", disp, "・paused", idle.paused, "・view.isPaused", view.isPaused, "・描いた回数", frameCount, "・止めた/起こした", idle.pauseCount, idle.wakeCount)
                 if !vis || !disp { print("SKIP fx21: 窓が隠れている・画面が消えている間は SpriteKit の描画が来ないので、止まる確認は飛ばす") }
-                else { require(idle.paused || idle.pauseCount > pauses0, "fx21: 飾りが消えたあと、また止まっている間は描かないに戻って実際に止まる（止まっている \(idle.paused)・止めた回数 \(pauses0) → \(idle.pauseCount)）") }
+                else { require(idle.paused || idle.pauseCount > pauses0, "fx21: 飾りが消えたあと、また止まっている間は描かないに戻って実際に止まる（止まっている \(idle.paused)・止めた回数 \(pauses0) → \(idle.pauseCount)・描き続ける理由 \(idle.busyNow())）") }
                 companion.stroke()
                 require(fx.activeCount >= 2, "fx21: なでる関数（Companion.stroke）を呼ぶとハートが出る（\(fx.activeCount) 個）")
                 fx.clear()
@@ -140,7 +140,7 @@
                     let blue = count(s) { r, g, b in b > 230 && g > 160 && r < 140 }
                     require(orange >= 30 && blue >= 10, "fx22: 画像に「！」（橙 \(orange) 画素）と汗（水色 \(blue) 画素）が写っている")
                 }
-                require(!hasFrameHooks, "fx22: 出し終えたマークは止まった絵（frame hook を使わない）")
+                require(!hasFrameHooks, "fx22: 出し終えたマークは止まった絵（frame hook を使わない。粒 \(fx.activeCount)・音楽 \(music.swaying)・perch \(perch.inFlight)）")
                 save(markShots, "marks")
                 quiet.call.forced = false; quiet.refreshNow()
             }
@@ -165,63 +165,102 @@
             // ===== 案 27 季節の小物 =====
             func day(_ m: Int, _ d: Int) -> Date { Calendar.current.date(from: DateComponents(year: 2026, month: m, day: d, hour: 12))! }
             func red(_ r: Int, _ g: Int, _ b: Int) -> Bool { r > 180 && g < 80 && b < 90 }
-            var seasonShots: [CGImage] = []
-            var hatBase = 0, hatPosIdle = CGPoint.zero
+            func gold(_ r: Int, _ g: Int, _ b: Int) -> Bool { r > 235 && g > 170 && g < 215 && b < 80 }
+            func green(_ r: Int, _ g: Int, _ b: Int) -> Bool { r < 70 && g > 100 && g < 165 && b < 95 }
+            var seasonShots: [CGImage] = [], newyearShots: [CGImage] = []
+            var hatBase = 0, goldBase = 0, greenBase = 0, hatPosIdle = CGPoint.zero
+            let colStep = scene.sheet.cols / 8                          // 8 コマの絵は 1、16 コマの絵は 2（動きの同じ位置のコマを選ぶ）
+            /// 絵の (行, 8 コマ換算の列) を貼って小物を置き直し、すぐ撮る（アニメの途中に左右されない）
+            func cellShot(_ r: Int, _ c: Int) -> CGImage? {
+                let col = min(c * colStep, scene.sheet.cols - 1)
+                scene.body.texture = scene.sheet.frames[r][col]
+                season.place(row: r, col: col)
+                return snap()
+            }
+            // 待機・右へ歩き 2・左へ歩き 2・手を振る・跳ぶ（頭が窓のてっぺんに近いコマ）
+            let shotCells: [(Int, Int)] = [(0, 0), (1, 1), (1, 5), (2, 2), (2, 6), (3, 1), (4, 2)]
             step(0.1) { [self] in
                 scene.play(.idle)
                 season.dateOverride = day(6, 1)                    // 今日（実際の日付）が 12 月なら、すでに帽子が付いている。まず外して基準の画像を撮る
                 require(season.refresh() == .none && season.node == nil, "fx27: 6/1 は何も付けない（基準）")
             }
             step(0.25) { [self] in
-                if let s = snap() { hatBase = count(s, red) }
+                if let s = snap() { hatBase = count(s, red); goldBase = count(s, gold); greenBase = count(s, green) }
                 season.dateOverride = day(12, 10)
                 require(season.refresh() == .santaHat && season.node?.parent === scene.body, "fx27: 12/10 にサンタ帽が body の子として付く")
                 hatPosIdle = season.node?.position ?? .zero
-                // すべてのコマで、帽子が頭のてっぺんの近くにあり、窓の中に収まっている
-                var bad: [String] = [], checked = 0, tall: [String] = []
-                let W = scene.petSize.width, H = scene.petSize.height
+                // すべてのコマで、帽子の大きさが以前の 6〜7 割・白い縁が髪のてっぺんの少し下（頭の高さの 1〜2 割）・窓の中に収まる
+                var bad: [String] = [], checked = 0, tall: [String] = [], drops: [CGFloat] = []
+                let W = scene.petSize.width, H = scene.petSize.height, k = W / 138
                 for r in 0..<scene.sheet.rows { for c in 0..<scene.sheet.cols {
                     season.place(row: r, col: c)
                     guard let n = season.node else { continue }
                     let head = scene.headPoint(row: r, col: c), f = n.calculateAccumulatedFrame()
                     checked += 1
-                    // 頭のてっぺんの近く：底が頭のてっぺんより上にならず、下げすぎない（顔にかぶせない）。収まるコマでは窓の中に収まる
-                    let fits = head.y - SeasonBox.hatSink + SeasonBox.hatH <= H - 1
-                    if f.minX < -W / 2 || f.maxX > W / 2 || f.minY > head.y || f.minY < head.y - 30 || (fits && f.maxY > H) { bad.append("\(r),\(c) head \(head) frame \(f)") }
+                    let fits = head.y - SeasonBox.hatSink * k + SeasonBox.hatH * k <= H - 1
+                    let drop = head.y - (n.position.y + CGFloat(SeasonLogic.hatBrimTop * SeasonLogic.hatScale) * k)      // 白い縁（中ほどの上端）が、髪のてっぺんより下がっている量
+                    let want = CGFloat(SeasonLogic.hatBrimDrop) * k
+                    // 頭のてっぺんの近く：底が頭のてっぺんより上にならない。収まるコマでは窓の中に収まり、縁は決めた深さ。収まらないコマは深く（最大 8pt）下げる
+                    if f.minX < -W / 2 || f.maxX > W / 2 || f.minY > head.y || f.minY < head.y - 34 * k || (fits && f.maxY > H) { bad.append("\(r),\(c) head \(head) frame \(f)") }
+                    if fits ? abs(drop - want) > 0.01 : (drop < want - 0.01 || drop > want + 8 * k + 0.01) { bad.append("縁の深さ \(r),\(c) drop \(drop) want \(want)") }
+                    if f.width < 0.55 * 64 * k || f.width > 0.8 * 64 * k { bad.append("帽子の幅 \(r),\(c) \(f.width)") }       // 以前は幅 64
+                    if drop / (CGFloat(SeasonLogic.headHeightRef) * k) < 0.1 || drop / (CGFloat(SeasonLogic.headHeightRef) * k) > 0.4 { bad.append("縁の深さの割合 \(r),\(c) \(drop)") }
+                    drops.append(drop)
                     if !fits { tall.append("\(r),\(c)") }
                 } }
                 print("LIVE 頭が窓のてっぺんに近く、帽子の上が少し切れるコマ", tall)
+                print("LIVE 白い縁の深さ（髪のてっぺんから。頭の高さ \(SeasonLogic.headHeightRef) の 1〜2 割＝\(SeasonLogic.headHeightRef * 0.1)〜\(SeasonLogic.headHeightRef * 0.2) pt）", drops.min() ?? 0, "〜", drops.max() ?? 0)
                 if !bad.isEmpty { print("LIVE はみ出した・離れた帽子", bad.prefix(5)) }
-                require(checked == scene.sheet.rows * scene.sheet.cols && bad.isEmpty, "fx27: 全 \(checked) コマで帽子が頭のてっぺんの近く・窓の中に収まる（外れ \(bad.count)）")
+                require(checked == scene.sheet.rows * scene.sheet.cols && bad.isEmpty, "fx27: 全 \(checked) コマで帽子の大きさ・白い縁の深さ・窓の中への収まりが決めたとおり（外れ \(bad.count)）")
                 season.place()
             }
             step(0.3) { [self] in
                 if let s = snap() {
-                    seasonShots.append(s)
                     let n = count(s, red)
-                    require(n - hatBase >= 120, "fx27: 画像に赤い帽子が写っている（赤い画素 \(n)、帽子なしでは \(hatBase)）")
+                    require(n - hatBase >= 100, "fx27: 画像に赤い帽子が写っている（赤い画素 \(n)、帽子なしでは \(hatBase)）")
                 }
+                // 帽子の画像：待機・右へ歩き・左へ歩き・手を振る・跳ぶ（8 コマの絵でも 16 コマの絵でも同じ位置のコマ）
+                for (r, c) in shotCells { if let s = cellShot(r, c) { seasonShots.append(s) } }
+                require(seasonShots.count == shotCells.count, "fx27: 帽子の画像を撮れた（\(seasonShots.count)/\(shotCells.count) コマ）")
                 scene.play(.right)
             }
             step(0.22) { [self] in
                 let p = season.node?.position ?? .zero
                 print("LIVE 歩き（右）の頭に合わせた帽子の位置", p, "（待機では \(hatPosIdle)）")
                 require(season.node?.parent === scene.body, "fx27: 歩きの絵でも帽子は付いたまま")
-                if let s = snap() { seasonShots.append(s) }
-                scene.play(.left)
-            }
-            step(0.22) { [self] in
-                if let s = snap() { seasonShots.append(s) }
-                scene.play(.waving, loops: 1)
-            }
-            step(0.2) { [self] in
-                if let s = snap() { seasonShots.append(s) }
                 scene.play(.idle)
+                // しめ飾り
                 season.dateOverride = day(12, 31)
                 require(season.refresh() == .shimenawa, "fx27: 12/31 はしめ飾りに替わる")
             }
             step(0.3) { [self] in
-                if let s = snap() { seasonShots.append(s); require(count(s) { r, g, b in r > 200 && g > 120 && g < 190 && b < 110 } >= 15, "fx27: 画像にしめ飾り（わら色・橙）が写っている") }
+                let W = scene.petSize.width, H = scene.petSize.height, k = W / 138
+                if let s = cellShot(0, 0) {
+                    let nRed = count(s, red), nGold = count(s, gold), nGreen = count(s, green)
+                    print("LIVE しめ飾りの画素：赤 \(nRed)（基準 \(hatBase)）・金 \(nGold)（基準 \(goldBase)）・緑 \(nGreen)（基準 \(greenBase)）")
+                    require(nRed - hatBase >= 50, "fx27: 画像にしめ飾りの紅白の縄・水引（赤）が写っている（\(nRed - hatBase) 画素）")
+                    require(nGold - goldBase >= 4, "fx27: 画像に金の結び目が写っている（\(nGold - goldBase) 画素）")
+                    require(nGreen - greenBase >= 12, "fx27: 画像に松（緑）が写っている（\(nGreen - greenBase) 画素）")
+                }
+                // 全コマで、しめ飾りが髪の右上・大きさは頭の 1/4 ほど（幅 約 24・高さ 約 32）・窓の中
+                var bad: [String] = [], clipped: [String] = []
+                for r in 0..<scene.sheet.rows { for c in 0..<scene.sheet.cols {
+                    season.place(row: r, col: c)
+                    guard let n = season.node else { continue }
+                    let head = scene.headPoint(row: r, col: c), f = n.calculateAccumulatedFrame()
+                    let fits = head.y - 7 * k + SeasonBox.shimenawaTop * k <= H - 1          // 頭が窓のてっぺんに近いコマ（跳ぶ）は、松の先が少し切れるのを許す（下げるのは 3pt までなので、収まらない分）
+                    if !fits { clipped.append("\(r),\(c)") }
+                    if f.minX < -W / 2 || f.maxX > W / 2 || f.maxY > (fits ? H : H + 10 * k) || f.minY < 0 { bad.append("窓の外 \(r),\(c) frame \(f)") }
+                    if f.width < 16 * k || f.width > 34 * k || f.height < 24 * k || f.height > 47 * k { bad.append("大きさ \(r),\(c) \(f.size)") }
+                    if abs(f.midX - head.x) > 26 * k || f.midY < head.y - 22 * k || f.midY > head.y + 2 * k { bad.append("頭から離れている \(r),\(c) mid \(f.midX),\(f.midY) head \(head)") }
+                } }
+                print("LIVE 松の先が少し切れるコマ", clipped)
+                if !bad.isEmpty { print("LIVE 外れたしめ飾り", bad.prefix(5)) }
+                require(bad.isEmpty, "fx27: 全コマでしめ飾りが髪の右上・頭の 1/4 ほどの大きさ・窓の中（外れ \(bad.count)）")
+                for (r, c) in shotCells { if let s = cellShot(r, c) { newyearShots.append(s) } }
+                require(newyearShots.count == shotCells.count, "fx27: 新年の画像を撮れた（\(newyearShots.count)/\(shotCells.count) コマ）")
+                save(newyearShots, "newyear")
+                scene.play(.idle)
                 season.dateOverride = day(1, 7); require(season.refresh() == .shimenawa, "fx27: 1/7 はまだしめ飾り")
                 season.dateOverride = day(1, 8); require(season.refresh() == .none && season.node == nil, "fx27: 1/8 は何も付けない")
                 season.dateOverride = day(12, 25); require(season.refresh() == .santaHat, "fx27: 12/25 はサンタ帽")
@@ -230,15 +269,28 @@
                 season.dateOverride = day(12, 10); require(season.refresh() == .santaHat, "fx27: 12/10 でサンタ帽に戻す")
                 defaults.set(false, forKey: "seasonal"); require(season.refresh() == .none && season.node == nil, "fx27: 設定 seasonal をオフにすると外れる")
                 defaults.set(true, forKey: "seasonal"); require(season.refresh() == .santaHat, "fx27: オンに戻すと付く")
+                // 動かない小物は、じっとしている・省エネでも出す（動く桜の花びらは出さない）
                 defaults.set(true, forKey: "petStill"); refreshAppearance()
-                require(season.refresh() == .none, "fx27: じっとしている設定では付けない")
+                require(mo.reduced && season.refresh() == .santaHat && season.node?.parent === scene.body, "fx27: じっとしている設定でも帽子は付いたまま")
+                defaults.set(false, forKey: "seasonal"); require(season.refresh() == .none, "fx27: じっとしていても、設定 seasonal をオフにすれば外れる")
+                defaults.set(true, forKey: "seasonal"); require(season.refresh() == .santaHat, "fx27: じっとしている最中でも、新しく付けられる")
+                season.dateOverride = day(12, 31); require(season.refresh() == .shimenawa, "fx27: じっとしていても、しめ飾りに替えられる")
+                season.dateOverride = day(12, 10); require(season.refresh() == .santaHat, "fx27: じっとしている最中の帽子に戻す")
                 defaults.set(false, forKey: "petStill"); refreshAppearance()
-                require(season.refresh() == .santaHat, "fx27: 戻すと付く")
+                defaults.set(true, forKey: "petEco"); defaults.set(true, forKey: "petEcoBattery"); refreshAppearance(); mo.onBattery = true
+                require(mo.eco && season.refresh() == .santaHat && season.node != nil, "fx27: 省エネ中でも帽子は付いたまま")
+                season.node?.removeFromParent(); season.dateOverride = day(6, 1); _ = season.refresh(); season.dateOverride = day(12, 10)
+                require(season.refresh() == .santaHat && season.node != nil, "fx27: 省エネ中でも新しく付けられる")
+                mo.onBattery = false; defaults.set(false, forKey: "petEco"); refreshAppearance()
                 hidePet(minutes: 5); require(season.refresh() == .none, "fx27: 隠れている間は付けない"); revealPet()
                 require(season.refresh() == .santaHat, "fx27: 戻ると付く")
-                // 桜の花びら（3/20〜4/15）
+                // 桜の花びら（3/20〜4/15）。動く飾りなので、じっとしているときは出さない
                 season.dateOverride = day(4, 1); require(season.refresh() == .none, "fx27: 4/1 に帽子もしめ飾りも付けない")
                 fx.clear()
+                defaults.set(true, forKey: "petStill"); refreshAppearance()
+                season.tickPetals()
+                require(fx.activeCount == 0, "fx27: じっとしている設定では花びらは出さない（動く飾り）")
+                defaults.set(false, forKey: "petStill"); refreshAppearance()
                 season.tickPetals()
                 let n1 = fx.activeCount
                 require(n1 >= 1 && n1 <= 2, "fx27: 桜の季節の最初の見直しで花びらが 1〜2 枚出る（\(n1) 枚）")

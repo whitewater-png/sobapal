@@ -66,6 +66,18 @@ enum SeasonLogic {
         guard let l = last else { return true }
         return now >= l && now - l >= gap
     }
+    // 帽子の大きさと、かぶせる深さ（petSize.width 138 のときの pt。実際は窓の幅 / 138 倍する）
+    /// 帽子の大きさ（最初の図形に対する倍率。以前は 1.0 で、頭の上に浮いて見えた）
+    static let hatScale = 0.62
+    /// 図形の中での、つばの中ほどの上端の高さ（図形の原点＝つばの下端の両端から数える。縮める前の値）
+    static let hatBrimTop = 20.0
+    /// 白い縁（つばの中ほどの上端）を、髪のてっぺんより下げる量。頭の高さ（髪のてっぺん〜あご＝約 41）の 1〜2 割
+    static let hatBrimDrop = 6.0
+    /// 目安にしている頭の高さ（キャラの絵で髪のてっぺん〜あご）
+    static let headHeightRef = 41.0
+    /// 図形の原点（つばの下端）を、頭のてっぺんから下げる量
+    static let hatSink = hatBrimDrop + hatBrimTop * hatScale
+
     /// 帽子の底（つばの下端）の高さ。頭のてっぺんから sink だけ下げてかぶせ、帽子の上が窓の上（height − margin）を超えるなら下げる。
     /// ただし下げるのは maxLower まで（頭が窓のてっぺんに近い絵＝跳んでいるコマでは、帽子が顔にかぶさるより、上が少し切れるほうを選ぶ）。0 未満にはしない
     static func hatBase(headY: Double, hatH: Double, height: Double, margin: Double, sink: Double, maxLower: Double) -> Double {
@@ -88,8 +100,11 @@ final class SeasonBox: NSObject {
     /// いま頭に載せている小物
     private(set) var current = SeasonLogic.Prop.none
     private(set) var node: SKNode?
-    static let hatH: CGFloat = 40, hatSink: CGFloat = 14       // 帽子の高さ（かたむき・縁取りを含めた余裕つき）・頭のてっぺんから下げてかぶせる量（petSize.width 138 のとき）
-    static let shimenawaDrop: CGFloat = 17                              // しめ飾りを頭のてっぺんから下げる量（髪の上のほうの横に付ける）
+    static let hatH = CGFloat(46 * SeasonLogic.hatScale + 2)      // 帽子の高さ（先の垂れ・縁取りを含めた余裕つき。petSize.width 138 のとき）
+    static let hatSink = CGFloat(SeasonLogic.hatSink)             // 頭のてっぺんから、帽子の原点（つばの下端）まで下げる量
+    static let hatRoughWidth = CGFloat(64 * SeasonLogic.hatScale) // 帽子の幅（両端の丸〜ぽんぽん）。確認用
+    static let shimenawaCenter = CGPoint(x: 9, y: -7)            // しめ飾りの輪の中心を、頭のてっぺんの中心からずらす量（髪の右上に付ける。petSize.width 138 のとき）
+    static let shimenawaTop: CGFloat = 25                         // 輪の中心から飾りのいちばん上まで（松・かたむきを含む）
 
     func start() {
         refresh()                                   // 絵が替わるたびの置き直しは EffectsBox.start の onShown から呼ぶ
@@ -99,7 +114,8 @@ final class SeasonBox: NSObject {
     @discardableResult
     func refresh() -> SeasonLogic.Prop {
         guard let app, let scene = app.scene else { return .none }
-        let want = SeasonLogic.shown(prop: SeasonLogic.prop(on: today, calendar: cal), enabled: enabled, may: app.fx.mayShow(setting: true))
+        // 帽子・しめ飾りは動かないので、じっとしている・省エネのときも付ける（隠れている間と設定オフだけ外す）
+        let want = SeasonLogic.shown(prop: SeasonLogic.prop(on: today, calendar: cal), enabled: enabled, may: app.fx.mayShowStatic(setting: true))
         guard want != current else { return current }
         node?.removeFromParent(); node = nil
         current = want
@@ -133,7 +149,10 @@ final class SeasonBox: NSObject {
             let base = SeasonLogic.hatBase(headY: Double(head.y), hatH: Double(Self.hatH * k), height: Double(scene.petSize.height), margin: 1, sink: Double(Self.hatSink * k), maxLower: Double(8 * k))
             n.position = CGPoint(x: head.x, y: CGFloat(base)); n.zRotation = -0.1
         case .shimenawa:
-            n.position = CGPoint(x: head.x + scene.petSize.width * 0.17, y: head.y - Self.shimenawaDrop * k); n.zRotation = -0.35
+            // 窓の上に収まらないコマ（頭が窓のてっぺんに近い）では、輪の中心を下げて収める（下げるのは 3pt まで。それ以上下げると紙垂が目にかかるので、松の先が少し切れるほうを選ぶ）
+            let y = SeasonLogic.hatBase(headY: Double(head.y), hatH: Double(Self.shimenawaTop * k), height: Double(scene.petSize.height), margin: 1,
+                                        sink: Double(-Self.shimenawaCenter.y * k), maxLower: Double(3 * k))
+            n.position = CGPoint(x: head.x + Self.shimenawaCenter.x * k, y: CGFloat(y)); n.zRotation = -0.1
         case .none: break
         }
     }
@@ -172,65 +191,99 @@ final class SeasonBox: NSObject {
         return n
     }
 
-    // MARK: 図形（外部の絵を使わない）。原点は帽子ならつばの下端の中央、しめ飾りなら縄の中央
+    // MARK: 図形（外部の絵を使わない）。原点は帽子ならつばの下端の中央、しめ飾りなら輪の中心
+    /// サンタ帽。図形は大きめ（幅 64 × 高さ 46）に描き、hatScale 倍に縮めて載せる。
+    /// つばは頭の丸みに沿う帯（中ほどが高く両端が低い）。まっすぐだと髪の上に浮いて見える
     private static func makeHat() -> SKNode {
         let root = SKNode()
+        let hat = SKNode()
+        hat.setScale(CGFloat(SeasonLogic.hatScale))
+        root.addChild(hat)
         let cone = CGMutablePath()
         cone.move(to: CGPoint(x: -21, y: 9))
-        cone.addCurve(to: CGPoint(x: 1, y: 36), control1: CGPoint(x: -21, y: 24), control2: CGPoint(x: -10, y: 36))
-        cone.addCurve(to: CGPoint(x: 29, y: 22), control1: CGPoint(x: 14, y: 36), control2: CGPoint(x: 28, y: 31))      // 先が横へ垂れる
-        cone.addCurve(to: CGPoint(x: 21, y: 9), control1: CGPoint(x: 26, y: 19), control2: CGPoint(x: 23, y: 13))
+        cone.addCurve(to: CGPoint(x: 1, y: 46), control1: CGPoint(x: -21, y: 30), control2: CGPoint(x: -10, y: 46))
+        cone.addCurve(to: CGPoint(x: 29, y: 26), control1: CGPoint(x: 14, y: 46), control2: CGPoint(x: 28, y: 39))      // 先が横へ垂れる
+        cone.addCurve(to: CGPoint(x: 21, y: 9), control1: CGPoint(x: 26, y: 22), control2: CGPoint(x: 23, y: 14))
+        cone.addQuadCurve(to: CGPoint(x: -21, y: 9), control: CGPoint(x: 0, y: 17))                                   // 底はつばの帯の中に隠れる曲線
         cone.closeSubpath()
         let body = SKShapeNode(path: cone)
         body.fillColor = NSColor(calibratedRed: 0.86, green: 0.13, blue: 0.17, alpha: 1)
-        body.strokeColor = NSColor(calibratedRed: 0.55, green: 0.06, blue: 0.10, alpha: 1); body.lineWidth = 1
-        // つば：頭の丸みに沿って、中ほどが高く両端が低い帯（まっすぐだと髪の上に浮いて見える）
+        body.strokeColor = NSColor(calibratedRed: 0.55, green: 0.06, blue: 0.10, alpha: 1); body.lineWidth = 1.2
+        let top = SeasonLogic.hatBrimTop
         let band = CGMutablePath()
-        band.move(to: CGPoint(x: -25, y: 0)); band.addQuadCurve(to: CGPoint(x: 25, y: 0), control: CGPoint(x: 0, y: 14))
-        band.addLine(to: CGPoint(x: 25, y: 9)); band.addQuadCurve(to: CGPoint(x: -25, y: 9), control: CGPoint(x: 0, y: 23))
+        band.move(to: CGPoint(x: -25, y: 0)); band.addQuadCurve(to: CGPoint(x: 25, y: 0), control: CGPoint(x: 0, y: 22))      // 下の縁（中ほどの高さ 11）
+        band.addLine(to: CGPoint(x: 25, y: 9)); band.addQuadCurve(to: CGPoint(x: -25, y: 9), control: CGPoint(x: 0, y: 2 * top - 9))   // 上の縁（中ほどの高さ top）
         band.closeSubpath()
-        let white = NSColor(calibratedRed: 0.99, green: 0.99, blue: 0.99, alpha: 1), edge = NSColor(calibratedRed: 0.76, green: 0.76, blue: 0.83, alpha: 1)
+        let white = NSColor(calibratedRed: 0.99, green: 0.99, blue: 0.99, alpha: 1), edge = NSColor(calibratedRed: 0.72, green: 0.72, blue: 0.80, alpha: 1)
         let brim = SKShapeNode(path: band)
-        brim.fillColor = white; brim.strokeColor = edge; brim.lineWidth = 1; brim.zPosition = 1
+        brim.fillColor = white; brim.strokeColor = edge; brim.lineWidth = 1.2; brim.zPosition = 1
         for x in [-25.0, 25.0] {                                                                                          // 両端を丸く
             let cap = SKShapeNode(circleOfRadius: 4.6)
-            cap.position = CGPoint(x: x, y: 4.5); cap.fillColor = white; cap.strokeColor = edge; cap.lineWidth = 1; cap.zPosition = 1
-            root.addChild(cap)
+            cap.position = CGPoint(x: x, y: 4.5); cap.fillColor = white; cap.strokeColor = edge; cap.lineWidth = 1.2; cap.zPosition = 1
+            hat.addChild(cap)
         }
         let cover = SKShapeNode(path: band)                                                                               // 両端の丸と帯のつなぎ目の線を消す
         cover.fillColor = white; cover.strokeColor = .clear; cover.zPosition = 1.5
-        let pom = SKShapeNode(circleOfRadius: 5.2)
-        pom.position = CGPoint(x: 29, y: 17)
-        pom.fillColor = white; pom.strokeColor = edge; pom.lineWidth = 1; pom.zPosition = 1
-        for n in [body, brim, cover, pom] { root.addChild(n) }
+        let pom = SKShapeNode(circleOfRadius: 5.4)
+        pom.position = CGPoint(x: 29, y: 21)
+        pom.fillColor = white; pom.strokeColor = edge; pom.lineWidth = 1.2; pom.zPosition = 1
+        for n in [body, brim, cover, pom] { hat.addChild(n) }
         return root
     }
 
+    /// しめ飾り：紅白の縄の輪（濃い赤の縁に、白をまだらに重ねてよじれて見せる）・上に赤い水引の蝶結びと金の結び目・下に白い紙垂（しで）2 枚・後ろに松の緑。
+    /// 髪の右上に付ける髪飾りの大きさ（輪の外径 約 18、全体 約 24 × 32。頭の 1/4 ほど）。紙垂は髪の上に垂れ、顔にかからない長さ
     private static func makeShimenawa() -> SKNode {
         let root = SKNode()
-        let straw = NSColor(calibratedRed: 0.86, green: 0.72, blue: 0.38, alpha: 1)
-        let strawDark = NSColor(calibratedRed: 0.62, green: 0.46, blue: 0.20, alpha: 1)
-        let rope = CGMutablePath()
-        rope.move(to: CGPoint(x: -14, y: 2)); rope.addQuadCurve(to: CGPoint(x: 14, y: 2), control: CGPoint(x: 0, y: -9))     // 縄（中ほどがたるむ）
-        let r1 = SKShapeNode(path: rope); r1.strokeColor = strawDark; r1.lineWidth = 5; r1.lineCap = .round
-        let r2 = SKShapeNode(path: rope); r2.strokeColor = straw; r2.lineWidth = 3; r2.lineCap = .round; r2.zPosition = 1
-        root.addChild(r1); root.addChild(r2)
-        for x in [-6.0, 6.0] {                                                                                              // 紙垂（白いぎざぎざ）
+        let red = NSColor(calibratedRed: 0.86, green: 0.12, blue: 0.16, alpha: 1)
+        let redDark = NSColor(calibratedRed: 0.50, green: 0.05, blue: 0.09, alpha: 1)
+        let white = NSColor(calibratedRed: 0.99, green: 0.99, blue: 0.99, alpha: 1)
+        let gold = NSColor(calibratedRed: 1.0, green: 0.78, blue: 0.16, alpha: 1)
+        let goldDark = NSColor(calibratedRed: 0.72, green: 0.48, blue: 0.05, alpha: 1)
+        let pine = NSColor(calibratedRed: 0.13, green: 0.48, blue: 0.22, alpha: 1)
+        let pineDark = NSColor(calibratedRed: 0.05, green: 0.30, blue: 0.12, alpha: 1)
+        let paperEdge = NSColor(calibratedRed: 0.42, green: 0.45, blue: 0.62, alpha: 1)
+
+        // 松（輪の後ろから、短い葉の束を扇のように）
+        for (a, len) in [(-0.75, 10.5), (-0.28, 12.5), (0.28, 12.5), (0.75, 10.5)] {
+            let p = CGMutablePath()
+            p.move(to: CGPoint(x: 0, y: 5)); p.addLine(to: CGPoint(x: CGFloat(sin(a) * len), y: CGFloat(5 + cos(a) * len)))
+            let edge = SKShapeNode(path: p); edge.strokeColor = pineDark; edge.lineWidth = 4.0; edge.lineCap = .round; edge.zPosition = -1.2
+            let n = SKShapeNode(path: p); n.strokeColor = pine; n.lineWidth = 2.6; n.lineCap = .round; n.zPosition = -1
+            root.addChild(edge); root.addChild(n)
+        }
+        // 紙垂（白いぎざぎざ。輪の下から 2 枚。長さ 11。髪の茶色の上で白く見える）
+        for (x, drop) in [(-4.4, 0.0), (4.4, 1.6)] {
             let s = CGMutablePath()
-            s.move(to: CGPoint(x: -2.5, y: 0)); s.addLine(to: CGPoint(x: 2.5, y: 0)); s.addLine(to: CGPoint(x: 2.5, y: -4))
-            s.addLine(to: CGPoint(x: -0.5, y: -6)); s.addLine(to: CGPoint(x: 2.5, y: -8.5)); s.addLine(to: CGPoint(x: -2.5, y: -8.5))
-            s.addLine(to: CGPoint(x: -2.5, y: -4.5)); s.addLine(to: CGPoint(x: 0.5, y: -6)); s.addLine(to: CGPoint(x: -2.5, y: -3)); s.closeSubpath()
-            let n = SKShapeNode(path: s); n.fillColor = .white; n.strokeColor = NSColor(calibratedRed: 0.75, green: 0.75, blue: 0.8, alpha: 1); n.lineWidth = 0.6
-            n.position = CGPoint(x: x, y: x < 0 ? -4.5 : -4.5); n.zPosition = 0.5
+            let pts: [(Double, Double)] = [(-3.6, 0), (3.6, 0), (3.6, -3.4), (1.0, -4.7), (3.6, -6.0), (3.6, -8.2), (1.0, -9.4), (3.6, -10.6),
+                                           (-3.6, -10.6), (-3.6, -7.3), (-1.0, -6.0), (-3.6, -4.8)]
+            s.move(to: CGPoint(x: pts[0].0, y: pts[0].1))
+            for p in pts.dropFirst() { s.addLine(to: CGPoint(x: p.0, y: p.1)) }
+            s.closeSubpath()
+            let n = SKShapeNode(path: s); n.fillColor = white; n.strokeColor = paperEdge; n.lineWidth = 1.0
+            n.position = CGPoint(x: x, y: -5.4 - drop); n.zPosition = -0.5
             root.addChild(n)
         }
-        let orange = SKShapeNode(circleOfRadius: 3.8)                                                                       // だいだい
-        orange.position = CGPoint(x: 0, y: -7.5); orange.fillColor = NSColor(calibratedRed: 0.98, green: 0.55, blue: 0.12, alpha: 1)
-        orange.strokeColor = NSColor(calibratedRed: 0.75, green: 0.35, blue: 0.05, alpha: 1); orange.lineWidth = 0.8; orange.zPosition = 2
-        let leaf = SKShapeNode(ellipseOf: CGSize(width: 7, height: 3.2))
-        leaf.position = CGPoint(x: 4.5, y: -3.8); leaf.zRotation = 0.5; leaf.fillColor = NSColor(calibratedRed: 0.25, green: 0.62, blue: 0.30, alpha: 1)
-        leaf.strokeColor = .clear; leaf.zPosition = 2
-        root.addChild(orange); root.addChild(leaf)
+        // 紅白の縄の輪
+        let ring = CGPath(ellipseIn: CGRect(x: -6.6, y: -6.6, width: 13.2, height: 13.2), transform: nil)
+        let outline = SKShapeNode(path: ring); outline.strokeColor = redDark; outline.lineWidth = 6.2; outline.zPosition = 0
+        let base = SKShapeNode(path: ring); base.strokeColor = red; base.lineWidth = 4.4; base.zPosition = 0.2
+        let twist = SKShapeNode(path: ring.copy(dashingWithPhase: 0, lengths: [2.4, 3.2]))                                  // 白をまだらに重ねる
+        twist.strokeColor = white; twist.lineWidth = 4.4; twist.lineCap = .butt; twist.zPosition = 0.4
+        for n in [outline, base, twist] { n.fillColor = .clear; root.addChild(n) }
+        // 水引の蝶結び（赤い 2 つの輪 + 金の結び目）。輪の上に置く
+        for s in [-1.0, 1.0] {
+            let loop = SKShapeNode(ellipseOf: CGSize(width: 8.0, height: 5.0))
+            loop.position = CGPoint(x: CGFloat(s) * 4.6, y: 8.6); loop.zRotation = CGFloat(-s) * 0.5
+            loop.fillColor = .clear; loop.strokeColor = red; loop.lineWidth = 2.4; loop.zPosition = 1
+            let rim = SKShapeNode(ellipseOf: CGSize(width: 8.0, height: 5.0))
+            rim.position = loop.position; rim.zRotation = loop.zRotation
+            rim.fillColor = .clear; rim.strokeColor = redDark; rim.lineWidth = 4.0; rim.zPosition = 0.8
+            root.addChild(rim); root.addChild(loop)
+        }
+        let knot = SKShapeNode(circleOfRadius: 2.7)
+        knot.position = CGPoint(x: 0, y: 7.8); knot.fillColor = gold; knot.strokeColor = goldDark; knot.lineWidth = 0.9; knot.zPosition = 2
+        root.addChild(knot)
         return root
     }
 }

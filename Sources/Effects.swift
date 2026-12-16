@@ -11,6 +11,8 @@ import SpriteKit
 enum FxPure {
     /// 飾りを出してよいか。じっとしている・省エネ・隠れている・設定オフのときは出さない
     static func mayShow(enabled: Bool, reduced: Bool, eco: Bool, concealed: Bool) -> Bool { enabled && !reduced && !eco && !concealed }
+    /// 動かない小物（サンタ帽・しめ飾り）を出してよいか。描き直しを増やさないので、じっとしている・省エネのときも出す。設定オフ・隠れている間は出さない
+    static func mayShowStatic(enabled: Bool, concealed: Bool) -> Bool { enabled && !concealed }
 
     // MARK: なでる反応（案 21）
     enum StrokeFx: Equatable { case hearts, shy, sparkles }
@@ -148,6 +150,12 @@ final class EffectsBox: NSObject {
     func mayShow(setting: Bool) -> Bool {
         guard let app, app.scene != nil else { return false }
         return FxPure.mayShow(enabled: setting, reduced: app.mo.reduced, eco: app.mo.eco, concealed: app.mo.concealed)
+    }
+
+    /// 動かない小物用（設定がオンで、隠れていなければ、じっとしている・省エネでも出す）
+    func mayShowStatic(setting: Bool) -> Bool {
+        guard let app, app.scene != nil else { return false }
+        return FxPure.mayShowStatic(enabled: setting, concealed: app.mo.concealed)
     }
 
     // MARK: 粒を載せる層（pet の子。足もと中央が原点）

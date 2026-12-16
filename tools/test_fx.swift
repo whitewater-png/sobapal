@@ -131,6 +131,18 @@ check("27 帽子の底の高さ：窓の上を超えるなら下げて収める"
 check("27 帽子の底の高さ：下へ行き過ぎない（0 未満にしない）", SeasonLogic.hatBase(headY: 5, hatH: 200, height: 150, margin: 2, sink: 7, maxLower: 8) == 0)
 check("27 帽子の底の高さ：下げるのは maxLower まで（顔にかぶせない。窓の上が少し切れるほうを選ぶ）", SeasonLogic.hatBase(headY: 145, hatH: 22, height: 150, margin: 2, sink: 7, maxLower: 8) == 130)
 
+// 帽子の大きさと、かぶせる深さ（監督の目視：大きすぎて頭の上に浮いていた → 以前の 6〜7 割・白い縁を髪のてっぺんより頭の高さの 1〜2 割下げる）
+check("27 帽子の大きさは以前の 6〜7 割", SeasonLogic.hatScale >= 0.6 && SeasonLogic.hatScale <= 0.7)
+check("27 白い縁（中ほどの上端）は髪のてっぺんより、頭の高さの 1〜2 割だけ下", SeasonLogic.hatBrimDrop / SeasonLogic.headHeightRef >= 0.1 && SeasonLogic.hatBrimDrop / SeasonLogic.headHeightRef <= 0.2)
+check("27 底の高さ + 縁の上端 = 頭のてっぺん − 下げ幅（頭のてっぺんが窓の中ほどのコマ）",
+      abs(SeasonLogic.hatBase(headY: 121, hatH: 30, height: 150, margin: 1, sink: SeasonLogic.hatSink, maxLower: 8) + SeasonLogic.hatBrimTop * SeasonLogic.hatScale - (121 - SeasonLogic.hatBrimDrop)) < 1e-9)
+check("27 窓の上に収まらないコマでも、縁は髪のてっぺんより上に出ない（下げるだけ）",
+      SeasonLogic.hatBase(headY: 147, hatH: 30, height: 150, margin: 1, sink: SeasonLogic.hatSink, maxLower: 8) + SeasonLogic.hatBrimTop * SeasonLogic.hatScale <= 147 - SeasonLogic.hatBrimDrop + 1e-9)
+// 動かない小物（帽子・しめ飾り）は、じっとしている・省エネでも出す。動く桜の花びら（mayShow）は出さない
+check("27 動かない小物：ふつう・じっとしている・省エネでも出す（mayShowStatic は reduced・eco を見ない）", FxPure.mayShowStatic(enabled: true, concealed: false))
+check("27 動かない小物：設定オフ・隠れている間は出さない", !FxPure.mayShowStatic(enabled: false, concealed: false) && !FxPure.mayShowStatic(enabled: true, concealed: true))
+check("27 動く飾りは今まで通り、じっとしている・省エネでは出さない", !FxPure.mayShow(enabled: true, reduced: true, eco: false, concealed: false) && !FxPure.mayShow(enabled: true, reduced: false, eco: true, concealed: false))
+
 // ===== 案 25 音楽が鳴ると揺れる（いつ始め・止め・休むか）=====
 var ms = MusicLogic.State()
 func mstep(_ running: Bool, _ t: Double, blocked: Bool = false) -> MusicLogic.Action { MusicLogic.step(&ms, running: running, blocked: blocked, now: t) }
