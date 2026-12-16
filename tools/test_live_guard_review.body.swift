@@ -87,7 +87,7 @@
             signals.inject("work", session: forged[0])
             require(signals.requestedWatchCount == 1 && awake.holding && mine(), "S4: 同じ名前でも、アプリの中から入れたもの（ドロップの見張り）は数える")
             for s in forged { signals.inject("idle", session: s) }
-            require(signals.requestedWatchCount == 0 && !awake.holding && !signals.hasWork, "S4: 片づけ（作業中も残らない）")
+            require(signals.requestedWatchCount == 0 && !awake.holding, "S4: 片づけ（中から入れた名前を idle にすると、眠らせない数は 0 に戻る。SIGKILL した CLI の名前は 30 分の掃除まで残るが、数えない）")
 
             // ===== G6 設定を切ったらすぐ放す（設定画面と同じ経路） =====
             signals.inject("work", session: "pid-4321")
