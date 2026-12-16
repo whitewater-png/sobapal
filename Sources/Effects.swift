@@ -74,18 +74,26 @@ enum ConfettiLogic {
 /// 作業が始まった時刻（セッションごと）。最初の work から数える。5 分おきの送り直しでは動かさない
 struct WorkClock {
     static let staleAfter = 31.0 * 60, maxEntries = 64
-    private var entries: [String: (start: Double, last: Double)] = [:]
+    private struct Entry { var start: Double, last: Double, waited = 0.0, waitingSince: Double? = nil }
+    private var entries: [String: Entry] = [:]
     var count: Int { entries.count }
 
     mutating func work(_ session: String, now: Double) {
-        if let e = entries[session], now >= e.start, now - e.last < Self.staleAfter { entries[session] = (e.start, max(e.last, now)) }
-        else { entries[session] = (now, now) }                       // はじめて・長くあいた・時計が戻った → 数え直す
+        if var e = entries[session], now >= e.start, now - e.last < Self.staleAfter {
+            if let w = e.waitingSince { e.waited += max(0, now - w); e.waitingSince = nil }      // 確認待ちが解けた：待っていた時間は作業に入れない
+            e.last = max(e.last, now); entries[session] = e
+        } else { entries[session] = Entry(start: now, last: now) }       // はじめて・長くあいた・時計が戻った → 数え直す
         while entries.count > Self.maxEntries, let old = entries.min(by: { $0.value.last < $1.value.last })?.key { entries[old] = nil }
     }
-    /// 完了：作業していた秒数（始まりが分からない・長く合図が無かった場合は nil）。忘れる
+    /// 確認待ち（waiting）になった。待っている間は「作業が続いた時間」に入れない（待ち始めは最初の waiting。送り直しでは動かない）。work の無いものは覚えない
+    mutating func waiting(_ session: String, now: Double) {
+        guard var e = entries[session], e.waitingSince == nil, now >= e.start else { return }
+        e.waitingSince = now; e.last = max(e.last, now); entries[session] = e
+    }
+    /// 完了：作業していた秒数（待っていた時間は除く。始まりが分からない・長く合図が無かった場合は nil）。忘れる
     mutating func finish(_ session: String, now: Double) -> Double? {
         guard let e = entries.removeValue(forKey: session), now - e.last < Self.staleAfter else { return nil }
-        return now - e.start
+        return max(0, now - e.start - e.waited - (e.waitingSince.map { max(0, now - $0) } ?? 0))
     }
     mutating func cancel(_ session: String) { entries[session] = nil }
 }
@@ -356,6 +364,8 @@ final class EffectsBox: NSObject {
     var now: () -> Double = { Date().timeIntervalSince1970 }
     /// 合図 work を受け取ったとき（SignalCenter から）
     func workSignal(_ session: String) { work.work(session, now: now()) }
+    /// 合図 waiting（確認待ち）。待っている間は作業の長さに入れない
+    func workWaiting(_ session: String) { work.waiting(session, now: now()) }
     /// 合図 idle（作業をやめた）
     func workCancelled(_ session: String) { work.cancel(session) }
     /// 合図 done / failed。長い作業の完了なら紙吹雪（出したら true）

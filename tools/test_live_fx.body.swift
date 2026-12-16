@@ -91,6 +91,10 @@
                 signals.inject("work", session: "fx-idle"); signals.inject("idle", session: "fx-idle"); clock += 300
                 signals.inject("done", session: "fx-idle")
                 require(fx.activeCount == 0 && fx.confettiToday == before, "fx26: idle で作業をやめたあとの完了では出ない")
+                signals.inject("work", session: "fx-wait"); clock += 5
+                signals.inject("waiting", session: "fx-wait"); clock += 120                       // 許可待ちが 2 分続いた
+                signals.inject("done", session: "fx-wait")
+                require(fx.activeCount == 0 && fx.confettiToday == before, "fx26: 5 秒の作業のあと 2 分の許可待ちが続いて完了しても出ない（待った時間は作業に入れない）")
                 for i in 0..<12 {
                     fx.clear()
                     signals.inject("work", session: "fx-many\(i)"); clock += 61

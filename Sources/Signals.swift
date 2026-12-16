@@ -257,6 +257,7 @@ final class SignalCenter {
             sessions[session] = ("work", now)
         case "waiting":
             let was = sessions[session]?.state
+            app.fx.workWaiting(session)                 // 案 26：確認待ちの間は作業の長さに入れない
             sessions[session] = ("waiting", now)
             if was != "waiting" {
                 if canPlay { app.scene.play(.waving, loops: 1) }

@@ -76,6 +76,21 @@ clock.work("c", now: 3000 + 31 * 60 + 1)                     // 31 分以上あ�
 check("26 長くあいた work は新しい作業として数え直す", clock.finish("c", now: 3000 + 31 * 60 + 11) == 10)
 clock.work("d", now: 10); clock.work("e", now: 20)
 check("26 セッションごとに別（d と e）", clock.finish("e", now: 100) == 80 && clock.finish("d", now: 100) == 90)
+// 確認待ち（waiting）の時間は、作業が続いた時間に入れない（査読 F9）
+clock.work("w1", now: 5000); clock.waiting("w1", now: 5005)                     // 5 秒働いて、許可待ち
+check("26 許可待ちが 2 分続いたあとの完了：動いていたのは 5 秒（待った時間は入れない）", clock.finish("w1", now: 5125) == 5)
+check("26 （その長さでは紙吹雪は出ない）", !ConfettiLogic.decide(duration: 5, success: true, stored: nil, today: day).fire)
+clock.work("w2", now: 6000); clock.waiting("w2", now: 6040); clock.waiting("w2", now: 6070)   // 待ち始めは最初の waiting（送り直しで動かない）
+clock.work("w2", now: 6100)                                                       // 許可が出て再開（60 秒待った）
+check("26 待ちが解けて続けた作業は足す（40 秒 + 20 秒）", clock.finish("w2", now: 6120) == 60)
+clock.work("w3", now: 7000); clock.waiting("w3", now: 7010); clock.work("w3", now: 7110); clock.waiting("w3", now: 7130); clock.work("w3", now: 7230)
+check("26 待ちを何度はさんでも、動いた時間だけを足す（10 + 20 + 10 秒）", clock.finish("w3", now: 7240) == 40)
+clock.waiting("nowork", now: 8000)
+check("26 work の無い waiting は覚えない（完了は nil）", clock.finish("nowork", now: 8100) == nil && clock.count <= WorkClock.maxEntries)
+clock.work("w4", now: 9000)
+check("26 待たずに続けた作業は今まで通り（始まりから完了まで）", clock.finish("w4", now: 9075) == 75)
+clock.work("w5", now: 9500); clock.waiting("w5", now: 9510)
+check("26 31 分以上待ったあとの完了は長さが分からない（nil）", clock.finish("w5", now: 9510 + 31 * 60 + 1) == nil)
 for i in 0..<200 { clock.work("s\(i)", now: Double(i)) }
 check("26 覚える数に上限がある（古いものから捨てる）", clock.count <= WorkClock.maxEntries)
 
