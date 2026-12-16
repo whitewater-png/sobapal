@@ -87,3 +87,37 @@ Action: {ACTION}
 ```
 
 プレビューで見ること：顔がそろっているか、歩きが右を向いているか（左向きはこれを反転して作る）、縁に背景の色が残っていないか。
+
+## 5. 照れ・びっくりの表情の絵を足す（任意。無くても今まで通り動きます）
+
+なでる反応が 20 秒に 3 回目のとき・誕生日や記念日に**照れ**、長押しやつかんで持ち上げたときに**びっくり**を、1 秒ほど出します。
+この絵が無いときは、頬の桃色の楕円と小さな揺れ（照れ）、小さな跳ねと「！」（びっくり）が代わりに出ます。
+
+作る絵は **4 枚**（照れ 2 枚 + びっくり 2 枚。8 コマの動きは 4 コマずつ 2 枚に分けます）。2 の手順と同じく、`base.png` を添付し、
+新しいチャットで、背景 `{BG}` は 0 の決め方のまま、次の文の `{ACTION}` だけ表の値に置き換えて送ります（`{N}` は 4）。
+
+| 保存する名前 | {N} | {ACTION} |
+|---|---|---|
+| `shy_1.png` | 4 | feeling shy and embarrassed, part 1: starts from the calm standing pose, then looks down a little, cheeks turn softly pink, one hand lightly touches the cheek |
+| `shy_2.png` | 4 | feeling shy and embarrassed, part 2: still blushing, peeks up with a small smile, hand comes down, then returns to the calm standing pose |
+| `startled_1.png` | 4 | getting startled, part 1: starts from the calm standing pose, then eyes open wide, a tiny jump with both hands raised near the chest |
+| `startled_2.png` | 4 | getting startled, part 2: lands, still surprised with wide eyes, then slowly relaxes back to the calm standing pose |
+
+- 1 コマ目と最後のコマは、ふだんの立ち姿（待機）に近くします（出るときと消えるときに、絵が急に変わらないように）。
+- 頬の赤みは、絵の中に描き込みます（アプリは頬を足しません）。「cheeks softly pink」の程度は好みで調整してください。
+- 8 コマが 1 秒で順に重なります（16 コマの本体でも、表情は 8 コマで大丈夫です）。
+
+### 組み立て
+
+```bash
+# work/art_faces/ に shy_1.png shy_2.png startled_1.png startled_2.png を置く
+.venv/bin/python tools/make_faces.py build work/art_faces --out work/sheet.faces.webp --like work/sheet.webp
+.venv/bin/python tools/make_faces.py check work/sheet.faces.webp
+```
+
+- `--like` に今のキャラのシートを渡すと、待機の姿と同じ大きさ・同じ足もとの高さにそろいます。
+- 出力は 8 列 × 2 行（1 行目＝照れ、2 行目＝びっくり）、1 コマ 384×416 の透過 WebP です。16 コマの本体のキャラでも、そのまま使えます。
+- できた `*.faces.webp`（または `.faces.png`）を、**キャラの絵と同じフォルダに、同じ名前で** `<名前>.faces.webp` として置きます
+  （例: `sheet.webp` のとなりに `sheet.faces.webp`。`~/Library/Application Support/deskpet/characters/かおり.webp` のキャラなら `かおり.faces.webp`）。
+  アプリを開き直すか、キャラを選び直すと読み込みます。形が合わない（8 か 16 列 × 2 行でない）・読めないファイルは、何も言わずに無視されます。
+- 試験：`.venv/bin/python tools/test_make_faces.py`（合成の絵で組み立てて、大きさ・足もとをたしかめます）。

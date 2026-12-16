@@ -204,6 +204,7 @@ final class Companion: NSObject {
         guard let app else { return }
         last = Date()
         app.scene.play(.waiting, loops: 2)
+        app.faces.play(.startled)                              // 案 30：びっくり（長押し）
         say(pickLine("press"), hold: 6)
     }
 

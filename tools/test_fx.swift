@@ -168,5 +168,33 @@ check("25 既定は 30 秒・3 分・30 分・1 秒に 2 拍", MusicLogic.startA
 check("25 揺れの角度は ±上限・1 周は 1 秒（2 拍）", abs(MusicLogic.angle(t: 0.25, amp: 0.05) - 0.05) < 1e-12 && abs(MusicLogic.angle(t: 0.75, amp: 0.05) + 0.05) < 1e-12 && abs(MusicLogic.angle(t: 1.0, amp: 0.05)) < 1e-12)
 check("25 次の ♪ までは 2.5〜4.5 秒", MusicLogic.noteGap(unit: 0) == 2.5 && MusicLogic.noteGap(unit: 1) == 4.5 && MusicLogic.noteGap(unit: .nan) == 2.5)
 
+// ===== 案 30 照れ・びっくりの表情（表情の絵の形の判定・代わりの飾り）=====
+let shapeCases: [(Int, Int, Int?, Int?)] = [
+    (1536, 416, 8, 1), (3072, 832, 8, 2), (3072, 416, 16, 1), (6144, 832, 16, 2),          // 8/16 コマ × 2 行、1 倍・2 倍
+    (1536, 1872, nil, nil), (3072, 3744, nil, nil), (6144, 3744, nil, nil),                 // 本体のシート（9 行・11 行）は表情の絵ではない
+    (1536, 415, nil, nil), (1535, 416, nil, nil), (1536, 832, nil, nil), (3072, 416 + 208, nil, nil),
+    (0, 0, nil, nil), (-1536, 416, nil, nil), (192 * 12, 416, nil, nil), (192 * 8, 208 * 3, nil, nil)]
+for (w, h, c, s) in shapeCases {
+    let got = FacesPure.shape(width: w, height: h)
+    check("30 形 \(w)×\(h) → \(c.map { "\($0) コマ・\(s!) 倍" } ?? "合わない")", got?.cols == c && got?.scale == s)
+}
+check("30 表情の絵のファイル名（sheet.webp → sheet.faces.webp / .png）", FacesPure.candidates(sheetFile: "sheet.webp") == ["sheet.faces.webp", "sheet.faces.png"])
+check("30 表情の絵のファイル名（名前に . が入っていても最後の拡張子だけ外す）", FacesPure.candidates(sheetFile: "my.char.png") == ["my.char.faces.webp", "my.char.faces.png"])
+check("30 表情の絵のファイル名（日本語）", FacesPure.candidates(sheetFile: "かおり.webp") == ["かおり.faces.webp", "かおり.faces.png"])
+check("30 コマ：0 秒で先頭・半分で中ほど・終わりで最後", FacesPure.frame(p: 0, cols: 8) == 0 && FacesPure.frame(p: 0.5, cols: 8) == 4 && FacesPure.frame(p: 1, cols: 8) == 7 && FacesPure.frame(p: 0.5, cols: 16) == 8)
+check("30 コマ：範囲外・NaN・0 列でも落ちない", FacesPure.frame(p: -3, cols: 8) == 0 && FacesPure.frame(p: 9, cols: 8) == 7 && FacesPure.frame(p: .nan, cols: 8) == 0 && FacesPure.frame(p: 0.5, cols: 0) == 0)
+check("30 コマ：1 秒のあいだ 8 コマすべてを順に出す", Set((0..<100).map { FacesPure.frame(p: Double($0) / 100, cols: 8) }) == Set(0..<8))
+check("30 続けて出さない（2.5 秒あける）", FacesPure.ready(last: nil, now: 10) && !FacesPure.ready(last: 10, now: 12.4) && FacesPure.ready(last: 10, now: 12.5) && !FacesPure.ready(last: 10, now: 5))
+check("30 行は照れ 0・びっくり 1", FacesPure.Kind.shy.rawValue == 0 && FacesPure.Kind.startled.rawValue == 1 && FacesPure.rows == 2)
+let ck = FacesPure.cheeks(headX: 6, headY: 121, width: 138, height: 150)
+check("30 頬：頭の中心の左右に 1 つずつ（対称）", abs((ck.left.x + ck.right.x) / 2 - 6) < 1e-9 && ck.left.x < 6 && ck.right.x > 6)
+check("30 頬：頭のてっぺんより下（顔の高さ）・同じ高さ", ck.left.y < 121 && ck.left.y > 121 - 60 && ck.left.y == ck.right.y)
+check("30 頬：大きさは小さい（窓の幅の 1 割・高さの 6% 以下）", ck.w <= 138 * 0.11 && ck.h <= 150 * 0.06 && ck.w > ck.h)
+check("30 頬：左右の間は顔の幅の目安（窓の幅の 0.17 倍）", abs((ck.right.x - ck.left.x) - 138 * 0.17) < 1e-9)
+check("30 揺れ：始めと終わりは 0・最大は上限以内", FacesPure.shakeAngle(p: 0) == 0 && abs(FacesPure.shakeAngle(p: 1)) < 1e-12 && (0...100).allSatisfy { abs(FacesPure.shakeAngle(p: Double($0) / 100)) <= 0.05 })
+check("30 揺れ：右にも左にも傾く（2 往復）", (0...100).contains { FacesPure.shakeAngle(p: Double($0) / 100) > 0.02 } && (0...100).contains { FacesPure.shakeAngle(p: Double($0) / 100) < -0.02 })
+check("30 跳ね：0 → peak → 0", FacesPure.hop(p: 0, peak: 9) == 0 && abs(FacesPure.hop(p: 0.5, peak: 9) - 9) < 1e-9 && abs(FacesPure.hop(p: 1, peak: 9)) < 1e-9 && FacesPure.hop(p: 7, peak: 9) < 1e-9)
+check("30 ほぼ 1 秒", FacesPure.seconds == 1.0)
+
 print("ok=\(ok) ng=\(ng)")
 exit(ng == 0 ? 0 : 1)

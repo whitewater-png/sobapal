@@ -167,10 +167,16 @@ final class EffectsBox: NSObject {
     }
 
     /// 粒を 1 つ足す。life 秒かけて step(0→1) を呼び、終わったら節点を外す。smooth=true の間は 60 回/秒、そうでなければ今の描く回数
-    func add(_ node: SKNode, life: Double, delay: Double = 0, smooth: Bool = true, step: @escaping (Double) -> Void) {
-        guard let app, attach() else { return }
+    func add(_ node: SKNode, life: Double, delay: Double = 0, smooth: Bool = true, to parent: SKNode? = nil, step: @escaping (Double) -> Void) {
+        guard attach() else { return }
         node.alpha = 0
-        layer.addChild(node)
+        (parent ?? layer).addChild(node)
+        addRaw(node, life: life, delay: delay, smooth: smooth, step: step)
+    }
+
+    /// 節点はすでに置いてある（置く先を自分で決める）か、置かない動かし役（空の SKNode）のとき。終わったら node は外す
+    func addRaw(_ node: SKNode, life: Double, delay: Double = 0, smooth: Bool = true, step: @escaping (Double) -> Void) {
+        guard let app else { return }
         items.append(Item(node: node, born: CACurrentMediaTime(), delay: delay, life: max(0.05, life), step: step))
         if smooth {
             let until = CACurrentMediaTime() + delay + life
@@ -209,6 +215,13 @@ final class EffectsBox: NSObject {
         timer?.invalidate()
         timer = app?.every(5) { [weak self] in self?.tick5() }      // 5 秒おきの見直し（マーク・音楽・季節）。許容のずれつき
         NotificationCenter.default.addObserver(self, selector: #selector(prefsChanged), name: Notification.Name("DeskpetPreferences"), object: nil)
+        // 絵（行・列）が替わるたびに、頭に付けた小物（案 27）と頬（案 30）を頭の位置へ置き直す
+        app?.scene?.onShown = { [weak self] row, col in self?.app?.season.place(row: row, col: col); self?.app?.faces.place(row: row, col: col) }
+        // ドラッグ開始（急に持ち上げた）でびっくり（案 30）。もとの動き（tools の確認用アプリでも同じ）はそのまま呼ぶ
+        if let v = app?.view {
+            let prev = v.onDragStart
+            v.onDragStart = { [weak self] in prev?(); self?.app?.faces.play(.startled) }
+        }
     }
     @objc private func prefsChanged() { refreshMarks(); app?.season.refresh(); app?.music.poll() }
     private func tick5() {
@@ -232,7 +245,7 @@ final class EffectsBox: NSObject {
         guard may else { return }
         switch FxPure.strokeFx(strokesIn20s: n) {
         case .hearts: hearts(sparkle: false)
-        case .shy: hearts(sparkle: false)               // 案 30 で照れに差し替える
+        case .shy: app?.faces.play(.shy); hearts(sparkle: false)      // 案 30：照れ（絵があれば絵、なければ頬と揺れ）＋ハート
         case .sparkles: hearts(sparkle: true)
         }
     }
@@ -294,7 +307,7 @@ final class EffectsBox: NSObject {
                 let c = FxPure.clamp(x: Double(p.x), y: Double(p.y), halfW: Double(W) / 2, height: Double(H), margin: 10)
                 n.position = CGPoint(x: c.x, y: c.y); n.alpha = 1; n.setScale(0.3)
                 layer.addChild(n)
-                add(SKNode(), life: 0.25, smooth: false) { [weak n] p in n?.setScale(CGFloat(0.3 + 0.7 * min(1, p * 1.25))) }   // ぽんと出る（そのあとは止まった絵）
+                addRaw(SKNode(), life: 0.25, smooth: false) { [weak n] p in n?.setScale(CGFloat(0.3 + 0.7 * min(1, p * 1.25))) }   // ぽんと出る（そのあとは止まった絵）
             } else if !on, let n = node, n.parent != nil { n.removeFromParent(); app.idle.wake() }
         }
         set(&exclaimNode, want.exclaim, make: Self.makeExclaim, at: CGPoint(x: head.x + W * 0.2, y: head.y + 2))
@@ -302,7 +315,7 @@ final class EffectsBox: NSObject {
         app.idle.wake()
     }
 
-    private static func makeExclaim() -> SKNode {
+    static func makeExclaim() -> SKNode {
         let badge = SKShapeNode(circleOfRadius: 8.5)
         badge.fillColor = NSColor(calibratedRed: 1.0, green: 0.42, blue: 0.25, alpha: 1)
         badge.strokeColor = .white; badge.lineWidth = 1.2
@@ -381,5 +394,6 @@ extension App {
     func fxStart() {
         fx.start()
         seasonStart()
+        faces.start()
     }
 }

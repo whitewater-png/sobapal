@@ -92,8 +92,7 @@ final class SeasonBox: NSObject {
     static let shimenawaDrop: CGFloat = 17                              // しめ飾りを頭のてっぺんから下げる量（髪の上のほうの横に付ける）
 
     func start() {
-        app?.scene?.onShown = { [weak self] row, col in self?.place(row: row, col: col) }
-        refresh()
+        refresh()                                   // 絵が替わるたびの置き直しは EffectsBox.start の onShown から呼ぶ
     }
 
     /// 日付・設定・出してよいかを見て、小物を付け外しする。変わったら新しい小物を返す
@@ -118,6 +117,11 @@ final class SeasonBox: NSObject {
         app.idle.wake()
         return current
     }
+
+    /// 表情の絵（案 30）を重ねている間、小物を重ねた絵のほうへ移す（元の絵を隠すと、body の子の小物も隠れてしまうため）
+    func adopt(_ parent: SKNode) { guard let n = node else { return }; n.removeFromParent(); parent.addChild(n) }
+    /// 小物を body へ戻す
+    func release() { guard let n = node, let b = app?.scene?.body, n.parent !== b else { return }; n.removeFromParent(); b.addChild(n) }
 
     /// 頭の位置（いま貼っている絵、または row・col の絵）へ置く
     func place(row: Int? = nil, col: Int? = nil) {

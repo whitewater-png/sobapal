@@ -59,6 +59,7 @@ final class BondBox: NSObject {
         guard let key = BondLogic.due(d, today: today).first else { return false }
         BondLogic.markSaid(&d, key)
         BondStore.save(d, defaults)
+        app.faces.play(.shy)                                    // 案 30：照れ（誕生日・記念日）
         if mayJump { app.scene.play(.jumping, loops: 2) }
         if key.hasPrefix("b") {
             app.speak(app.line("birthday", "お誕生日おめでとうございます。"), hold: 10)
