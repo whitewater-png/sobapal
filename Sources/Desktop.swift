@@ -78,6 +78,7 @@ extension App {
         // LANE-START: assist
         //
         // LANE-START: bond
+        bond.start()
         //
         // LANE-START: fx
         //
@@ -151,6 +152,7 @@ extension App {
         // LANE-MENU-PLAY: assist
         //
         // LANE-MENU-PLAY: bond
+        add(bond.menuLine,nil,play).isEnabled = false
         //
         // LANE-MENU-PLAY: fx
         //

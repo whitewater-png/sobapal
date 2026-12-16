@@ -1,0 +1,79 @@
+// 案 28 一緒にいた日数となかよし度（画面側）。数え方・段階・記念日の決まりは Bond.swift（PURE）にある。
+// 下がらない・責めない。画面共有中・邪魔しないモード中は記念日を言わず、その日のうちに言い直す
+import AppKit
+
+final class BondBox: NSObject {
+    weak var app: App?
+    init(app: App) { self.app = app; super.init() }
+
+    private var defaults: UserDefaults { app?.defaults ?? .standard }
+    private func load() -> BondData { BondStore.load(defaults) }
+    private var today: String { BondLogic.dayKey(Date()) }
+
+    /// 起動時（確認用アプリでも呼ばれる）。最初の日を決めて保存し、その日はじめての +1 をもらう
+    func start() {
+        var d = load()
+        _ = BondLogic.award(&d, .daily, today: today)
+        BondStore.save(d, defaults)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.celebrate() }
+    }
+
+    /// なでた・AI と話せた・ポモドーロをやり切った（Companion / Chat / Stats から 1 行で呼ばれる）
+    func add(_ reason: BondLogic.Reason) {
+        let before = load()
+        var d = before
+        let r = BondLogic.award(&d, reason, today: today)
+        if d != before { BondStore.save(d, defaults) }
+        if r.levelUp { levelUp() }
+    }
+
+    /// 1 分おき（Stats の tick から）：日付が変わっていたら +1、記念日・誕生日を見る
+    func tick() {
+        add(.daily)
+        celebrate()
+    }
+
+    private func levelUp() {
+        guard let app, app.scene != nil else { return }
+        if !app.view.dragging { app.scene.play(.jumping, loops: 2) }
+        app.speak(app.line("bond_up", "もっと仲良くなれた気がします。"), hold: 7)
+    }
+
+    /// いま言ってよい場面か（黙る場面では言わず、あとの tick で言い直す。日が変われば言わない）
+    var canSpeakNow: Bool {
+        guard let app, app.scene != nil, !app.petHidden else { return false }
+        return !app.quiet.holding && !app.mo.sharing && !app.mo.concealed && !app.away.asleep && !app.chat.busy
+    }
+
+    /// 今日の記念日・誕生日を、まだ言っていなければ 1 つ言う
+    @discardableResult
+    func celebrate() -> Bool {
+        guard let app, canSpeakNow else { return false }
+        var d = load()
+        guard let key = BondLogic.due(d, today: today).first else { return false }
+        BondLogic.markSaid(&d, key)
+        BondStore.save(d, defaults)
+        if !app.view.dragging { app.scene.play(.jumping, loops: 2) }
+        if key.hasPrefix("b") {
+            app.speak(app.line("birthday", "お誕生日おめでとうございます。"), hold: 10)
+        } else if let n = Int(key.dropFirst()) {
+            app.speak(BondLogic.anniversaryText(days: n, template: app.line("bond_days", "一緒に {n} 日目です。いつもありがとうございます。")), hold: 10)
+        }
+        return true
+    }
+
+    /// ひとりごとの代わりに、なかよしの台詞を言う（段階が上がるほど少しだけ増える）。言ったら true
+    func murmur() -> Bool {
+        guard let app else { return false }
+        let stage = BondLogic.stage(load().points)
+        guard stage >= 1, Double.random(in: 0..<1) < BondLogic.murmurChance(stage: stage), canSpeakNow else { return false }
+        let k = Int.random(in: 1...stage)                       // 段階が上がるほど、使える台詞が増える
+        let text = app.line("bond_\(k)", BondLogic.defaultLines(stage: k).randomElement() ?? "")
+        guard !text.isEmpty else { return false }
+        app.bubble.say(text, near: app.petFrame)
+        return true
+    }
+
+    /// メニューの 1 行（押せない行）
+    var menuLine: String { BondLogic.menuLine(load(), today: today) }
+}

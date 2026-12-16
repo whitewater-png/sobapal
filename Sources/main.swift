@@ -451,6 +451,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // LANE-PROPS: assist
     //
     // LANE-PROPS: bond
+    lazy var bond = BondBox(app: self)             // BondBox.swift  一緒にいた日数となかよし度
     //
     // LANE-PROPS: fx
     //
@@ -651,9 +652,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let gap: () -> TimeInterval = { test ?? self.mo.chatGap(.random(in: 480...900)) }
         nextChat = Date().addingTimeInterval(gap())
         chatTimer = every(min(test ?? 30, 30)) { [weak self] in
-            guard let self, self.chatty, !self.view.dragging, Date() >= self.nextChat else { return }
+            guard let self, self.chatty, !self.view.dragging, Date() >= self.nextChat, !self.stats.typingBusy else { return }   // たくさん打っている間は見送る（案 13）
             self.nextChat = Date().addingTimeInterval(gap())
-            self.say(Lines.partOfDay(), "idle")
+            if !self.bond.murmur() { self.say(Lines.partOfDay(), "idle") }                                               // なかよしの台詞を混ぜる（案 28）
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             self?.say("hello_" + Lines.partOfDay())

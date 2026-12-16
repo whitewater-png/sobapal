@@ -17,6 +17,7 @@ enum StudioPrefs {
         ("bubbleSeconds", .double(6, 3...20)), ("bubbleFont", .double(14, 12...22)),
         ("petName", .string("")), ("petMood", .int(0, 0...5)),
         ("workMinutes", .int(25, 1...90)), ("restMinutes", .int(5, 1...30)), ("petChime", .bool(false)),
+        ("keyCount", .bool(true)), ("typingQuiet", .bool(true)),   // bond（案 13）。LANE-SPECS の印は配列の外にあるため、閉じ括弧の直前に足した
     ]
         // LANE-SPECS: perf
         //
@@ -428,6 +429,7 @@ struct CharacterPage: View {
             if m.manageCharacters != nil { Button("キャラと台詞の管理…") { m.manageCharacters?() } }
         }
         // LANE-STUDIO-CharacterPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
+        BondBirthdayCard(m: m)                                       // 案 28（StudioBond.swift）
     }
     @ViewBuilder func check(_ on: Bool) -> some View {
         Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundColor(on ? .accentColor : .secondary.opacity(0.5)).font(.system(size: 15))
@@ -515,6 +517,7 @@ struct WatchPage: View {
             StepRow(m: m, key: "restMinutes", title: "休憩", detail: nil, range: 1...30, last: true)
         }
         // LANE-STUDIO-WatchPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
+        KeyCountCard(m: m)                                       // 案 13（StudioBond.swift）
     }
 }
 
