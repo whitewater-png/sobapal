@@ -33,6 +33,10 @@ enum QuietPure {
         return out.joined(separator: "\n")
     }
 
+    /// 画面共有の見当（全プロセスの走査）は、Zoom が起動しているときだけ行う（案 3）
+    static let zoomBundleID = "us.zoom.xos"
+    static func needsProcessScan(bundleIDs: [String]) -> Bool { bundleIDs.contains(zoomBundleID) }
+
     /// 集中モードの Assertions.json：data[0] に storeAssertionRecords が 1 件以上あればオン。読めない形式なら nil（判定なし）
     static func focusOn(json: Data) -> Bool? {
         guard let obj = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
@@ -56,8 +60,18 @@ final class QuietMode {
             if newValue { refresh() } else { reason = nil; update() }
         }
     }
-    /// いま黙っている理由（"画面共有" / "全画面" / "集中モード"）。黙っていなければ nil。覚えた値
+    /// いま黙っている理由（"画面共有" / "通話中" / "全画面" / "集中モード"）。黙っていなければ nil。覚えた値
     private(set) var reason: String?
+    /// 通話中の判定（案 7）。マイク・カメラの使用状況の移り変わりを覚える
+    let call = CallWatch()
+    /// 通話中を理由にするか（設定 quietCall、既定 true）
+    var callEnabled: Bool { app?.defaults.object(forKey: "quietCall") as? Bool ?? true }
+    /// 確認用：Zoom が起動しているか（既定は NSWorkspace の一覧を見る。試験で差し替える）
+    var zoomRunning: () -> Bool = {
+        QuietPure.needsProcessScan(bundleIDs: NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
+    }
+    /// 確認用：全プロセスの走査を始めた回数（Zoom が起動していないときは増えない）
+    private(set) var scanCount = 0
     private var wasHolding = false
     private var pending: [(text: String, hold: TimeInterval?, lock: Bool)] = []
     private var flushWork: DispatchWorkItem?
@@ -128,21 +142,39 @@ final class QuietMode {
         let on = app?.defaults.bool(forKey:"petShareHide") == true
         if lastShareSetting != on { lastShareSetting = on; refresh() }
     }
+    /// 機器の使用が変わったとき（CoreAudio / CoreMediaIO の通知）に呼ぶ。続けて来ても 0.3 秒に 1 回にまとめる
+    private var soonWork: DispatchWorkItem?
+    func refreshSoon() {
+        guard soonWork == nil else { return }
+        let w = DispatchWorkItem { [weak self] in self?.soonWork = nil; self?.refresh() }
+        soonWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: w)
+    }
+    /// 確認用：いますぐ見直す
+    func refreshNow() { refresh() }
+
     private func refresh() {
         let shareHide = app?.defaults.object(forKey: "petShareHide") as? Bool ?? false
-        guard enabled || shareHide else { reason = nil; update(); app?.mo.sharing = false; return }
+        guard enabled || shareHide else { reason = nil; update(); app?.mo.sharing = false; call.reset(); return }
         guard !busy, let app else { return }
         // 画面まわりはメインで読む（軽い）
         let fullscreen = fullScreenFront(app)
+        // 全プロセスの走査は Zoom が起動しているときだけ（案 3）。一覧はメインで読む
+        let scanZoom = zoomRunning()
+        if scanZoom { scanCount += 1 }
+        let watchCall = enabled && callEnabled
         busy = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let sharing = Self.screenSharing()
+            let sharing = scanZoom ? Self.screenSharing() : false
             let focus = Self.focusOn()
+            let using = watchCall ? CallProbe.inUse() : nil          // 機器は開かない。読めなければ nil（不明）
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
-                // 優先：画面共有 > 集中モード > 全画面
-                let r = sharing ? "画面共有" : focus ? "集中モード" : fullscreen ? "全画面" : nil
+                if watchCall { self.call.feed(using) } else { self.call.reset() }
+                // 優先：画面共有 > 通話中 > 集中モード > 全画面
+                let inCall = watchCall && self.call.inCall
+                let r = sharing ? "画面共有" : inCall ? "通話中" : focus ? "集中モード" : fullscreen ? "全画面" : nil
                 self.reason = self.enabled ? r : nil
                 self.update()
                 app.mo.sharing = sharing           // 画面共有時の非表示（邪魔しないモードを切っていても判定する）

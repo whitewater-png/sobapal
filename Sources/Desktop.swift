@@ -74,6 +74,7 @@ extension App {
         // LANE-START: perf
         //
         // LANE-START: guard
+        guardStart()
         //
         // LANE-START: assist
         //
@@ -163,6 +164,7 @@ extension App {
         // LANE-MENU-JOBS: perf
         //
         // LANE-MENU-JOBS: guard
+        if let t = awake.statusText { add(t,nil,jobs).isEnabled = false }
         //
         // LANE-MENU-JOBS: assist
         //
