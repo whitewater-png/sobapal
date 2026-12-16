@@ -6,4 +6,4 @@ cd "$(dirname "$0")/.."
 test -x build/deskpet.app/Contents/MacOS/deskpet || { echo "先に bash --noprofile ./build.sh"; exit 2; }
 T="${TMPDIR%/}/deskpet-hermes-hook.$$"; mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
-python3 -I tools/test_hermes_hook.py "$PWD" "$T"
+python3 -I tools/hermes_hook_check.py "$PWD" "$T"

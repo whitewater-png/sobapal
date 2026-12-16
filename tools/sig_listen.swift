@@ -8,6 +8,11 @@ DistributedNotificationCenter.default().addObserver(forName: Notification.Name(n
     let i = n.userInfo ?? [:]
     print("\(i["kind"] ?? "?")|\(i["session"] ?? "?")|\(i["text"] ?? "")"); fflush(stdout)
 }
+// 本物の通り道にも耳を当てる（聞くだけ）。試験の合図が本物に漏れていないことを確かめるため、届いたら「REAL:」を付けて出す
+DistributedNotificationCenter.default().addObserver(forName: Notification.Name("jp.ryo.deskpet.signal"), object: nil, queue: .main) { n in
+    let i = n.userInfo ?? [:]
+    print("REAL:\(i["kind"] ?? "?")|\(i["session"] ?? "?")|\(i["text"] ?? "")"); fflush(stdout)
+}
 print("ready"); fflush(stdout)
 RunLoop.main.run(until: Date().addingTimeInterval(secs))
 print("end")
