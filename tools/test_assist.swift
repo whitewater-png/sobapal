@@ -161,6 +161,44 @@ do {
     check("17 ~ の展開", LauncherLogic.expand("~/Downloads", home: "/Users/x") == "/Users/x/Downloads" && LauncherLogic.expand("~", home: "/Users/x") == "/Users/x" && LauncherLogic.expand("/a/b", home: "/Users/x") == "/a/b")
 }
 
+
+// ---- 案 15 吹き出しにボタン ----
+do {
+    let m: BubbleNotice = .memo(id: "abc"), c: BubbleNotice = .calendar(title: "打ち合わせ")
+    check("15 メモの知らせ：「5 分後」「済んだ」", BubbleActionLogic.buttons(for: m) == [.snooze5, .done])
+    check("15 予定の知らせ：「5 分後にもう一度」だけ", BubbleActionLogic.buttons(for: c) == [.again5])
+    check("15 ボタンの文字", BubbleActionLogic.title(.snooze5) == "5 分後" && BubbleActionLogic.title(.done) == "済んだ" && BubbleActionLogic.title(.again5) == "5 分後にもう一度")
+    check("15 5 分後はメニューの「5 分」と同じ秒数", BubbleActionLogic.snoozeSeconds == MemoLogic.presets[0].seconds && MemoLogic.presets[0].title == "5 分後")
+    check("15 メモ 5 分後 → 再通知", BubbleActionLogic.effect(button: .snooze5, notice: m) == .postponeMemo(id: "abc", seconds: 300))
+    check("15 メモ 済んだ → 完了", BubbleActionLogic.effect(button: .done, notice: m) == .completeMemo(id: "abc"))
+    check("15 予定 もう一度 → 新しいメモ", BubbleActionLogic.effect(button: .again5, notice: c) == .newMemo(text: "予定「打ち合わせ」", after: 300))
+    check("15 知らせと合わないボタンは何もしない", BubbleActionLogic.effect(button: .done, notice: c) == nil && BubbleActionLogic.effect(button: .again5, notice: m) == nil && BubbleActionLogic.effect(button: .snooze5, notice: c) == nil)
+    check("15 ボタンを出す条件：邪魔しない・隠れている・出ていないときは出さない",
+          BubbleActionLogic.canShow(concealed: false, quiet: false, bubbleShowing: true)
+          && !BubbleActionLogic.canShow(concealed: true, quiet: false, bubbleShowing: true)
+          && !BubbleActionLogic.canShow(concealed: false, quiet: true, bubbleShowing: true)
+          && !BubbleActionLogic.canShow(concealed: false, quiet: false, bubbleShowing: false))
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let memo = BubbleActionLogic.followUp(title: "打ち合わせ", now: now, id: "n1")
+    check("15 予定のメモ：5 分後・まだ知らせていない・文言", memo.due == now.addingTimeInterval(300) && memo.fired == nil && memo.id == "n1" && memo.text == "予定「打ち合わせ」")
+    check("15 予定が空の題名でも作れる", BubbleActionLogic.followUp(title: "", now: now, id: "n2").text == "予定")
+    check("15 長い題名は 80 文字以内（メモの上限）", BubbleActionLogic.followUp(title: String(repeating: "あ", count: 200), now: now, id: "n3").text.count <= MemoLogic.textLimit)
+    // 上限：知らせ待ちが 100 件なら作らない
+    check("15 上限 100 件で作らない", BubbleActionLogic.canCreateFollowUp(pendingCount: 99) && !BubbleActionLogic.canCreateFollowUp(pendingCount: 100))
+    // 実際に Memo の処理へ通して確かめる（既存の純粋関数と同じ結果）
+    let base = Memo(id: "abc", text: "提出", due: now.addingTimeInterval(-5), fired: now.addingTimeInterval(-5))
+    var list = [base, Memo(id: "z", text: "別", due: now.addingTimeInterval(3600))]
+    if case .postponeMemo(let id, let sec)? = BubbleActionLogic.effect(button: .snooze5, notice: m) {
+        let p = MemoLogic.postponed(list.first { $0.id == id }!, by: sec, now: now)
+        check("15 再通知：5 分後に直り、知らせ済みの印が消える", p.due == now.addingTimeInterval(300) && p.fired == nil)
+        list = MemoLogic.replacing(list, with: p)
+    }
+    if case .completeMemo(let id)? = BubbleActionLogic.effect(button: .done, notice: m) {
+        list = MemoLogic.completed(list, id: id)
+        check("15 済んだ：その 1 件だけ消える", list.count == 1 && list[0].id == "z")
+    }
+}
+
 // ---- 末尾：結果 ----
 print("\(ok) 件 OK / \(ng) 件 NG")
 exit(ng == 0 ? 0 : 1)

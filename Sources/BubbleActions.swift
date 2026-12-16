@@ -1,0 +1,174 @@
+// 案 15 吹き出しにボタン：メモ・予定の知らせの吹き出しの下に、押せる小さな窓（別の NSPanel）を出す。
+// 吹き出し自体は今まで通りクリックを下へ通す。ボタンの窓はフォーカスを奪わない
+import AppKit
+
+// PURE-BEGIN 純粋な部分（どの知らせにどのボタン・押したときの処理）
+enum BubbleNotice: Equatable { case memo(id: String), calendar(title: String) }
+enum BubbleButton: Equatable { case snooze5, done, again5 }
+
+enum BubbleActionLogic {
+    /// 「5 分後」＝メモのメニューの「5 分後に再通知」と同じ秒数（MemoLogic.presets の先頭）
+    static let snoozeSeconds: TimeInterval = 300
+
+    enum Effect: Equatable {
+        case postponeMemo(id: String, seconds: TimeInterval)
+        case completeMemo(id: String)
+        case newMemo(text: String, after: TimeInterval)
+    }
+
+    static func buttons(for n: BubbleNotice) -> [BubbleButton] {
+        switch n { case .memo: return [.snooze5, .done]; case .calendar: return [.again5] }
+    }
+
+    static func title(_ b: BubbleButton) -> String {
+        switch b { case .snooze5: return "5 分後"; case .done: return "済んだ"; case .again5: return "5 分後にもう一度" }
+    }
+
+    /// 押したときの処理。知らせと合わないボタンは nil（何もしない）
+    static func effect(button: BubbleButton, notice: BubbleNotice) -> Effect? {
+        switch (button, notice) {
+        case (.snooze5, .memo(let id)): return .postponeMemo(id: id, seconds: snoozeSeconds)
+        case (.done, .memo(let id)): return .completeMemo(id: id)
+        case (.again5, .calendar(let t)): return .newMemo(text: followUpText(title: t), after: snoozeSeconds)
+        default: return nil
+        }
+    }
+
+    /// ボタンは、いま実際に吹き出しが出ているときだけ。隠れている・邪魔しないモードで預かったとき（あとでまとめて出すとき）は文だけ
+    static func canShow(concealed: Bool, quiet: Bool, bubbleShowing: Bool) -> Bool { !concealed && !quiet && bubbleShowing }
+
+    static func followUpText(title: String) -> String {
+        let t = Lines.clean(title, limit: 40)
+        return t.isEmpty ? "予定" : Lines.clean("予定「\(t)」", limit: MemoLogic.textLimit)
+    }
+
+    /// 予定の「5 分後にもう一度」で作る新しいメモ
+    static func followUp(title: String, now: Date, id: String) -> Memo {
+        Memo(id: id, text: followUpText(title: title), due: now.addingTimeInterval(snoozeSeconds))
+    }
+
+    /// 知らせ待ち（まだ知らせていない）のメモが上限に達していたら作らない
+    static func canCreateFollowUp(pendingCount: Int) -> Bool { MemoLogic.canAdd(count: pendingCount) }
+}
+// PURE-END
+
+/// ボタンの窓の中身（吹き出しと同じ色の角丸）
+private final class ButtonsChrome: NSView {
+    override func draw(_ dirty: NSRect) {
+        let r = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
+        NSColor.textBackgroundColor.withAlphaComponent(0.97).setFill(); r.fill()
+        NSColor.separatorColor.setStroke(); r.lineWidth = 1; r.stroke()
+    }
+}
+
+/// 窓を前に出さずに最初の 1 回目のクリックから効くボタン
+private final class FirstClickButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+final class ButtonsPanel: NSPanel {
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false; backgroundColor = .clear; hasShadow = true
+        hidesOnDeactivate = false
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+    }
+    override var canBecomeKey: Bool { false }          // フォーカスを奪わない
+    override var canBecomeMain: Bool { false }
+}
+
+final class BubbleActions: NSObject {
+    weak var app: App?
+    let panel = ButtonsPanel()
+    private(set) var notice: BubbleNotice?
+    private var current: [BubbleButton] = []
+    private var hooked = false
+
+    init(app: App) { self.app = app; super.init() }
+
+    var visible: Bool { panel.isVisible }
+    /// 確認用：いま出ているボタンの文字
+    var shownTitles: [String] { current.map { BubbleActionLogic.title($0) } }
+
+    /// 知らせを出した直後に呼ぶ。実際に吹き出しが出ているときだけ、ボタンを出す
+    @discardableResult
+    func offer(_ n: BubbleNotice) -> Bool {
+        guard let app else { return false }
+        hookBubble()
+        guard BubbleActionLogic.canShow(concealed: app.mo.concealed, quiet: app.quiet.holding,
+                                        bubbleShowing: app.bubble.isVisible && app.bubble.locked) else { hideButtons(); return false }
+        notice = n
+        current = BubbleActionLogic.buttons(for: n)
+        build()
+        reposition()
+        panel.orderFrontRegardless()
+        return true
+    }
+
+    private func hookBubble() {
+        guard !hooked, let app else { return }
+        hooked = true
+        app.bubble.onHide = { [weak self] in self?.hideButtons() }                  // 吹き出しが消えるとボタンも消える
+        app.bubble.onFollow = { [weak self] in self?.reposition() }                 // 吹き出しについていく
+    }
+
+    func hideButtons() {
+        notice = nil; current = []
+        if panel.isVisible { panel.orderOut(nil) }
+    }
+
+    private func build() {
+        let stack = NSStackView()
+        stack.orientation = .horizontal; stack.spacing = 6
+        for (i, b) in current.enumerated() {
+            let btn = FirstClickButton(title: BubbleActionLogic.title(b), target: self, action: #selector(clicked(_:)))
+            btn.bezelStyle = .rounded; btn.controlSize = .small; btn.font = .systemFont(ofSize: 11)
+            btn.tag = i
+            stack.addArrangedSubview(btn)
+        }
+        let fit = stack.fittingSize
+        let pad: CGFloat = 6
+        let size = CGSize(width: fit.width + pad * 2, height: fit.height + pad * 2)
+        let chrome = ButtonsChrome(frame: NSRect(origin: .zero, size: size))
+        stack.frame = NSRect(x: pad, y: pad, width: fit.width, height: fit.height)
+        chrome.addSubview(stack)
+        panel.contentView = chrome
+        panel.setContentSize(size)
+    }
+
+    /// 吹き出しの下（しっぽの先の少し下）に、画面の中へ収めて置く
+    func reposition() {
+        guard let app, panel.isVisible else { return }
+        guard app.bubble.isVisible else { hideButtons(); return }
+        let bf = app.bubble.frame, size = panel.frame.size
+        let vis = (NSScreen.screens.first { $0.frame.intersects(bf) } ?? NSScreen.screens.first)?.visibleFrame ?? .zero
+        let x = min(max(bf.midX - size.width / 2, vis.minX + 4), max(vis.minX + 4, vis.maxX - size.width - 4))
+        let y = max(vis.minY, bf.minY - size.height - 2)
+        if panel.frame.origin != CGPoint(x: x, y: y) { panel.setFrameOrigin(CGPoint(x: x, y: y)) }
+    }
+
+    @objc private func clicked(_ sender: NSButton) {
+        guard current.indices.contains(sender.tag) else { return }
+        press(current[sender.tag])
+    }
+
+    /// ボタンを押したときの処理（確認用にも呼べる）。既存のメニューの再通知・完了と同じ処理を通す
+    @discardableResult
+    func press(_ b: BubbleButton) -> Bool {
+        guard let app, let n = notice, let effect = BubbleActionLogic.effect(button: b, notice: n) else { return false }
+        hideButtons()
+        app.bubble.hide()
+        var reply: String
+        switch effect {
+        case .postponeMemo(let id, let sec):
+            reply = app.memos.postpone(id: id, seconds: sec) ? app.line("bubble_snooze_ok", "5 分後にまた知らせます。") : "そのメモは、もうありません。"
+        case .completeMemo(let id):
+            reply = app.memos.complete(id: id) ? app.line("bubble_done_ok", "おつかれさまです。") : "そのメモは、もうありません。"
+        case .newMemo(let text, let after):
+            reply = app.memos.addFollowUp(text: text, after: after) ? app.line("bubble_again_ok", "5 分後に、もう一度知らせます。") : "メモがいっぱいなので、作れませんでした。"
+        }
+        if !app.quiet.holding && !app.mo.concealed { app.bubble.say(reply, near: app.petFrame, hold: 3) }
+        return true
+    }
+}

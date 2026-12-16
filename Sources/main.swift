@@ -449,6 +449,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // LANE-PROPS: guard
     //
     // LANE-PROPS: assist
+    lazy var bubbleActions = BubbleActions(app: self)   // BubbleActions.swift 案15 吹き出しの下のボタン
     lazy var launcher = LauncherBox(app: self)   // Launcher.swift 案17 よく使うもの
     //
     // LANE-PROPS: bond

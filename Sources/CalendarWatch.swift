@@ -104,6 +104,7 @@ final class CalendarWatch {
             told[k] = start
             let title = Lines.clean(e.title ?? "", limit: 40)
             app.speak(CalendarText.message(title: title, remaining: remaining), hold: 20, lock: true)
+            app.bubbleActions.offer(.calendar(title: title))                     // 案 15：「5 分後にもう一度」
             if !app.view.dragging { app.scene.play(.waving, loops: 2) }
             break                                                           // 1 回に 1 件（次は次の判定で）
         }
