@@ -113,6 +113,17 @@ enum FxShapes {
         p.closeSubpath()
         return p
     }
+    /// 桜の花びら（長さ s。先に小さな切れ込みがある）
+    static func petal(_ s: CGFloat) -> CGPath {
+        let w = s * 0.62, p = CGMutablePath()
+        p.move(to: CGPoint(x: 0, y: -s * 0.5))
+        p.addCurve(to: CGPoint(x: -w * 0.5, y: s * 0.32), control1: CGPoint(x: -w * 0.62, y: -s * 0.2), control2: CGPoint(x: -w * 0.62, y: s * 0.15))
+        p.addCurve(to: CGPoint(x: 0, y: s * 0.22), control1: CGPoint(x: -w * 0.36, y: s * 0.55), control2: CGPoint(x: -w * 0.1, y: s * 0.5))
+        p.addCurve(to: CGPoint(x: w * 0.5, y: s * 0.32), control1: CGPoint(x: w * 0.1, y: s * 0.5), control2: CGPoint(x: w * 0.36, y: s * 0.55))
+        p.addCurve(to: CGPoint(x: 0, y: -s * 0.5), control1: CGPoint(x: w * 0.62, y: s * 0.15), control2: CGPoint(x: w * 0.62, y: -s * 0.2))
+        p.closeSubpath()
+        return p
+    }
     /// しずく（汗。高さ s）
     static func drop(_ s: CGFloat) -> CGPath {
         let w = s * 0.62, p = CGMutablePath()
@@ -132,9 +143,11 @@ final class EffectsBox: NSObject {
     /// 設定 fxDecor（ハート・マーク・紙吹雪・照れ・びっくりをまとめて切る。既定 true）
     var enabled: Bool { app?.defaults.object(forKey: "fxDecor") as? Bool ?? true }
     /// いま飾りを出してよいか（じっとしている・省エネ・隠れている・設定オフは出さない）
-    var may: Bool {
+    var may: Bool { mayShow(setting: enabled) }
+    /// setting は、その飾りの設定（fxDecor・seasonal・musicSway など）。じっとしている・省エネ・隠れている間は、設定がオンでも出さない
+    func mayShow(setting: Bool) -> Bool {
         guard let app, app.scene != nil else { return false }
-        return FxPure.mayShow(enabled: enabled, reduced: app.mo.reduced, eco: app.mo.eco, concealed: app.mo.concealed)
+        return FxPure.mayShow(enabled: setting, reduced: app.mo.reduced, eco: app.mo.eco, concealed: app.mo.concealed)
     }
 
     // MARK: 粒を載せる層（pet の子。足もと中央が原点）
@@ -185,6 +198,7 @@ final class EffectsBox: NSObject {
     func clear() {
         for it in items { it.node.removeFromParent() }
         items = []
+        exclaimNode?.removeFromParent(); sweatNode?.removeFromParent(); sweatUntil = nil
         app?.onEachFrame("fx", nil)
         app?.cancelAnimation("fx.rate"); smoothUntil = 0
     }
@@ -196,9 +210,11 @@ final class EffectsBox: NSObject {
         timer = app?.every(5) { [weak self] in self?.tick5() }      // 5 秒おきの見直し（マーク・音楽・季節）。許容のずれつき
         NotificationCenter.default.addObserver(self, selector: #selector(prefsChanged), name: Notification.Name("DeskpetPreferences"), object: nil)
     }
-    @objc private func prefsChanged() { refreshMarks() }
+    @objc private func prefsChanged() { refreshMarks(); app?.season.refresh() }
     private func tick5() {
         refreshMarks()
+        app?.season.refresh()
+        app?.season.tickPetals()
     }
 
     // MARK: 案 21 なでるとハート
@@ -355,5 +371,6 @@ extension App {
     /// 起動時（Desktop の LANE-START: fx から。確認用アプリでも呼ばれる）
     func fxStart() {
         fx.start()
+        seasonStart()
     }
 }

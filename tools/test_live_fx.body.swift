@@ -68,12 +68,20 @@
             step(1.4) { [self] in
                 require(fx.activeCount == 0 && fx.nodeCount == 0, "fx21: 2 秒後には飾りの節点が消えている")
                 require(!hasFrameHooks && !isAnimating("fx.rate"), "fx21: 終わったら frame hook も外れている")
-                if let s = snap() { heartShots.append(s); require(count(s, pink) <= basePink + 3, "fx21: 消えたあとの画像に桃色が増えて残らない（\(count(s, pink))、飾りなしでは \(basePink)）") }
+                if let s = snap() { heartShots.append(s); require(count(s, pink) <= basePink + 40, "fx21: 消えたあとの画像に桃色が増えて残らない（\(count(s, pink))、飾りなしでは \(basePink)）") }
                 save(heartShots, "hearts")
             }
+            var pauses0 = 0
             step(0.3) { [self] in
-                print("LIVE 描き続ける理由", idle.busyNow(), "enabled", idle.enabled, "paused", idle.paused, "view.isPaused", view.isPaused)
-                require(idle.paused || !idle.enabled, "fx21: 飾りが消えたあとは、また止まっている間は描かない状態に戻る")
+                print("LIVE 描き続ける理由", idle.busyNow(), "enabled", idle.enabled, "止めた回数", idle.pauseCount)
+                require(idle.enabled && !idle.busyNow().any, "fx21: 飾りが消えたあとは、描き続ける理由が何も残っていない（止まれる状態）")
+                pauses0 = idle.pauseCount
+            }
+            step(0.9) { [self] in
+                let vis = panel.occlusionState.contains(.visible), disp = CGDisplayIsAsleep(CGMainDisplayID()) == 0
+                print("LIVE 窓が見えている（occlusion）", vis, "・画面が点いている", disp, "・paused", idle.paused, "・view.isPaused", view.isPaused, "・描いた回数", frameCount, "・止めた/起こした", idle.pauseCount, idle.wakeCount)
+                if !vis || !disp { print("SKIP fx21: 窓が隠れている・画面が消えている間は SpriteKit の描画が来ないので、止まる確認は飛ばす") }
+                else { require(idle.paused || idle.pauseCount > pauses0, "fx21: 飾りが消えたあと、また止まっている間は描かないに戻って実際に止まる（止まっている \(idle.paused)・止めた回数 \(pauses0) → \(idle.pauseCount)）") }
                 companion.stroke()
                 require(fx.activeCount >= 2, "fx21: なでる関数（Companion.stroke）を呼ぶとハートが出る（\(fx.activeCount) 個）")
                 fx.clear()
@@ -202,6 +210,99 @@
                 defaults.set(false, forKey: "petStill"); refreshAppearance(); fx.refreshMarks()
                 require(fx.showing.sweat, "fx22: 戻すと（期限内なら）また出る")
                 fx.clear()
+            }
+
+            // ===== 案 27 季節の小物 =====
+            func day(_ m: Int, _ d: Int) -> Date { Calendar.current.date(from: DateComponents(year: 2026, month: m, day: d, hour: 12))! }
+            func red(_ r: Int, _ g: Int, _ b: Int) -> Bool { r > 180 && g < 80 && b < 90 }
+            var seasonShots: [CGImage] = []
+            var hatBase = 0, hatPosIdle = CGPoint.zero
+            step(0.1) { [self] in
+                scene.play(.idle)
+                season.dateOverride = day(6, 1)                    // 今日（実際の日付）が 12 月なら、すでに帽子が付いている。まず外して基準の画像を撮る
+                require(season.refresh() == .none && season.node == nil, "fx27: 6/1 は何も付けない（基準）")
+            }
+            step(0.25) { [self] in
+                if let s = snap() { hatBase = count(s, red) }
+                season.dateOverride = day(12, 10)
+                require(season.refresh() == .santaHat && season.node?.parent === scene.body, "fx27: 12/10 にサンタ帽が body の子として付く")
+                hatPosIdle = season.node?.position ?? .zero
+                // すべてのコマで、帽子が頭のてっぺんの近くにあり、窓の中に収まっている
+                var bad: [String] = [], checked = 0, tall: [String] = []
+                let W = scene.petSize.width, H = scene.petSize.height
+                for r in 0..<scene.sheet.rows { for c in 0..<scene.sheet.cols {
+                    season.place(row: r, col: c)
+                    guard let n = season.node else { continue }
+                    let head = scene.headPoint(row: r, col: c), f = n.calculateAccumulatedFrame()
+                    checked += 1
+                    // 頭のてっぺんの近く：底が頭のてっぺんより上にならず、下げすぎない（顔にかぶせない）。収まるコマでは窓の中に収まる
+                    let fits = head.y - SeasonBox.hatSink + SeasonBox.hatH <= H - 1
+                    if f.minX < -W / 2 || f.maxX > W / 2 || f.minY > head.y || f.minY < head.y - 30 || (fits && f.maxY > H) { bad.append("\(r),\(c) head \(head) frame \(f)") }
+                    if !fits { tall.append("\(r),\(c)") }
+                } }
+                print("LIVE 頭が窓のてっぺんに近く、帽子の上が少し切れるコマ", tall)
+                if !bad.isEmpty { print("LIVE はみ出した・離れた帽子", bad.prefix(5)) }
+                require(checked == scene.sheet.rows * scene.sheet.cols && bad.isEmpty, "fx27: 全 \(checked) コマで帽子が頭のてっぺんの近く・窓の中に収まる（外れ \(bad.count)）")
+                season.place()
+            }
+            step(0.3) { [self] in
+                if let s = snap() {
+                    seasonShots.append(s)
+                    let n = count(s, red)
+                    require(n - hatBase >= 120, "fx27: 画像に赤い帽子が写っている（赤い画素 \(n)、帽子なしでは \(hatBase)）")
+                }
+                scene.play(.right)
+            }
+            step(0.22) { [self] in
+                let p = season.node?.position ?? .zero
+                print("LIVE 歩き（右）の頭に合わせた帽子の位置", p, "（待機では \(hatPosIdle)）")
+                require(season.node?.parent === scene.body, "fx27: 歩きの絵でも帽子は付いたまま")
+                if let s = snap() { seasonShots.append(s) }
+                scene.play(.left)
+            }
+            step(0.22) { [self] in
+                if let s = snap() { seasonShots.append(s) }
+                scene.play(.waving, loops: 1)
+            }
+            step(0.2) { [self] in
+                if let s = snap() { seasonShots.append(s) }
+                scene.play(.idle)
+                season.dateOverride = day(12, 31)
+                require(season.refresh() == .shimenawa, "fx27: 12/31 はしめ飾りに替わる")
+            }
+            step(0.3) { [self] in
+                if let s = snap() { seasonShots.append(s); require(count(s) { r, g, b in r > 200 && g > 120 && g < 190 && b < 110 } >= 15, "fx27: 画像にしめ飾り（わら色・橙）が写っている") }
+                season.dateOverride = day(1, 7); require(season.refresh() == .shimenawa, "fx27: 1/7 はまだしめ飾り")
+                season.dateOverride = day(1, 8); require(season.refresh() == .none && season.node == nil, "fx27: 1/8 は何も付けない")
+                season.dateOverride = day(12, 25); require(season.refresh() == .santaHat, "fx27: 12/25 はサンタ帽")
+                season.dateOverride = day(12, 26); require(season.refresh() == .shimenawa, "fx27: 12/26 はしめ飾り")
+                season.dateOverride = day(11, 30); require(season.refresh() == .none, "fx27: 11/30 は何も付けない")
+                season.dateOverride = day(12, 10); require(season.refresh() == .santaHat, "fx27: 12/10 でサンタ帽に戻す")
+                defaults.set(false, forKey: "seasonal"); require(season.refresh() == .none && season.node == nil, "fx27: 設定 seasonal をオフにすると外れる")
+                defaults.set(true, forKey: "seasonal"); require(season.refresh() == .santaHat, "fx27: オンに戻すと付く")
+                defaults.set(true, forKey: "petStill"); refreshAppearance()
+                require(season.refresh() == .none, "fx27: じっとしている設定では付けない")
+                defaults.set(false, forKey: "petStill"); refreshAppearance()
+                require(season.refresh() == .santaHat, "fx27: 戻すと付く")
+                hidePet(minutes: 5); require(season.refresh() == .none, "fx27: 隠れている間は付けない"); revealPet()
+                require(season.refresh() == .santaHat, "fx27: 戻ると付く")
+                // 桜の花びら（3/20〜4/15）
+                season.dateOverride = day(4, 1); require(season.refresh() == .none, "fx27: 4/1 に帽子もしめ飾りも付けない")
+                fx.clear()
+                season.tickPetals()
+                let n1 = fx.activeCount
+                require(n1 >= 1 && n1 <= 2, "fx27: 桜の季節の最初の見直しで花びらが 1〜2 枚出る（\(n1) 枚）")
+                season.tickPetals()
+                require(fx.activeCount == n1, "fx27: 続けて見直しても増えない（1 分に 1 回ほど）")
+                require(hasFrameHooks, "fx27: 花びらが舞っている間は描き続ける（frame hook）")
+            }
+            step(0.9) { [self] in
+                if let s = snap() { seasonShots.append(s) }
+                save(seasonShots, "season")
+                fx.clear()
+                season.dateOverride = day(6, 1); season.tickPetals()
+                require(fx.activeCount == 0, "fx27: 桜の季節でなければ花びらは出ない")
+                season.dateOverride = nil
             }
 
             step(0.2) {

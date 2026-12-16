@@ -105,5 +105,31 @@ check("27 頭：配列が足りない・大きさが 0 なら既定の位置（�
       && !HeadPure.measure(alpha: [], width: 0, x0: 0, y0: 0, cellW: 0, cellH: 0).found
       && !HeadPure.measure(alpha: sheetAlpha(w: 10, h: 10, dots: [(3, 2, 255)]), width: 10, x0: 5, y0: 0, cellW: 10, cellH: 10).found)
 
+// ===== 案 27 季節の小物（日付 → 小物。境目の日）=====
+let seasonCases: [(Int, Int, SeasonLogic.Prop)] = [
+    (11, 30, .none), (12, 1, .santaHat), (12, 15, .santaHat), (12, 25, .santaHat), (12, 26, .shimenawa), (12, 31, .shimenawa),
+    (1, 1, .shimenawa), (1, 7, .shimenawa), (1, 8, .none), (2, 14, .none), (3, 20, .none), (7, 7, .none), (10, 31, .none)]
+for (m, d, want) in seasonCases { check("27 \(m)/\(d) → \(want)", SeasonLogic.prop(month: m, day: d) == want) }
+check("27 ありえない日付は何も出さない（13 月・0 日・2/30）", SeasonLogic.prop(month: 13, day: 1) == .none && SeasonLogic.prop(month: 12, day: 0) == .none && SeasonLogic.prop(month: 2, day: 30) == .none)
+let petalCases: [(Int, Int, Bool)] = [(3, 19, false), (3, 20, true), (3, 31, true), (4, 1, true), (4, 15, true), (4, 16, false), (12, 25, false), (1, 1, false)]
+for (m, d, want) in petalCases { check("27 桜 \(m)/\(d) → \(want)", SeasonLogic.petals(month: m, day: d) == want) }
+var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+let dec25 = cal.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 23, minute: 59))!
+let dec26 = cal.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 0, minute: 0))!
+check("27 Date からも引ける（12/25 23:59 は帽子・12/26 0:00 はしめ飾り）", SeasonLogic.prop(on: dec25, calendar: cal) == .santaHat && SeasonLogic.prop(on: dec26, calendar: cal) == .shimenawa)
+check("27 設定オフなら出さない", SeasonLogic.shown(prop: .santaHat, enabled: false, may: true) == .none)
+check("27 出してはいけない（じっとしている・省エネ・隠れている）なら出さない", SeasonLogic.shown(prop: .santaHat, enabled: true, may: false) == .none)
+check("27 設定オン・出してよいなら小物のまま", SeasonLogic.shown(prop: .shimenawa, enabled: true, may: true) == .shimenawa)
+check("27 花びらは 1 枚か 2 枚", SeasonLogic.petalCount(unit: 0) == 1 && SeasonLogic.petalCount(unit: 0.49) == 1 && SeasonLogic.petalCount(unit: 0.5) == 2 && SeasonLogic.petalCount(unit: 1) == 2 && SeasonLogic.petalCount(unit: .nan) == 1)
+check("27 花びらの間隔は 45〜75 秒（1 分に 1 回ほど）", SeasonLogic.petalGap(unit: 0) == 45 && SeasonLogic.petalGap(unit: 1) == 75 && SeasonLogic.petalGap(unit: 0.5) == 60 && SeasonLogic.petalGap(unit: 9) == 75)
+check("27 花びら：まだ出していなければ最初の見直しで出る", SeasonLogic.petalDue(last: nil, now: 100, gap: 60))
+check("27 花びら：間隔が来るまでは出ない（59.9 秒）・来たら出る（60 秒）", !SeasonLogic.petalDue(last: 100, now: 159.9, gap: 60) && SeasonLogic.petalDue(last: 100, now: 160, gap: 60))
+check("27 花びら：時計が戻ったら出さない", !SeasonLogic.petalDue(last: 100, now: 50, gap: 60))
+// 帽子の置き方（頭のてっぺんから、窓の上を超えない高さへ）
+check("27 帽子の底の高さ：頭のてっぺんより少し下（かぶせる）", SeasonLogic.hatBase(headY: 121, hatH: 22, height: 150, margin: 2, sink: 7, maxLower: 30) == 114)
+check("27 帽子の底の高さ：窓の上を超えるなら下げて収める", SeasonLogic.hatBase(headY: 145, hatH: 22, height: 150, margin: 2, sink: 7, maxLower: 30) == 126)
+check("27 帽子の底の高さ：下へ行き過ぎない（0 未満にしない）", SeasonLogic.hatBase(headY: 5, hatH: 200, height: 150, margin: 2, sink: 7, maxLower: 8) == 0)
+check("27 帽子の底の高さ：下げるのは maxLower まで（顔にかぶせない。窓の上が少し切れるほうを選ぶ）", SeasonLogic.hatBase(headY: 145, hatH: 22, height: 150, margin: 2, sink: 7, maxLower: 8) == 130)
+
 print("ok=\(ok) ng=\(ng)")
 exit(ng == 0 ? 0 : 1)
