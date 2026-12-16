@@ -106,7 +106,7 @@ final class MotionKit {
     // 設定は起動時・DeskpetPreferences 通知（refresh）・UserDefaults の変更通知のとき、
     // 低電力モード・温度・視差効果・電源は、それぞれのシステム通知のときだけ読み直して値で持つ。
     private struct Cached {
-        var eco = true, ecoBattery = true, still = false, pass = false, fade = false, dodge = false, gaze = true, idlePause = false
+        var eco = true, ecoBattery = true, still = false, pass = false, fade = false, dodge = false, gaze = true, idlePause = true
         var opacity = 1.0
     }
     private var cached = Cached()
@@ -121,7 +121,7 @@ final class MotionKit {
         prefsDirty = false
         cached = Cached(eco: flag("petEco", true), ecoBattery: flag("petEcoBattery", true), still: flag("petStill", false),
                         pass: flag("petPass", false), fade: flag("petFade", false), dodge: flag("petDodge", false),
-                        gaze: flag("gaze", true), idlePause: flag("petIdlePause", false),
+                        gaze: flag("gaze", true), idlePause: flag("petIdlePause", true),
                         opacity: num("petOpacity", 1, MotionPure.opacityRange))
     }
     private func reloadSystem() {
@@ -203,7 +203,7 @@ final class MotionKit {
         panel.level = flag("petTop", true) ? .floating : .normal
         scene.still = reduced
         scene.thin = eco
-        app.idle.configure(enabled: cached.idlePause)       // 止まっている間は描かない（隠し設定 petIdlePause）
+        app.idle.configure(enabled: cached.idlePause)       // 止まっている間は描かない（設定 petIdlePause。既定オン）
         app.idle.wake()
         fade = CGFloat(opacity); panel.alphaValue = fade
         app.updateRate()

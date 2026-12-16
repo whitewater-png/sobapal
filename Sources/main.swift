@@ -166,7 +166,7 @@ final class PetScene: SKScene {
     var shadowOn = true { didSet { updateShadow() } }
     var onFrame: ((TimeInterval) -> Void)?
     var still = false                              // 動きを減らす（呼吸・つぶす演出を止める）
-    // 描かない間も次に描く時刻が分かるようにするための部品（IdlePause.swift。petIdlePause がオンのときだけ使う）
+    // 描かない間も次に描く時刻が分かるようにするための部品（IdlePause.swift。petIdlePause がオン（既定）のときだけ使う）
     var timeDriven = false                         // 待機などのループを SKAction でなく時刻で進める
     var quantizeBreath = false                     // 呼吸を 1 画素ずつの段階に丸める
     var onWake: (() -> Void)?                      // 見た目が変わりうるときに呼ぶ（止まっている描画を起こす）
@@ -875,9 +875,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // MARK: 視線（マウスの方を見る）。11 行シートは視線の絵、9 行シートは体を少しかたむける
-    func gazeTick(_ dt: TimeInterval) {
+    func gazeTick(_ dt: TimeInterval, mouse: CGPoint? = nil) {
         guard let scene else { return }
-        let f = petFrame, m = NSEvent.mouseLocation
+        let f = petFrame, m = mouse ?? NSEvent.mouseLocation          // mouse は確認用（マウス位置を与えて試す）
         let head = CGPoint(x: f.midX, y: f.minY + f.height * 0.72)
         let dx = m.x - head.x, dy = m.y - head.y, dist = hypot(dx, dy)
         let active = gazeOn && !mo.reduced && scene.motion == .idle && !scene.sleeping && !view.dragging && !perch.inFlight
