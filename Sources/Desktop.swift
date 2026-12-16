@@ -88,6 +88,7 @@ extension App {
         // LANE-START: fx
         //
         // LANE-START: touch
+        touchStart()
         //
         if !defaults.bool(forKey:"deskpetWelcomed"), ProcessInfo.processInfo.environment["DESKPET_TEST_MENU"] != "1" {
             DispatchQueue.main.asyncAfter(deadline:.now()+1) { [weak self] in

@@ -86,6 +86,7 @@ final class IdleGovernor {
     private var monitors: [Any] = []
     private var nearTimer: Timer?
     private var lastPointer = 0.0, lastPointerTick = CACurrentMediaTime()
+    private var lastMouse: CGPoint?
 
     // MARK: 設定（petIdlePause。MotionKit.refresh から）
     func configure(enabled on: Bool) {
@@ -113,6 +114,9 @@ final class IdleGovernor {
         let now = CACurrentMediaTime()
         lastDraw = now
         guard enabled, let app, let scene = app.scene, app.view != nil else { return }
+        // 歩き終わりにキャラがマウスの真下に来た・起動したときからマウスが上にある、などでもイベントは来ないので、
+        // 保険の描画のたびに「マウスが近くなら近くのタイマーを起こす」（perf-1）
+        if app.panel != nil { startNearTimerIfNeeded(NSEvent.mouseLocation, app.petFrame) }
         let state = busy(now)
         guard IdlePure.mayPause(enabled: enabled, busy: state) else { wakeTimer?.invalidate(); wakeTimer = nil; return }
         let next = IdlePure.nextDraw(now: now, calmNext: scene.calmDeadline, breathNext: scene.breathNextChange(now: now), lastDraw: now)
@@ -165,29 +169,40 @@ final class IdleGovernor {
         nearTimer?.invalidate(); nearTimer = nil
     }
 
-    /// マウスが動いた。止まっているときは、描画の代わりにここで判定を進める（60 回/秒まで）
-    func pointerEvent() {
+    /// マウスが動いた。止まっているときは、描画の代わりにここで判定を進める（60 回/秒まで）。
+    /// 入口はここ 1 つ：他アプリ宛ての global 監視・体の上の tracking area（PetView.onPointer）・案 19 のホバーもここへ来る。
+    /// mouse は確認用（マウス位置を与えて試す。省略すると本物の位置）
+    func pointerEvent(mouse: CGPoint? = nil) {
         let now = CACurrentMediaTime()
         guard enabled, now - lastPointer >= 0.016 else { return }
         lastPointer = now
-        pointerStep(now)
+        pointerStep(now, mouse: mouse)
     }
 
-    func pointerStep(_ now: Double = CACurrentMediaTime()) {
+    func pointerStep(_ now: Double = CACurrentMediaTime(), mouse: CGPoint? = nil) {
         guard enabled, let app, app.scene != nil, app.panel != nil else { return }
         let dt = min(0.1, now - lastPointerTick); lastPointerTick = now
-        let m = NSEvent.mouseLocation, f = app.petFrame
+        let m = mouse ?? NSEvent.mouseLocation, f = app.petFrame
+        let moved = m != lastMouse; lastMouse = m
         // 目で追う：マウスが目で追う範囲の中で動いているあいだは、描いて追いかける。止まったら 0.4 秒後に止める
-        if app.gazeOn, f.insetBy(dx: -520, dy: -520).contains(m) { holdUntil = now + 0.4; wake() }
-        if paused { app.pointerTick(dt) }                 // 動いているときは、描くたびの処理（frame）が同じことをする
-        // キャラの近くでは、イベントが来なくても追えるよう短いタイマーで見る（透明な所と体のあいだの出入りなど）
-        if f.insetBy(dx: -30, dy: -30).contains(m), nearTimer == nil {
-            let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.nearTick() }
-            t.tolerance = 0.01
-            RunLoop.main.add(t, forMode: .common)
-            nearTimer = t
-        }
+        // （近くのタイマーが 30 回/秒で呼んでも、マウスが動いていなければ延ばさない）
+        if app.gazeOn, moved, f.insetBy(dx: -520, dy: -520).contains(m) { holdUntil = now + 0.4; wake() }
+        if paused { app.pointerTick(dt, mouse: mouse) }   // 動いているときは、描くたびの処理（frame）が同じことをする
+        startNearTimerIfNeeded(m, f)
     }
+
+    /// キャラの近くでは、イベントが来なくても追えるよう短いタイマーで見る（透明な所と体のあいだの出入りなど）
+    private func startNearTimerIfNeeded(_ m: CGPoint, _ f: CGRect) {
+        guard nearTimer == nil, f.insetBy(dx: -30, dy: -30).contains(m) else { return }
+        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.nearTick() }
+        t.tolerance = 0.01
+        RunLoop.main.add(t, forMode: .common)
+        nearTimer = t
+    }
+
+    /// 確認用：マウス監視の数（オンなら 2、オフなら 0）・近くのタイマーが動いているか
+    var monitorCount: Int { monitors.count }
+    var nearTimerActive: Bool { nearTimer != nil }
 
     private func nearTick() {
         guard enabled, let app else { nearTimer?.invalidate(); nearTimer = nil; return }
@@ -200,10 +215,12 @@ final class IdleGovernor {
 
 extension App {
     /// 描かなくても、マウスの動きで進める判定（クリック透過・目で追う・頭なで・重なりフェード・回避）
-    func pointerTick(_ dt: TimeInterval) {
+    /// mouse は確認用（マウス位置を与えて試す。省略すると本物の位置）
+    func pointerTick(_ dt: TimeInterval, mouse: CGPoint? = nil) {
         guard panel != nil, scene != nil, view != nil else { return }
         mo.syncIfNeeded()
-        mo.tick(dt); gazeTick(dt); hitTest()
+        mo.tick(dt, mouse: mouse); gazeTick(dt, mouse: mouse); hitTest(at: mouse)
+        touchTick(dt, mouse: mouse)                            // 案 19・23：ホバーの吹き出し・画面のはしでひょっこり（Touch.swift）
         if view.pressed || view.dragging { idle.wake() }       // 押された・つかまれたら、描いて動きに付き合う
     }
 }

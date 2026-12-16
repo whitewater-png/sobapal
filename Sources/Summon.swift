@@ -29,6 +29,7 @@ extension App {
         guard panel != nil, !petHidden, !mo.concealed, !view.dragging, !perch.inFlight else { return false }
         let m = mouse ?? NSEvent.mouseLocation
         away.touched()                                   // 眠っていたら起こす
+        peek.leave()                                     // 画面のはしでひょっこり待っていたら、やめて歩いてくる（案 23）
         stopStroll()
         // マウスが別の画面にあるときは、その画面へ移ってから歩く
         if let s = NSScreen.screens.first(where: { $0.frame.contains(m) }), s != petScreen { movePet(to: s) }

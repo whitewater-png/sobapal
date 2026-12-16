@@ -33,6 +33,7 @@ enum StudioPrefs {
         // LANE-SPECS: fx
         //
         // LANE-SPECS: touch
+        ("petToss", .bool(true)), ("petPeek", .bool(true)), ("hoverInfo", .bool(true)),   // 案 24・23・19
         //
     ]
     static let moodNames = ["いつも通り", "おっとり", "元気", "甘えん坊", "しっかり者", "無口"]
@@ -461,6 +462,7 @@ struct MotionPage: View {
             SliderRow(m: m, key: "bubbleFont", title: "文字の大きさ", detail: nil, range: 12...22, step: 1, format: { "\(Int($0)) pt" }, last: true)
         }
         // LANE-STUDIO-MotionPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
+        TouchCard(m: m)                                          // 案 24・23・19（StudioTouch.swift）
     }
 }
 

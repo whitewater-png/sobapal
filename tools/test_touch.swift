@@ -1,0 +1,172 @@
+// touch レーン（案 16・19・24・23）の純粋部分の試験。tools/test_touch.sh が PURE 部分と一緒にビルドする
+import Foundation
+var ok = 0, ng = 0
+func check(_ t: String, _ c: Bool) { if c { ok += 1; print("OK \(t)") } else { ng += 1; print("NG \(t)") } }
+func near(_ a: Double, _ b: Double, _ e: Double = 1e-6) -> Bool { abs(a - b) <= e }
+
+// ===== 案 16 文字をキャラに落としてキープ =====
+func isKeep(_ o: TextDropLogic.Outcome) -> String? { if case .keep(let t) = o { return t }; return nil }
+check("16 ふつうの文は足せる（整えて返す）", isKeep(TextDropLogic.judge("  こんにちは  ", existing: 0)) == "こんにちは")
+check("16 複数行はそのまま残る", isKeep(TextDropLogic.judge("1行目\n2行目\r\n3行目", existing: 3)) == "1行目\n2行目\n3行目")
+check("16 空文字は足さない", TextDropLogic.judge("", existing: 0) == .empty)
+check("16 空白と改行だけは足さない", TextDropLogic.judge(" \n\t  \n", existing: 0) == .empty)
+check("16 制御文字だけは足さない", TextDropLogic.judge("\u{0}\u{1}\u{7}", existing: 0) == .empty)
+check("16 500 字ちょうどは足せる", isKeep(TextDropLogic.judge(String(repeating: "あ", count: 500), existing: 0))?.count == 500)
+check("16 501 字は切らずに長すぎる", TextDropLogic.judge(String(repeating: "あ", count: 501), existing: 0) == .tooLong)
+check("16 1 万字も長すぎる（切って足したりしない）", TextDropLogic.judge(String(repeating: "x", count: 10_000), existing: 0) == .tooLong)
+check("16 巨大な文字（200KB 超）は読まずに長すぎる", TextDropLogic.judge(String(repeating: "x", count: 300_000), existing: 0) == .tooLong)
+check("16 6 個のときは足せる", isKeep(TextDropLogic.judge("a", existing: 6)) == "a")
+check("16 7 個いっぱいなら断る", TextDropLogic.judge("a", existing: 7) == .full)
+check("16 いっぱいで長すぎるときは長すぎる（文のほうを先に言う）", TextDropLogic.judge(String(repeating: "あ", count: 501), existing: 7) == .tooLong)
+check("16 いっぱいで空のときは空", TextDropLogic.judge("  ", existing: 7) == .empty)
+check("16 方向を変える文字・ゼロ幅スペースは除いて保存", isKeep(TextDropLogic.judge("a\u{202E}b\u{200B}c", existing: 0)) == "abc")
+let longMsg = TextDropLogic.pieces(for: .tooLong, first: true).map { $0.fallback }.joined()
+check("16 長すぎる文言", longMsg == "長すぎるので、キープできませんでした（500 字まで）。")
+let fullMsg = TextDropLogic.pieces(for: .full, first: true).map { $0.fallback }.joined()
+check("16 いっぱいの文言", fullMsg.hasPrefix("キープがいっぱいです"))
+let firstMsg = TextDropLogic.pieces(for: .keep("x"), first: true).map { $0.fallback }.joined()
+check("16 初回は「暗号化しない」まで付く", firstMsg == "キープしました。暗号化はしないので、パスワードは入れないでくださいね。")
+let nextMsg = TextDropLogic.pieces(for: .keep("x"), first: false).map { $0.fallback }.joined()
+check("16 2 回目からは「キープしました。」だけ", nextMsg == "キープしました。")
+check("16 初回の文は台詞キーを 2 つ（keep_ok と keep_drop_note）", TextDropLogic.pieces(for: .keep("x"), first: true).map { $0.key } == ["keep_ok", "keep_drop_note"])
+let secret = "パスワードは hunter2 です"
+let all = [TextDropLogic.Outcome.keep(secret), .empty, .tooLong, .full].flatMap { o in [true, false].map { TextDropLogic.pieces(for: o, first: $0).map { $0.fallback }.joined() } }
+check("16 どの返事にも落とした文字そのものは出ない", all.allSatisfy { !$0.contains("hunter2") })
+
+// ===== 案 19 のせるだけで今日の様子 =====
+let p0 = CGPoint(x: 100, y: 100)
+var hs = HoverPure.State()
+func hstep(_ mouse: CGPoint, over: Bool = true, blocked: Bool = false, now: Double) -> HoverPure.Action {
+    let (n, a) = HoverPure.step(hs, .init(mouse: mouse, over: over, blocked: blocked, now: now)); hs = n; return a
+}
+check("19 乗った瞬間は出さない", hstep(p0, now: 10) == .none)
+check("19 0.99 秒ではまだ出さない", hstep(p0, now: 10.99) == .none)
+check("19 1 秒ちょうどで出す", hstep(p0, now: 11.0) == .show && hs.shown)
+check("19 出したあとは出し続けるだけ（もう 1 回は出さない）", hstep(p0, now: 12) == .none && hs.shown)
+check("19 出したあと、体の上で少し動いても消さない", hstep(CGPoint(x: 130, y: 100), now: 12.5) == .none && hs.shown)
+check("19 体から離れたら消す", hstep(p0, over: false, now: 13) == .hide && !hs.shown)
+check("19 消えたあとに離れ続けても何も起きない", hstep(p0, over: false, now: 14) == .none)
+hs = HoverPure.State()
+_ = hstep(p0, now: 20)
+check("19 8pt 以内の手ぶれなら 1 秒の数えは続く", hstep(CGPoint(x: 105, y: 104), now: 20.6) == .none && hstep(CGPoint(x: 102, y: 100), now: 21.0) == .show)
+hs = HoverPure.State()
+_ = hstep(p0, now: 30); _ = hstep(CGPoint(x: 160, y: 100), now: 30.8)
+check("19 大きく動いたら数え直し（往復＝頭なでの最中は出ない）", hstep(CGPoint(x: 160, y: 100), now: 31.5) == .none && hstep(CGPoint(x: 160, y: 100), now: 31.9) == .show)
+hs = HoverPure.State()
+var strokeShown = false
+for i in 0..<40 { let x = 100.0 + (i % 2 == 0 ? 0 : 50); if hstep(CGPoint(x: x, y: 100), now: 40 + Double(i) * 0.1) == .show { strokeShown = true } }
+check("19 左右に往復し続けている間は 4 秒たっても出ない", !strokeShown)
+hs = HoverPure.State()
+_ = hstep(p0, now: 50)
+check("19 出さない状況に入ったら数えをやめる", hstep(p0, blocked: true, now: 50.9) == .none && hs.anchor == nil)
+check("19 出さない状況が終わったら、そこから 1 秒数え直し", hstep(p0, now: 51.0) == .none && hstep(p0, now: 51.9) == .none && hstep(p0, now: 52.0) == .show)
+check("19 出している最中に出さない状況になったら消す", hstep(p0, blocked: true, now: 53) == .hide)
+check("19 次に出す時刻（数え始めの 1 秒後）", { var s = HoverPure.State(); s.anchor = p0; s.since = 7; return HoverPure.dueTime(s) == 8 }())
+check("19 数えていないとき・出したあとは次の時刻なし", HoverPure.dueTime(HoverPure.State()) == nil && { var s = HoverPure.State(); s.anchor = p0; s.since = 7; s.shown = true; return HoverPure.dueTime(s) == nil }())
+let calm = HoverPure.Block()
+check("19 何も無ければ出してよい", !calm.any)
+check("19 画面共有中は出さない", { var b = calm; b.sharing = true; return b.any }())
+check("19 邪魔しないモード中は出さない", { var b = calm; b.quiet = true; return b.any }())
+check("19 ドラッグ中・押している間は出さない", { var b = calm; b.dragging = true; var c = calm; c.pressed = true; return b.any && c.any }())
+check("19 頭なでの直後は出さない", { var b = calm; b.strokeRecent = true; return b.any }())
+check("19 ほかの吹き出しが出ているときは出さない", { var b = calm; b.otherBubble = true; return b.any }())
+check("19 隠れている・設定オフ・飛んでいる最中は出さない", { var a = calm; a.concealed = true; var b = calm; b.disabled = true; var c = calm; c.flying = true; return a.any && b.any && c.any }())
+check("19 文：作業・ポモドーロ・打鍵", HoverPure.sentence(workSec: 4800, pomodoro: 2, keys: 12_345, keysOn: true, next: nil) == "作業 1 時間 20 分・ポモドーロ 2 回・打鍵 1.2 万回")
+check("19 文：0 の項目は言わない", HoverPure.sentence(workSec: 0, pomodoro: 1, keys: 0, keysOn: true, next: nil) == "ポモドーロ 1 回")
+check("19 文：1 分未満の作業は言わない", HoverPure.sentence(workSec: 59, pomodoro: 0, keys: 800, keysOn: true, next: nil) == "打鍵 800 回")
+check("19 文：打鍵を数えない設定なら言わない", HoverPure.sentence(workSec: 3600, pomodoro: 0, keys: 800, keysOn: false, next: nil) == "作業 1 時間")
+check("19 文：何も無ければ nil（出さない）", HoverPure.sentence(workSec: 10, pomodoro: 0, keys: 0, keysOn: true, next: nil) == nil)
+check("19 文：次の予定は 2 行目", HoverPure.sentence(workSec: 1500, pomodoro: 1, keys: 0, keysOn: true, next: .init(time: "15:00", title: "会議")) == "作業 25 分・ポモドーロ 1 回\n次の予定 15:00 会議")
+check("19 文：記録が無くても次の予定だけは出せる", HoverPure.sentence(workSec: 0, pomodoro: 0, keys: 0, keysOn: true, next: .init(time: "9:30", title: "歯医者")) == "次の予定 9:30 歯医者")
+check("19 文：予定の名前は長ければ 20 字で切り、改行や制御文字は除く", HoverPure.sentence(workSec: 0, pomodoro: 0, keys: 0, keysOn: true, next: .init(time: "9:30", title: "とても長い予定の名前がここにありますよ\nあと少し続きます"))?.hasSuffix("次の予定 9:30 とても長い予定の名前がここにありますよあ") == true)
+
+// ===== 案 24 持ち上げるとぶらぶら・投げられる =====
+typealias S = TossPure.Sample
+check("24 速さ：50ms で 100pt → 2000pt/s", { let v = TossPure.velocity([S(t: 0, x: 0, y: 0), S(t: 0.05, x: 100, y: 0)], now: 0.06); return near(v.vx, 2000) && near(v.vy, 0) }())
+check("24 速さ：縦も出る（下向きは負）", { let v = TossPure.velocity([S(t: 0, x: 0, y: 50), S(t: 0.05, x: 0, y: 0)], now: 0.05); return near(v.vy, -1000) }())
+check("24 速さ：放す前に止まっていたら 0（最後の動きから 0.1 秒より後）", TossPure.velocity([S(t: 0, x: 0, y: 0), S(t: 0.05, x: 100, y: 0)], now: 0.2) == (0, 0))
+check("24 速さ：1 点だけなら 0", TossPure.velocity([S(t: 0, x: 0, y: 0)], now: 0.01) == (0, 0))
+check("24 速さ：点が無ければ 0", TossPure.velocity([], now: 0) == (0, 0))
+check("24 速さ：0.12 秒より前の古い点は使わない", { let v = TossPure.velocity([S(t: 0, x: 0, y: 0), S(t: 1.0, x: 1000, y: 0), S(t: 1.05, x: 1100, y: 0)], now: 1.06); return near(v.vx, 2000) }())
+check("24 傾き：右へ速く動かすと時計回り（負）で最大 12°", near(TossPure.tilt(vx: 5000), -12 * Double.pi / 180) && TossPure.tilt(vx: 5000) < 0)
+check("24 傾き：左へは反対向きで最大 -12°", near(TossPure.tilt(vx: -5000), 12 * Double.pi / 180))
+check("24 傾き：止まっていれば 0・ゆっくりなら小さい", TossPure.tilt(vx: 0) == 0 && abs(TossPure.tilt(vx: 150)) < 0.05)
+check("24 傾き：速いほど大きい（単調）", abs(TossPure.tilt(vx: 300)) < abs(TossPure.tilt(vx: 900)) && abs(TossPure.tilt(vx: 900)) < abs(TossPure.tilt(vx: 1400)))
+check("24 投げる速さの境目：699 は投げない・700 は投げる", !TossPure.shouldToss(speed: 699) && TossPure.shouldToss(speed: 700))
+let bnd = TossPure.Bounds(xMin: 0, xMax: 2000, ground: 40, ceiling: 800)
+let gnd = 40.0
+let fl = TossPure.plan(start: (500, gnd), v: (1000, 600), bounds: bnd, width: 138, surfaces: [])
+check("24 床から斜めに投げる：着地は床の高さ", near(fl.end.y, gnd) && fl.landedOn == nil)
+check("24 床から斜めに投げる：飛ぶ時間は 2vy/g", near(fl.duration, 2 * 600 / 2400))
+check("24 床から斜めに投げる：横は vx×時間", near(fl.end.x, 500 + 1000 * 0.5, 1e-6) && !fl.bounced)
+let wl = TossPure.plan(start: (1800, gnd), v: (1000, 600), bounds: bnd, width: 138, surfaces: [])
+check("24 右のふちで 1 回跳ね返る（横の速さは半分で逆向き）", wl.bounced && near(wl.vx2, -500) && near(wl.tWall ?? -1, 0.2))
+check("24 跳ね返ったあとの着地点＝ふち − 500×残り時間", near(wl.end.x, 2000 - 500 * (wl.duration - 0.2)) && wl.end.x < 2000)
+check("24 跳ね返りの途中で画面の外へ出ない", stride(from: 0.0, through: wl.duration, by: 0.01).allSatisfy { let p = wl.position(at: $0); return p.x >= 0 && p.x <= 2000 && p.y >= gnd - 1e-9 })
+let ll = TossPure.plan(start: (200, gnd), v: (-1500, 600), bounds: bnd, width: 138, surfaces: [])
+check("24 左のふちでも跳ね返る", ll.bounced && ll.vx2 > 0 && ll.end.x >= 0)
+let narrow = TossPure.Bounds(xMin: 0, xMax: 100, ground: 0, ceiling: 800)
+let nr = TossPure.plan(start: (50, 0), v: (2500, 1500), bounds: narrow, width: 138, surfaces: [])
+check("24 狭い画面で左右に当たり続けても外へ出ない（2 回目は止まる）", stride(from: 0.0, through: nr.duration, by: 0.01).allSatisfy { let p = nr.position(at: $0); return p.x >= 0 && p.x <= 100 })
+check("24 速さの上限 2600pt/s を超えない", { let p = TossPure.plan(start: (500, gnd), v: (20000, 0), bounds: bnd, width: 138, surfaces: []); return p.vx <= 2600 + 1e-9 }())
+check("24 床の上で横に投げると少し浮く（hop）", { let p = TossPure.plan(start: (500, gnd), v: (1200, 0), bounds: bnd, width: 138, surfaces: []); return p.vy >= TossPure.hop - 1e-9 && p.duration > 0.3 }())
+check("24 下向きに叩きつけても床からは飛び上がる（0 秒にならない）", TossPure.plan(start: (500, gnd), v: (0, -2000), bounds: bnd, width: 138, surfaces: []).duration > 0.3)
+check("24 真上に強く投げても頭が画面の上へ出ない（天井）", { let p = TossPure.plan(start: (500, gnd), v: (0, 2600), bounds: bnd, width: 138, surfaces: []); return stride(from: 0.0, through: p.duration, by: 0.005).allSatisfy { p.position(at: $0).y <= 800 + 1e-6 } }())
+let win = TossPure.Surface(y: 300, lo: 400, hi: 800)
+let onWin = TossPure.plan(start: (500 - 69, gnd), v: (0, 1500), bounds: bnd, width: 138, surfaces: [win])
+check("24 窓の上辺の真上へ投げ上げると、落ちるときに窓に乗る（上りでは通り抜ける）", onWin.landedOn == 0 && near(onWin.end.y, 300))
+check("24 窓に乗る時刻は下りで 300 を横切る時刻（床より早い）", onWin.duration < 2 * 1500 / 2400 && onWin.duration > 1500 / 2400)
+let offWin = TossPure.plan(start: (1000, gnd), v: (0, 1500), bounds: bnd, width: 138, surfaces: [win])
+check("24 窓の範囲の外なら床へ", offWin.landedOn == nil && near(offWin.end.y, gnd))
+let hiWin = TossPure.plan(start: (500 - 69, gnd), v: (0, 700), bounds: bnd, width: 138, surfaces: [TossPure.Surface(y: 300, lo: 400, hi: 800)])
+check("24 頂点が窓の高さに届かなければ床へ", hiWin.landedOn == nil)
+check("24 床より下・天井より上の窓は無視", TossPure.plan(start: (500, gnd), v: (0, 1500), bounds: bnd, width: 138, surfaces: [TossPure.Surface(y: 10, lo: 0, hi: 2000), TossPure.Surface(y: 900, lo: 0, hi: 2000)]).landedOn == nil)
+let fromWin = TossPure.plan(start: (500 - 69, 300), v: (900, 0), bounds: bnd, width: 138, surfaces: [win])
+check("24 窓の上から横に投げると浮いて、窓のふちを越えれば床へ落ちる", fromWin.duration > 0.3 && fromWin.landedOn == nil && fromWin.end.y == gnd)
+check("24 手前の窓（先に当たる窓）を選ぶ", { let hi = TossPure.Surface(y: 500, lo: 0, hi: 2000), lo = TossPure.Surface(y: 200, lo: 0, hi: 2000)
+    let p = TossPure.plan(start: (500, gnd), v: (0, 2000), bounds: bnd, width: 138, surfaces: [lo, hi]); return p.landedOn == 1 && near(p.end.y, 500) }())
+var rnd = SystemRandomNumberGenerator(); var allIn = true
+for _ in 0..<2000 {
+    let b = TossPure.Bounds(xMin: 0, xMax: Double.random(in: 50...3000, using: &rnd), ground: 20, ceiling: Double.random(in: 200...1200, using: &rnd))
+    let p = TossPure.plan(start: (Double.random(in: -300...3500, using: &rnd), Double.random(in: -200...1500, using: &rnd)),
+                          v: (Double.random(in: -6000...6000, using: &rnd), Double.random(in: -6000...6000, using: &rnd)), bounds: b, width: 138,
+                          surfaces: [TossPure.Surface(y: Double.random(in: 0...1500, using: &rnd), lo: 0, hi: 3000)])
+    for k in 0...20 { let q = p.position(at: p.duration * Double(k) / 20); if q.x < b.xMin - 1e-6 || q.x > b.xMax + 1e-6 || q.y < b.ground - 1e-6 || q.y > b.ceiling + 1e-6 { allIn = false } }
+    if !(p.duration.isFinite && p.duration >= 0 && p.duration < 10) { allIn = false }
+}
+check("24 乱数 2000 通り：飛んでいる間ずっと画面の中（左右・床・天井）で、時間は有限", allIn)
+
+// ===== 案 23 画面のはしでひょっこり =====
+let scr = CGRect(x: 0, y: 0, width: 1440, height: 900)
+let vis = CGRect(x: 0, y: 70, width: 1440, height: 800)          // 下に Dock・上にメニューバー（左右は欠けていない）
+func pet(_ x: Double, _ y: Double = 70) -> CGRect { CGRect(x: x, y: y, width: 138, height: 150) }
+check("23 左のふちまで運んだ（はみ出している）→ 左", PeekPure.dropEdge(frame: pet(-40), screen: scr, visible: vis, others: []) == .left)
+check("23 左のふちから 24pt 以内 → 左", PeekPure.dropEdge(frame: pet(24), screen: scr, visible: vis, others: []) == .left)
+check("23 左のふちから 25pt は運んだことにしない", PeekPure.dropEdge(frame: pet(25), screen: scr, visible: vis, others: []) == nil)
+check("23 右のふちまで運んだ → 右", PeekPure.dropEdge(frame: pet(1440 - 138 + 30), screen: scr, visible: vis, others: []) == .right)
+check("23 右のふちから 24pt 以内 → 右", PeekPure.dropEdge(frame: pet(1440 - 138 - 24), screen: scr, visible: vis, others: []) == .right)
+check("23 真ん中では何もしない", PeekPure.dropEdge(frame: pet(600), screen: scr, visible: vis, others: []) == nil)
+let leftScr = CGRect(x: -1440, y: 0, width: 1440, height: 900)
+check("23 左に隣の画面があるときは左のはしを使わない", PeekPure.dropEdge(frame: pet(-40), screen: scr, visible: vis, others: [leftScr]) == nil)
+check("23 左に隣の画面があっても、右のはしは使える", PeekPure.dropEdge(frame: pet(1440 - 138 + 30), screen: scr, visible: vis, others: [leftScr]) == .right)
+check("23 右に隣の画面があるときは右を使わない", PeekPure.dropEdge(frame: pet(1440 - 138 + 30), screen: scr, visible: vis, others: [CGRect(x: 1440, y: 0, width: 1920, height: 1080)]) == nil)
+check("23 隣の画面が体の高さと重ならない位置（はるか上）なら、そちら側も使える", PeekPure.dropEdge(frame: pet(-40), screen: scr, visible: vis, others: [CGRect(x: -1440, y: 900, width: 1440, height: 900)]) == .left)
+check("23 すこし離れた隣の画面でも、体がはみ出す幅（体の幅）に入るなら使わない", PeekPure.dropEdge(frame: pet(-40), screen: scr, visible: vis, others: [CGRect(x: -1540, y: 0, width: 1440, height: 900)]) == nil)
+let dockLeft = CGRect(x: 70, y: 0, width: 1370, height: 900)
+check("23 左に Dock があって画面のはしが欠けているときは左を使わない", PeekPure.dropEdge(frame: pet(-40), screen: scr, visible: dockLeft, others: []) == nil)
+check("23 はみ出す量（待つ）：左 −0.45 幅", near(PeekPure.originX(.left, width: 138, screen: scr, out: false), -0.45 * 138))
+check("23 はみ出す量（待つ）：右は画面の右端 − 0.55 幅", near(PeekPure.originX(.right, width: 138, screen: scr, out: false), 1440 - 0.55 * 138))
+check("23 はみ出す量（顔を出す）：左 −0.15 幅・右 画面の右端 − 0.85 幅", near(PeekPure.originX(.left, width: 138, screen: scr, out: true), -0.15 * 138) && near(PeekPure.originX(.right, width: 138, screen: scr, out: true), 1440 - 0.85 * 138))
+check("23 待っているとき体の約半分（55%）が画面の中、体の中心はまだ画面の中", { let x = PeekPure.originX(.left, width: 138, screen: scr, out: false); return near((x + 138 - 0) / 138, 0.55) && x + 69 > 0 }())
+check("23 元に戻る位置：左は画面のはし・右は画面の右端 − 幅", PeekPure.visibleX(.left, width: 138, screen: scr) == 0 && PeekPure.visibleX(.right, width: 138, screen: scr) == 1440 - 138)
+check("23 マウスまでの距離：体の中は 0・外は矩形からの距離", PeekPure.distance(from: CGPoint(x: 10, y: 100), to: pet(0)) == 0 && near(PeekPure.distance(from: CGPoint(x: 238, y: 100), to: pet(0)), 100))
+check("23 150pt 以内で出てくる（待っているとき）", PeekPure.shouldBeOut(distance: 150, currentlyOut: false) && !PeekPure.shouldBeOut(distance: 151, currentlyOut: false))
+check("23 出ているときは 190pt より離れたら戻る（行ったり来たりしない）", PeekPure.shouldBeOut(distance: 190, currentlyOut: true) && !PeekPure.shouldBeOut(distance: 191, currentlyOut: true))
+check("23 clampToScreen の許容：待ち中の左は −0.45 幅まで", near(PeekPure.clampX(-5000, minX: 0, maxX: 1440, width: 138, edge: .left), -0.45 * 138))
+check("23 clampToScreen の許容：待ち中の右は画面の右端 − 幅 + 0.45 幅まで", near(PeekPure.clampX(5000, minX: 0, maxX: 1440, width: 138, edge: .right), 1440 - 138 + 0.45 * 138))
+check("23 待ち中でも反対側は今まで通り内側に収める", PeekPure.clampX(-5000, minX: 0, maxX: 1440, width: 138, edge: .right) == 0 && PeekPure.clampX(5000, minX: 0, maxX: 1440, width: 138, edge: .left) == 1440 - 138)
+check("23 待っていないときは今まで通り内側に収める", PeekPure.clampX(-50, minX: 0, maxX: 1440, width: 138, edge: nil) == 0 && PeekPure.clampX(1500, minX: 0, maxX: 1440, width: 138, edge: nil) == 1440 - 138)
+check("23 待ち位置か顔を出す位置のあいだなら、そのまま待ちとして有効", PeekPure.isPeekX(-0.45 * 138, edge: .left, width: 138, screen: scr) && PeekPure.isPeekX(-0.3 * 138, edge: .left, width: 138, screen: scr) && PeekPure.isPeekX(-0.15 * 138 + 1, edge: .left, width: 138, screen: scr))
+check("23 画面の中へ動かされたら待ちではなくなる（歩く・呼ばれた・別の画面へ）", !PeekPure.isPeekX(200, edge: .left, width: 138, screen: scr) && !PeekPure.isPeekX(1440 - 138 - 100, edge: .right, width: 138, screen: scr))
+
+print("ok=\(ok) ng=\(ng)"); exit(ng == 0 ? 0 : 1)

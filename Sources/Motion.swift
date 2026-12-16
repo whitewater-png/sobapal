@@ -257,9 +257,9 @@ final class MotionKit {
     }
 
     // MARK: 毎フレーム（重なりフェード・頭なで・回避）
-    func tick(_ dt: TimeInterval) {
+    func tick(_ dt: TimeInterval, mouse: CGPoint? = nil) {      // mouse は確認用（マウス位置を与えて試す）
         guard let app, let panel = app.panel, let scene = app.scene, let view = app.view, panel.isVisible else { return }
-        let f = app.petFrame, m = NSEvent.mouseLocation
+        let f = app.petFrame, m = mouse ?? NSEvent.mouseLocation
         let down = NSEvent.pressedMouseButtons != 0
         let over = f.contains(m) && !view.dragging && !view.pressed
         let target = CGFloat(MotionPure.fadeTarget(opacity: cached.opacity, fade: cached.fade, over: over))
@@ -281,7 +281,7 @@ final class MotionKit {
         }
 
         // 回避：マウスが近づいたら離れる（動きを減らす設定・眠っている間・つかまれている間はしない）
-        if cached.dodge, !reduced, !down, !hidden, Date() >= dodgeAt, !app.strolling, !scene.sleeping,
+        if cached.dodge, !reduced, !down, !hidden, Date() >= dodgeAt, !app.strolling, !scene.sleeping, !app.peek.waiting,
            !app.perch.inFlight, scene.motion == .idle, scene.rest == .idle {
             let c = CGPoint(x: f.midX, y: f.midY)
             if hypot(m.x - c.x, m.y - c.y) < max(60, f.width * 0.55), let s = app.petScreen?.visibleFrame {
