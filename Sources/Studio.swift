@@ -484,8 +484,8 @@ struct DisplayPage: View {
             KeyToggleRow(m: m, key: "petFade", title: "マウスが近いと薄くする", detail: nil)
             KeyToggleRow(m: m, key: "petShareHide", title: "Zoom の画面共有中は隠れる", detail: "検出には数秒かかります。機密画面は共有前に手動で隠してください")
             ToggleRow(m: m, id: "overlay")
-            KeyToggleRow(m: m, key: "petEco", title: "省エネ（自動）", detail: "低電力モードや本体が熱いときに、描く回数を減らします")
-            KeyToggleRow(m: m, key: "petEcoBattery", title: "電池のときも省エネ", detail: "電源につながっていないときも、描く回数を減らします")
+            KeyToggleRow(m: m, key: "petEco", title: "省エネ（自動）", detail: "低電力モードや本体が熱いときに、描く回数を減らします。なめらかな絵は動きが少し粗くなります")
+            KeyToggleRow(m: m, key: "petEcoBattery", title: "電池のときも省エネ", detail: "「省エネ（自動）」がオンのとき、電源につながっていなくても同じようにします")
             KeyToggleRow(m: m, key: "petIdlePause", title: "止まっている間は描かない", detail: "じっとしている間は、絵が変わるときだけ描きます。動きがおかしいときはオフにしてください", last: true)
         }
         if m.hidePet != nil {

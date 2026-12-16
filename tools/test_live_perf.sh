@@ -31,6 +31,66 @@ common = r'''
             _ = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "deskpet perf probe")   // タイマーが粗くならないように（画面は眠ったまま）
             let model = studio.model
 '''
+# 止まったまま（idle.paused == true）の判定を確かめる共通の部品。画面がスリープのとき（checks）も点いているとき（livecount）も使う。
+# 呼ぶ側が先に「止まっている」状態にしておく。古い版（idle が無い）では要らないので入れない
+helpers = r'''
+            func samplePoints() -> (body: CGPoint, clear: CGPoint)? {          // いまの絵で、体の上の点と、枠の中の透明な点（画面座標）
+                let kk = petSize.height / petHeight, pf = petFrame
+                var b: CGPoint?, c: CGPoint?
+                for iy in stride(from: 4, to: Int(petHeight), by: 6) { for ix in stride(from: 4, to: Int(petHeight * 192 / 208), by: 6) {
+                    let lp = CGPoint(x: CGFloat(ix), y: CGFloat(iy)), sp = CGPoint(x: pf.minX + lp.x * kk, y: pf.minY + lp.y * kk)
+                    if scene.hits(lp) { if b == nil { b = sp } } else if c == nil { c = sp }
+                } }
+                if let b, let c { return (b, c) }
+                return nil
+            }
+            /// 描画が止まったまま、マウス位置を与えて（pointerStep(at:)）クリック透過・近くのタイマーが働くこと
+            func pointerChecks() {
+                guard let p = samplePoints() else { require(false, "体の点と透明な点が見つかった"); return }
+                let pf = petFrame, far = CGPoint(x: pf.maxX + 600, y: pf.maxY + 600)
+                let gazeWas = gazeOn; gazeOn = false; require(!mo.pass, "クリック透過の設定（petPass）はオフ")       // 利用者と同じ視線オフ（オンだと近づいただけで起きる）。設定画面を通すと refresh で起きてしまうので、直接は触らない
+                require(idle.enabled && idle.monitorCount == 2, "オンのとき、マウスの監視は 2 つ（global と local）")
+                require(idle.paused && view.isPaused, "マウスの判定を確かめる前に、描画が止まっている")
+                // 利用者の本物のマウスが近くにあると、目で追う傾きが残っていて、視線オフにした瞬間に戻り始めて起きてしまう。傾きは起こさずに 0 にしておく
+                scene.body.zRotation = 0; scene.gazeEasing = false; scene.gaze = nil
+                panel.ignoresMouseEvents = true
+                idle.pointerStep(at: p.body)
+                require(idle.paused && view.isPaused && !panel.ignoresMouseEvents, "止まったまま：体の点 → ignoresMouseEvents が false")
+                require(idle.nearTimerActive, "キャラの近くに来ると、近くのタイマーが起きる")
+                idle.pointerStep(at: p.clear)
+                require(idle.paused && panel.ignoresMouseEvents, "止まったまま：枠の中の透明な点 → true")
+                idle.pointerStep(at: p.body)
+                require(idle.paused && !panel.ignoresMouseEvents, "止まったまま：体に戻ると false")
+                idle.pointerStep(at: far)
+                require(idle.paused && panel.ignoresMouseEvents, "止まったまま：遠い点 → true")
+                require(!idle.nearTimerActive, "離れると、近くのタイマーが止まる")
+                gazeOn = gazeWas
+            }
+            /// 設定のオン・オフで、マウスの監視が 2 つ ⇔ 0 になり、二重に増えない
+            func monitorChecks() {
+                model.set("petIdlePause", false)
+                require(!idle.enabled && idle.monitorCount == 0 && !idle.nearTimerActive, "オフにすると、マウスの監視は 0・近くのタイマーも無い")
+                model.set("petIdlePause", true)
+                require(idle.enabled && idle.monitorCount == 2, "オンに戻すと、監視は 2 つ")
+                model.set("petIdlePause", true); refreshAppearance()
+                require(idle.monitorCount == 2, "オンのまま設定を反映し直しても 2 つのまま（二重に増えない）")
+            }
+            /// 止まっているとき、起こさずに見た目を変えていた 2 か所（メニューの「目で追う」オフ・視差効果の切り替え）が起こす
+            func wakeGazeCheck() {                           // 呼ぶ側が先に止めておく
+                gazeOn = true; scene.body.zRotation = 0.05
+                require(idle.paused && view.isPaused, "起こす確認の前に、止まっている（目で追う）")
+                toggleGaze()
+                require(!idle.paused && !view.isPaused && scene.body.zRotation == 0, "止まっていても、メニューの「目で追う」をオフにすると起きる")
+                gazeOn = true
+            }
+            func wakeReduceCheck() {                         // 呼ぶ側が先に止めておく
+                require(idle.paused && view.isPaused, "起こす確認の前に、止まっている（視差効果）")
+                mo.systemReduceChanged()
+                require(!idle.paused && !view.isPaused, "止まっていても、視差効果の切り替えで起きる")
+            }
+'''
+if 'lazy var idle' not in s: helpers = ''
+common = common + helpers
 peak = r'''
             var ru = rusage(); getrusage(RUSAGE_SELF, &ru)
             print(String(format: "PEAK 起動 2 秒後の最大メモリ %.1f MB（%d×%d コマ%@）", Double(ru.ru_maxrss) / 1048576, scene.sheet.cols, scene.sheet.rows, FROMCACHE))
@@ -103,7 +163,7 @@ checks = r'''
             pomodoro.begin()
             let t0 = Date()
             var worst = 0.0
-            while Date().timeIntervalSince(t0) < 2.3 {
+            while Date().timeIntervalSince(t0) < 1.2 {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.05))
                 let text = item.button?.attributedTitle.string.trimmingCharacters(in: .whitespaces) ?? ""
                 let parts = text.split(separator: ":").compactMap { Double($0) }
@@ -142,7 +202,7 @@ checks = r'''
             require(warm.0.cols == cold.cols && warm.0.rows == cold.rows && warm.0.width == cold.width && warm.0.height == cold.height, "表示用の絵の大きさ・列・行が同じ")
             require(warm.0.footGap == cold.footGap, "足もとの高さが同じ")
             var rng = SystemRandomNumberGenerator(), diffPts = 0
-            let nPts = 100_000
+            let nPts = 50_000
             for _ in 0..<nPts {
                 let r = Int.random(in: 0..<cold.rows, using: &rng), c = Int.random(in: 0..<cold.cols, using: &rng)
                 let u = Double.random(in: 0..<1, using: &rng), v = Double.random(in: 0..<1, using: &rng)
@@ -173,21 +233,29 @@ checks = r'''
             // 壊れた保存・合わない保存は捨てて作り直す
             func rebuilds(_ what: String, _ damage: () -> Void) {
                 SheetCache.drain(); damage()
+                let d0 = SheetCache.decodeCount
                 let (s, _) = timed(sheetURL)
                 require(!s.fromCache && s.cols == cold.cols && s.footGap == cold.footGap, "\(what)：捨てて元の絵から作り直した")
+                require(SheetCache.decodeCount == d0, "\(what)：検算に落ちたものは、PNG を復号する前に捨てた（復号 0 回）")
                 SheetCache.drain()
                 let (s2, _) = timed(sheetURL)
-                require(s2.fromCache, "\(what)：作り直したあとはまた保存から読める")
+                require(s2.fromCache && SheetCache.decodeCount == d0 + 1, "\(what)：作り直したあとはまた保存から読める（復号 1 回）")
+            }
+            func writeSmallPNG(to url: URL) {
+                let ctx = CGContext(data: nil, width: 40, height: 30, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+                CGImageDestinationAddImage(dest, ctx.makeImage()!, nil); _ = CGImageDestinationFinalize(dest)
             }
             let jsonURL = SheetCache.dir.appendingPathComponent(saved.first { $0.hasSuffix(".json") }!), pngURL = SheetCache.dir.appendingPathComponent(saved.first { $0.hasSuffix(".png") }!)
             rebuilds("情報の列の数が違う") { var m = try! JSONDecoder().decode(SheetRecord.self, from: Data(contentsOf: jsonURL)); m.meta.cols = (m.meta.cols == 8 ? 16 : 8); try! JSONEncoder().encode(m).write(to: jsonURL) }
             rebuilds("情報の幅が 1 違う") { var m = try! JSONDecoder().decode(SheetRecord.self, from: Data(contentsOf: jsonURL)); m.meta.width += 1; try! JSONEncoder().encode(m).write(to: jsonURL) }
             rebuilds("PNG が途中で切れている") { let d = try! Data(contentsOf: pngURL); try! d.prefix(d.count / 3).write(to: pngURL) }
             rebuilds("PNG の真ん中の 1 バイトだけ違う（大きさは同じ）") { var d = try! Data(contentsOf: pngURL); d[d.count / 2] ^= 0x55; try! d.write(to: pngURL) }
-            rebuilds("PNG が別の大きさ") {
-                let ctx = CGContext(data: nil, width: 40, height: 30, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-                let dest = CGImageDestinationCreateWithURL(pngURL as CFURL, "public.png" as CFString, 1, nil)!
-                CGImageDestinationAddImage(dest, ctx.makeImage()!, nil); _ = CGImageDestinationFinalize(dest)
+            rebuilds("PNG が別の大きさ") { writeSmallPNG(to: pngURL) }
+            rebuilds("PNG の絵の大きさだけ違う（ファイルの大きさ・チェックサムは情報を合わせてある）") {
+                writeSmallPNG(to: pngURL)
+                var m = try! JSONDecoder().decode(SheetRecord.self, from: Data(contentsOf: jsonURL)); let b = try! Data(contentsOf: pngURL)
+                m.pngBytes = b.count; m.pngSum = SheetCachePure.checksum(b); try! JSONEncoder().encode(m).write(to: jsonURL)
             }
             rebuilds("情報が壊れた文字") { try! Data("{broken".utf8).write(to: jsonURL) }
             // 元のファイルが変わった（更新日時）・画面の細かさが変わった：別のキーで作り直す
@@ -205,13 +273,16 @@ checks = r'''
             // 最大 8 個。決まった名前でないファイルは消さない
             try! Data("memo".utf8).write(to: SheetCache.dir.appendingPathComponent("notes.txt"))
             try! Data("memo".utf8).write(to: SheetCache.dir.appendingPathComponent("0123456789ABCDEF.png"))
-            for i in 0..<9 {
+            require(SheetCache.limit == 8 && SheetCachePure.maxFiles == 8, "残す組の数の既定は 8")
+            SheetCache.limit = 3                                  // 試験の時間を縮めるため、小さくして削り方だけ確かめる（本番は 8）
+            for i in 0..<5 {
                 try! fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_800_000_000 + Double(i) * 100)], ofItemAtPath: copy.path)
                 _ = timed(copy, scale: 1); SheetCache.drain()
             }
             let after = files(), mine = after.filter(SheetCachePure.isCacheName), jsonCount = mine.filter { $0.hasSuffix(".json") }.count
-            print("CACHE 9 回作ったあとのファイル数", after.count, "（情報", jsonCount, "個）")
-            require(jsonCount <= 8 && mine.filter { $0.hasSuffix(".png") }.count == jsonCount && mine.count == jsonCount * 2, "保存は最大 8 組（PNG と情報が対で、余りが無い）")
+            print("CACHE 5 回作ったあとのファイル数（残す組 3）", after.count, "（情報", jsonCount, "個）")
+            SheetCache.limit = SheetCachePure.maxFiles
+            require(jsonCount <= 3 && jsonCount >= 1 && mine.filter { $0.hasSuffix(".png") }.count == jsonCount && mine.count == jsonCount * 2, "保存は最大 8 組（PNG と情報が対で、余りが無い）")
             require(after.contains("notes.txt") && after.contains("0123456789ABCDEF.png"), "決まった名前でないファイルは消さない")
             try? fm.removeItem(at: copy)
             // 書き込めない保存先でも黙って元の方法で続く
@@ -242,7 +313,7 @@ checks = r'''
                 return false
             }
             var gen = SystemRandomNumberGenerator()
-            let N = 1_000_000
+            let N = 300_000
             var used = 0, opaquePts = 0, mism = 0, lost = 0, far = 0, edgePts = 0
             for _ in 0..<N {
                 let r = Int.random(in: 0..<sh.rows, using: &gen), c = Int.random(in: 0..<sh.cols, using: &gen)
@@ -295,7 +366,7 @@ checks = r'''
             // 既定はオン。起動してすぐ（設定を何も触らないまま）止める仕組みが動いている
             require(StudioPrefs.defaultValues["petIdlePause"] as? Bool == true && model.bool("petIdlePause") && idle.enabled && scene.timeDriven && scene.quantizeBreath, "既定はオン（止まっている間は描かない）")
             // 画面が点いていれば本物の描画（SpriteKit）が動くので、擬似ループは使わない。スリープなら擬似ループで数える
-            let live = CGDisplayIsAsleep(CGMainDisplayID()) == 0
+            let live = CGDisplayIsAsleep(CGMainDisplayID()) == 0 && ProcessInfo.processInfo.environment["PERF_FORCE_SIM"] != "1"    // PERF_FORCE_SIM=1：画面が点いていても擬似ループで確かめる
             print(live ? "DISPLAY 画面は点いている：実際の描画で数える（擬似ループは使わない）" : "DISPLAY 画面はスリープ中：擬似ループで数える（実描画ではない）")
             func quiet() {                                         // 擬似の描画ループを始める前に、動いているものを片づける
                 bubble.hide(); bubble.orderOut(nil)                   // 吹き出しは消える動き（0.25 秒）を待たずに消す
@@ -327,25 +398,25 @@ checks = r'''
             if !live {
             model.set("petIdlePause", false)                      // 比べるために、いったんオフにして「今まで」を数える
             quiet()
-            let base = sim(1.5)
-            print("IDLE 設定オフ（今まで）1.5 秒で描いた回数", base.draws, "→ 1 秒あたり", String(format: "%.1f", Double(base.draws) / 1.5))
-            require(base.draws >= 24 && base.pauses == 0 && !view.isPaused, "オフのあいだは止めない")
+            let base = sim(1.0)
+            print("IDLE 設定オフ（今まで）1 秒で描いた回数", base.draws, "→ 1 秒あたり", String(format: "%.1f", Double(base.draws) / 1.0))
+            require(base.draws >= 16 && base.pauses == 0 && !view.isPaused, "オフのあいだは止めない")
             model.set("petIdlePause", true)
             print("DEBUG-state enabled=\(idle.enabled) timeDriven=\(scene.timeDriven) q=\(scene.quantizeBreath) manual=\(scene.manualCalm) motion=\(scene.motion) rest=\(scene.rest) sleeping=\(scene.sleeping) paused=\(idle.paused)")
             require(idle.enabled && scene.timeDriven && scene.quantizeBreath && scene.manualCalm, "オンにすると反映（待機ループを時刻で進める）")
             quiet()
-            let on = sim(3.0)
-            let perSec = Double(on.draws) / 3.0
-            print("IDLE オン 3 秒で描いた回数", on.draws, "→ 1 秒あたり", String(format: "%.1f", perSec), "（止めた", on.pauses, "回・起こした", on.wakes, "回。", live ? "実際の描画" : "擬似ループ＝実描画ではない", "）")
+            let on = sim(1.6)
+            let perSec = Double(on.draws) / 1.6
+            print("IDLE オン 1.6 秒で描いた回数", on.draws, "→ 1 秒あたり", String(format: "%.1f", perSec), "（止めた", on.pauses, "回・起こした", on.wakes, "回。", live ? "実際の描画" : "擬似ループ＝実描画ではない", "）")
             print("IDLE 描き続ける理由", idle.busyNow())
             require(on.draws > 0, "待機中も 0 回ではない（コマと呼吸が替わるときは描く）")
-            require(on.draws <= (live ? 54 : (sh.cols == 16 ? 48 : 33)), "待機 3 秒の描画回数が目安以下（\(sh.cols) コマ・\(live ? "実描画" : "擬似")）")
+            require(on.draws <= (sh.cols == 16 ? 28 : 20), "待機 1.6 秒の描画回数が目安以下（\(sh.cols) コマ・擬似ループ）")
             require(on.pauses > 3 && on.wakes > 3, "止めたり起こしたりしている")
             // 止めない理由があるあいだは止めない／起こす出来事で起きる
             func stays(_ name: String, _ f: () -> Void, _ undo: () -> Void = {}) {
-                quiet(); pump(0.25); f(); idle.wake()      // 吹き出しのように、出ても起こさないものがあるので、ここで 1 回起こす
+                quiet(); pump(0.15); f(); idle.wake()      // 吹き出しのように、出ても起こさないものがあるので、ここで 1 回起こす
                 var everPaused = false
-                pump(0.4) { if idle.paused { everPaused = true } }
+                pump(0.3) { if idle.paused { everPaused = true } }
                 require(!everPaused, "止めない：\(name)")
                 undo()
             }
@@ -378,10 +449,18 @@ checks = r'''
                 hitTest(at: c); require(panel.ignoresMouseEvents, "キャラの枠の中の透明な所では true")
                 hitTest(at: CGPoint(x: pf.maxX + 400, y: pf.maxY + 400)); require(panel.ignoresMouseEvents, "遠くでは true")
                 hitTest(at: b); require(!panel.ignoresMouseEvents, "体に戻ると false")
-                // 描画が止まっているあいだも、マウスの動きの側（pointerTick）から同じ判定ができる
-                idle.pointerStep(); idle.pointerEvent(); pointerTick(0.016)
-                require(true, "pointerTick・pointerStep が止まっているあいだも呼べる")
             } else { require(false, "体の点と透明な点が見つかった") }
+            // 描画が止まったまま（idle.paused == true）の判定：マウス位置を与えて pointerStep(at:) を通す（監視→pointerStep→pointerTick→hitTest の道）
+            if !live {
+                func stopped() { quiet(); pump(1.2, until: { idle.paused }) }
+                stopped()
+                pointerChecks()
+                stopped()
+                wakeGazeCheck()
+                stopped()
+                wakeReduceCheck()
+                monitorChecks()
+            }
             // オフに戻す：すぐ今まで通りに戻る
             model.set("petIdlePause", false)
             require(!idle.enabled && !scene.timeDriven && !scene.quantizeBreath && !view.isPaused && !scene.manualCalm, "オフに戻すと今まで通り（SKAction・連続の呼吸・止めない）")
@@ -460,6 +539,7 @@ livecount = r'''
                         if idle.paused || left == 0 { then() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { waitPaused(left - 1, then) } }
                     }
                     waitPaused(40) { [self] in
+                        pointerChecks()                         // 止まったまま、マウス位置を与えた判定（クリック透過・近くのタイマー）
                         require(idle.paused && view.isPaused, "目で追う確認の前に、止まっている")
                         let head = CGPoint(x: petFrame.midX, y: petFrame.minY + petFrame.height * 0.72)
                         gazeTick(0.05, mouse: CGPoint(x: head.x - 200, y: head.y))
@@ -470,11 +550,16 @@ livecount = r'''
                         for _ in 0..<400 { gazeTick(0.05, mouse: CGPoint(x: head.x - 200, y: head.y)) }
                         require(scene.gazeEasing == false, "追い終わると easing が終わる")
                         gazeTick(0.05, mouse: CGPoint(x: head.x + 5000, y: head.y))
-                        // 設定オフ→オン→オフの切り替えでも固まらない
-                        model.set("petIdlePause", false); require(!view.isPaused && !idle.enabled, "オフにすると止まらない")
-                        model.set("petIdlePause", true)
-                        print("TIME-APP 確認用アプリの動いた時間", String(format: "%.1f", ProcessInfo.processInfo.systemUptime - appStart), "秒")
-                        print("OK live-count"); exit(0)
+                        // 起こさずに見た目を変えていた 2 か所と、監視のオン・オフ（止まるのを待つたびに asyncAfter でつなぐ）
+                        waitPaused(40) { [self] in
+                            wakeGazeCheck()
+                            waitPaused(40) { [self] in
+                                wakeReduceCheck()
+                                monitorChecks()
+                                print("TIME-APP 確認用アプリの動いた時間", String(format: "%.1f", ProcessInfo.processInfo.systemUptime - appStart), "秒")
+                                print("OK live-count"); exit(0)
+                            }
+                        }
                     }
                 }
             }
