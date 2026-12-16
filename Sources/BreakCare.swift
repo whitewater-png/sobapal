@@ -1,6 +1,5 @@
 // 案 14 休憩の声かけを選べるように：間隔（30〜120 分・15 分刻み）・目の休憩（20 分ごと）・今日はもう言わない
 import AppKit
-import SwiftUI
 
 // PURE-BEGIN 純粋な部分（間隔・目の休憩・今日は言わない）
 enum BreakLogic {
@@ -61,21 +60,5 @@ extension App {
         let v = BreakLogic.toggled(stored: defaults.string(forKey: Self.breakMutedKey), now: Date())
         defaults.set(v, forKey: Self.breakMutedKey)
         speak(v.isEmpty ? line("break_unmute_ok", "休憩の声かけを戻しました。") : line("break_mute_ok", "わかりました。今日はもう休憩を言いません。"))
-    }
-}
-
-/// 設定画面「見守り・時間」のカード
-struct BreakCareCard: View {
-    @ObservedObject var m: StudioModel
-    var body: some View {
-        Card("休憩の声かけ", footer: "続けて作業した時間がこれを超えるたびに、1 回だけ声をかけます。邪魔しないモード中は言いません。メニューから「今日はもう言わない」も選べます。") {
-            Row(title: "休憩をすすめる間隔", detail: nil) {
-                HStack(spacing: 6) {
-                    Text("\(BreakLogic.interval(m.int("breakMinutes"))) 分").font(.system(size: 12).monospacedDigit()).foregroundColor(.secondary)
-                    Stepper("", value: m.binding("breakMinutes", m.int), in: BreakLogic.range, step: BreakLogic.step).labelsHidden()
-                }
-            }
-            KeyToggleRow(m: m, key: "eyeBreak", title: "目の休憩", detail: "20 分ごとに「20 秒だけ、遠くを見ませんか」と言います", last: true)
-        }
     }
 }
