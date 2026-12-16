@@ -210,12 +210,21 @@ final class EffectsBox: NSObject {
         timer = app?.every(5) { [weak self] in self?.tick5() }      // 5 秒おきの見直し（マーク・音楽・季節）。許容のずれつき
         NotificationCenter.default.addObserver(self, selector: #selector(prefsChanged), name: Notification.Name("DeskpetPreferences"), object: nil)
     }
-    @objc private func prefsChanged() { refreshMarks(); app?.season.refresh() }
+    @objc private func prefsChanged() { refreshMarks(); app?.season.refresh(); app?.music.poll() }
     private func tick5() {
         refreshMarks()
         app?.season.refresh()
         app?.season.tickPetals()
+        app?.music.poll()
     }
+
+    // MARK: 体の傾き（揺れ＝音楽の案 25 と、照れの小さな揺れ＝案 30 が同じ pet.zRotation を使うので、足して当てる）
+    private var swayRot: CGFloat = 0, shakeRot: CGFloat = 0
+    func setSway(_ a: CGFloat) { swayRot = a; applyRotation() }
+    func setShake(_ a: CGFloat) { shakeRot = a; applyRotation() }
+    private func applyRotation() { app?.scene?.pet.zRotation = swayRot + shakeRot }
+    /// 確認用：いまの傾き（揺れ + 揺すり）
+    var rotation: CGFloat { swayRot + shakeRot }
 
     // MARK: 案 21 なでるとハート
     /// なでたとき（Companion.stroke から。n は 20 秒のうちの何回目か）

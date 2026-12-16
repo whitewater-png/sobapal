@@ -561,6 +561,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // LANE-PROPS: fx
     lazy var fx = EffectsBox(app: self)            // Effects.swift  案 21・22・26 ハート・マーク・紙吹雪（飾りの層）
     lazy var season = SeasonBox(app: self)         // Season.swift   案 27 季節の小物（サンタ帽・しめ飾り・桜）
+    lazy var music = MusicBox(app: self)           // Music.swift    案 25 音楽が鳴ると揺れる
     //
     // LANE-PROPS: touch
     //

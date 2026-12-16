@@ -131,5 +131,42 @@ check("27 帽子の底の高さ：窓の上を超えるなら下げて収める"
 check("27 帽子の底の高さ：下へ行き過ぎない（0 未満にしない）", SeasonLogic.hatBase(headY: 5, hatH: 200, height: 150, margin: 2, sink: 7, maxLower: 8) == 0)
 check("27 帽子の底の高さ：下げるのは maxLower まで（顔にかぶせない。窓の上が少し切れるほうを選ぶ）", SeasonLogic.hatBase(headY: 145, hatH: 22, height: 150, margin: 2, sink: 7, maxLower: 8) == 130)
 
+// ===== 案 25 音楽が鳴ると揺れる（いつ始め・止め・休むか）=====
+var ms = MusicLogic.State()
+func mstep(_ running: Bool, _ t: Double, blocked: Bool = false) -> MusicLogic.Action { MusicLogic.step(&ms, running: running, blocked: blocked, now: t) }
+check("25 鳴り始めてすぐは何もしない（0 秒・29.9 秒）", mstep(true, 0) == .none && mstep(true, 29.9) == .none)
+check("25 30 秒続いたら揺れ始める", mstep(true, 30) == .start && ms.swayStart == 30)
+check("25 揺れている間は何も起こさない", mstep(true, 60) == .none && mstep(true, 120) == .none)
+check("25 3 分（180 秒）で止める", mstep(true, 209.9) == .none && mstep(true, 210) == .stop && ms.swayStart == nil)
+check("25 止めたあと 30 分は始めない（鳴り続けていても）", mstep(true, 211) == .none && mstep(true, 210 + 1799) == .none)
+check("25 30 分たつと（鳴り続けていれば）また揺れる", mstep(true, 210 + 1800) == .start)
+ms = MusicLogic.State()
+_ = mstep(true, 0); _ = mstep(true, 30)
+check("25 音が止まったら揺れを止める", mstep(false, 50) == .stop && ms.since == nil && ms.swayStart == nil)
+check("25 音が止まっただけでは休みにしない（すぐ鳴らし直せば 30 秒後にまた揺れる）", mstep(true, 60) == .none && mstep(true, 90) == .start)
+ms = MusicLogic.State()
+_ = mstep(true, 0)
+check("25 揺れてはいけない場面（blocked）では始めない", mstep(true, 40, blocked: true) == .none)
+check("25 場面が終われば、鳴り続けているぶんで始める", mstep(true, 45) == .start)
+check("25 揺れている最中に blocked になったら止める", mstep(true, 50, blocked: true) == .stop)
+check("25 blocked が終わったら続きから（5 秒揺れたぶんは数える）", mstep(true, 60) == .start && ms.used == 5)
+check("25 使った時間を足して 3 分で止める（5 + 175）", mstep(true, 60 + 174) == .none && mstep(true, 60 + 175) == .stop)
+ms = MusicLogic.State()
+_ = mstep(true, 0); _ = mstep(true, 30); _ = mstep(true, 210)         // 休みに入る
+check("25 休みの間に音が止まって鳴り直しても、休みは続く", mstep(false, 300) == .none && mstep(true, 310) == .none && mstep(true, 400) == .none)
+ms = MusicLogic.State()
+_ = mstep(true, 1000)
+check("25 時計が戻ったら数え直す（始まりより前の時刻）", mstep(true, 900) == .none && ms.since == 900)
+ms = MusicLogic.State()
+check("25 短くした限度でも同じ動き（試験用：1 秒で始め・2 秒で止め・3 秒休む）",
+      MusicLogic.step(&ms, running: true, blocked: false, now: 0, startAfter: 1, maxRun: 2, rest: 3) == .none
+      && MusicLogic.step(&ms, running: true, blocked: false, now: 1, startAfter: 1, maxRun: 2, rest: 3) == .start
+      && MusicLogic.step(&ms, running: true, blocked: false, now: 3, startAfter: 1, maxRun: 2, rest: 3) == .stop
+      && MusicLogic.step(&ms, running: true, blocked: false, now: 5.9, startAfter: 1, maxRun: 2, rest: 3) == .none
+      && MusicLogic.step(&ms, running: true, blocked: false, now: 6, startAfter: 1, maxRun: 2, rest: 3) == .start)
+check("25 既定は 30 秒・3 分・30 分・1 秒に 2 拍", MusicLogic.startAfter == 30 && MusicLogic.maxRun == 180 && MusicLogic.rest == 1800 && MusicLogic.beatsPerSecond == 2)
+check("25 揺れの角度は ±上限・1 周は 1 秒（2 拍）", abs(MusicLogic.angle(t: 0.25, amp: 0.05) - 0.05) < 1e-12 && abs(MusicLogic.angle(t: 0.75, amp: 0.05) + 0.05) < 1e-12 && abs(MusicLogic.angle(t: 1.0, amp: 0.05)) < 1e-12)
+check("25 次の ♪ までは 2.5〜4.5 秒", MusicLogic.noteGap(unit: 0) == 2.5 && MusicLogic.noteGap(unit: 1) == 4.5 && MusicLogic.noteGap(unit: .nan) == 2.5)
+
 print("ok=\(ok) ng=\(ng)")
 exit(ng == 0 ? 0 : 1)
