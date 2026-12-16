@@ -15,7 +15,7 @@ final class BondBox: NSObject {
         var d = load()
         _ = BondLogic.award(&d, .daily, today: today)
         BondStore.save(d, defaults)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.celebrate() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.celebrateWhenFree() }
     }
 
     /// なでた・AI と話せた・ポモドーロをやり切った（Companion / Chat / Stats から 1 行で呼ばれる）
@@ -30,7 +30,15 @@ final class BondBox: NSObject {
     /// 1 分おき（Stats の tick から）：日付が変わっていたら +1、記念日・誕生日を見る
     func tick() {
         add(.daily)
-        celebrate()
+        celebrateWhenFree()
+    }
+
+    /// 吹き出しが出ている間は、記念日・誕生日を次の tick（1 分後）に回す。起動直後の朝のひとこと（14 秒）などを上書きして、読めないまま消さないため（S3）。
+    /// 言った印は付けないので、その日のうちに言い直す
+    @discardableResult
+    func celebrateWhenFree() -> Bool {
+        if app?.bubble.showing == true { return false }
+        return celebrate()
     }
 
     /// 跳ねてよい場面か（ドラッグ中・「じっとしている」・視差効果を減らす・省エネ中は跳ねず、言葉だけ）
@@ -40,10 +48,13 @@ final class BondBox: NSObject {
     }
 
     private var levelUpPending = false
+    /// 反応の吹き出しが消えるのを待つ上限（秒）。確認用に短くできる（F5：出しっぱなしの吹き出しでも、上限で言う）
+    var levelUpMaxWait = 40.0
 
     /// 段階が上がった。なでた・話した・ポモドーロの反応（吹き出しと動き）の直後に呼ばれるので、
-    /// すぐ言うと反応に上書きされて見えない。反応の吹き出しと動きが終わるまで待ってから、跳ねて言う（最大 40 秒。それでも出ていたら言葉だけ）
-    private func levelUp() {
+    /// すぐ言うと反応に上書きされて見えない。反応の吹き出しと動きが終わるまで待ってから、跳ねて言う（最大 levelUpMaxWait 秒。それでも出ていたら言葉だけ）。
+    /// 待っている間にもう一度来ても、予約は 1 つ（同じ文を 2 回言わない）
+    func levelUp() {
         guard !levelUpPending else { return }
         levelUpPending = true
         waitThenLevelUp(since: Date())
@@ -54,7 +65,7 @@ final class BondBox: NSObject {
             guard let self, let app = self.app, app.scene != nil else { self?.levelUpPending = false; return }
             let waited = Date().timeIntervalSince(since)
             let reacting = app.bubble.showing || app.bubble.locked            // 反応の吹き出しが出ている間（動きは吹き出しより先に終わる）
-            if reacting && waited < 40 { self.waitThenLevelUp(since: since); return }
+            if reacting && waited < self.levelUpMaxWait { self.waitThenLevelUp(since: since); return }
             self.levelUpPending = false
             if !reacting && self.mayJump { app.scene.play(.jumping, loops: 2) }
             app.speak(app.line("bond_up", "もっとなかよくなれた気がします。"), hold: 7)

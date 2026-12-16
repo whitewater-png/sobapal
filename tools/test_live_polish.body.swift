@@ -9,8 +9,42 @@
             quiet.zoomRunning = { false }
             func state() -> String { "holding=\(quiet.holding) reason=\(quiet.reason ?? "-") pending=\(quiet.pendingCount) bubble=\(bubble.showing)" }
 
-            // ===== S1 休憩の声かけ（案 14）：邪魔しないモード中は預かり、終わったあとに 1 回だけ出す =====
             step(1.0) { [self] in bubble.hide() }                                   // 起動のあいさつの吹き出しを消す
+
+            // ===== S3 吹き出しが出ている間は、記念日を次の tick に回す（朝のひとことを上書きして消さない） =====
+            step(0.2) { [self] in
+                var e = BondStore.load(defaults); e.first = BondLogic.dayKey(Calendar.current.date(byAdding: .day, value: -6, to: Date())!); BondStore.save(e, defaults)    // 7 日目
+                speak("朝のひとこと（試験）", hold: 14)
+                require(bubble.showing && bubble.bubble.full == "朝のひとこと（試験）", "S3: （前提）朝のひとこと相当の吹き出しが出ている")
+                require(!bond.celebrateWhenFree(), "S3: 吹き出しが出ている間は、記念日を言わない（次の tick へ）")
+                require(!BondStore.load(defaults).said.contains("d7") && bubble.bubble.full == "朝のひとこと（試験）", "S3: 言った印は付けず、吹き出しも上書きしない")
+                bubble.hide()
+                require(bond.celebrateWhenFree() && BondStore.load(defaults).said.contains("d7"), "S3: 吹き出しが消えたあとの次の tick で、その日のうちに言う")
+                bubble.hide()
+            }
+
+            // ===== F5 段階アップの待ち上限と二重予約 =====
+            var u0 = 0
+            step(0.3) { [self] in
+                bond.levelUpMaxWait = 3
+                speak("出しっぱなしの吹き出し（試験）", hold: 30, lock: true)                    // 上書き禁止の吹き出し＝消えるまで待っていたら永久に言えない
+                require(bubble.locked, "F5: （前提）上書き禁止の吹き出しが 30 秒出ている")
+                u0 = inbox.unread
+                bond.levelUp()
+            }
+            step(1.5) { [self] in require(inbox.unread == u0, "F5: 上限（3 秒）の前はまだ言わない（待っている）") }
+            stepWait(6, { [self] in inbox.unread > u0 }) { [self] ok in
+                require(ok && inbox.unread == u0 + 1, "F5: 吹き出しが出しっぱなしでも、待ちの上限（3 秒）で言う（受信箱に残る。吹き出しは上書き禁止のまま）")
+                bubble.hide(); bond.levelUpMaxWait = 40
+                u0 = inbox.unread
+                bond.levelUp(); bond.levelUp(); bond.levelUp()                                   // 待っている間に何度来ても、予約は 1 つ
+            }
+            step(2.8) { [self] in
+                require(inbox.unread == u0 + 1, "F5: 3 回続けて段階アップが来ても、言うのは 1 回だけ（\(inbox.unread - u0) 回）")
+                bubble.hide()
+            }
+
+            // ===== S1 休憩の声かけ（案 14）：邪魔しないモード中は預かり、終わったあとに 1 回だけ出す =====
             step(0.3) { [self] in
                 require(breakMinutes == 60 && !eyeBreakOn && !breakMutedToday, "S1: 既定は 60 分・目の休憩オフ・今日は言わない、ではない")
                 require(!quiet.holding && quiet.pendingCount == 0 && !bubble.showing, "S1: はじめは邪魔しないモードではなく、預かりも吹き出しも無い")
