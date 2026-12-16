@@ -27,12 +27,21 @@ s = s[:start] + '''        defaults.set(true, forKey:"deskpetWelcomed")
         // Timer で動かす（main キューのブロックの中で RunLoop を回すと、別の main キューのブロックが動かないため）
         Timer.scheduledTimer(withTimeInterval:0.6, repeats:false) { [self] _ in
             func require(_ ok:Bool, _ name:String) { if !ok { print("FAIL",name); exit(1) }; print("OK",name) }
-            var queue: [(Double, () -> Void)] = []
-            func step(_ delay:Double, _ f: @escaping () -> Void) { queue.append((delay, f)) }
+            typealias Job = (@escaping () -> Void) -> Void
+            var queue: [(Double, Job)] = []
+            func step(_ delay:Double, _ f: @escaping () -> Void) { queue.append((delay, { done in f(); done() })) }
+            /// cond が true になるまで 0.05 秒おきに見て（最大 maxSec 秒）、f(間に合ったか) を呼ぶ。機器が忙しくてタイマーが遅れても、期限までは待つ（R3）
+            func stepWait(_ maxSec:Double, _ cond: @escaping () -> Bool, _ f: @escaping (Bool) -> Void) {
+                queue.append((0, { done in
+                    let end = Date().addingTimeInterval(maxSec)
+                    func poll() { if cond() || Date() >= end { f(cond()); done() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { poll() } } }
+                    poll()
+                }))
+            }
             func runQueue() {
                 guard !queue.isEmpty else { return }
                 let (d, f) = queue.removeFirst()
-                DispatchQueue.main.asyncAfter(deadline: .now() + d) { f(); runQueue() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + d) { f { runQueue() } }
             }
 ''' + body + '''
             runQueue()

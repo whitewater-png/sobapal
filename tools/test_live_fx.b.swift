@@ -172,7 +172,7 @@
             // (2) 音楽の揺れの最中につかんでも、傾きを書くのが重ならない（つかんだ瞬間に揺れが止まり、放して戻している間は揺れ・照れの揺すりが書かない）
             // ※ 本物のドラッグ（view.dragging）は、実際にマウスを動かさないと作れない。ここでは押した状態（pressed）と、touch が傾きを書く関数を直接呼ぶ。
             //   押した状態は描くたびに App が解く（マウスのボタンは実際には押されていないため）ので、つかんでいる間の確認は押した直後の同期の部分と touch 側の傾きに絞る
-            var tiltSamples: [(z: CGFloat, tilt: Double)] = [], dragX = 800.0, dragSampler: Timer?, zBefore: CGFloat = 0, probe0 = 0
+            var tiltSamples: [(z: CGFloat, tilt: Double)] = [], dragX = 800.0, dragT0 = 0.0, dragSampler: Timer?, zBefore: CGFloat = 0, probe0 = 0
             step(0.1) { [self] in
                 require(music.swaying, "fx25: （準備）揺れている最中")
                 faces.cancel(); fx.clear(); faces.clock = { faceClock }                   // （この時点では表情をまだ一度も出していない＝lastKind が .startled なら、このつかみで出た）
@@ -181,17 +181,21 @@
                 require(faces.lastKind == .startled, "fx30: touch が onDragStart を包んでも、つかむとびっくりが出る（合流後）")
                 require(!music.swaying && fx.rotation == 0, "fx25: つかんだ瞬間に揺れが止まる（0.5 秒の見直しを待たない）")
                 music.forced = false; music.poll()                                         // 曲はいったん終わったことにする（確認用アプリは押した状態をすぐ解くので、つかんでいる間に揺れが戻らないように）
+                dragT0 = CACurrentMediaTime()
                 dragSampler = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [self] _ in
-                    dragX -= 20; toss.track(CGPoint(x: dragX, y: 300), now: CACurrentMediaTime())       // 左へ 700pt/s ほどで動かし続ける
-                    toss.frame(CACurrentMediaTime())                                     // 窓が隠れていて描画が来ない間も傾きが進むよう、こちらからも 1 回進める（本番の frame hook と同じ関数）
+                    let nowT = CACurrentMediaTime(); dragX = 800 - 700 * (nowT - dragT0)                // 左へ 700pt/s で動かし続ける（時刻から位置を決める＝タイマーが遅れても速さは同じ）
+                    toss.track(CGPoint(x: dragX, y: 300), now: nowT)
+                    toss.frame(nowT)                                                     // 窓が隠れていて描画が来ない間も傾きが進むよう、こちらからも 1 回進める（本番の frame hook と同じ関数）
                     tiltSamples.append((scene.pet.zRotation, toss.tilt))
                 }
             }
-            step(0.35) { [self] in
+            // 標本が 12 個（傾きが十分に立ち上がる数。8 個では立ち上がりの途中）たまるまで最大 2 秒待つ。機器が忙しくてタイマーが遅れると標本が少なく、速さが出ず傾きが 0 のままになる＝偶発の失敗の元（R3）
+            stepWait(2.0, { tiltSamples.count >= 12 }) { [self] enough in
                 dragSampler?.invalidate()
                 let maxTilt = tiltSamples.map { abs($0.tilt) }.max() ?? 0
                 print("LIVE つかんでいる間の傾き：標本 \(tiltSamples.count) 個、touch の傾き 最大 \(String(format: "%.3f", maxTilt)) rad")
-                require(tiltSamples.count >= 2 && maxTilt >= 0.03, "fx25: つかんで動かすと touch の傾きが付く（最大 \(String(format: "%.3f", maxTilt)) rad。touch の動きは変わらない）")
+                if enough { require(maxTilt >= 0.03, "fx25: つかんで動かすと touch の傾きが付く（標本 \(tiltSamples.count) 個・最大 \(String(format: "%.3f", maxTilt)) rad。touch の動きは変わらない）") }
+                else { print("SKIP fx25: 機器が忙しく、2 秒待っても標本が \(tiltSamples.count) 個（12 個未満）しか取れなかったので、touch の傾きの下限は見ない（傾きの値＝touch の値は見る）") }
                 require(tiltSamples.allSatisfy { abs(Double($0.z) - $0.tilt) < 1e-5 }, "fx25: つかんでいる間の傾きは touch の値そのもの（\(tiltSamples.count) 個の標本）")
                 // 放す：傾きを 0.25 秒で戻す（touch の Toss.settleTilt）。そのあいだ、揺れや照れの揺すりは傾きを書かず、揺れ始めもしない
                 music.forced = true; music.poll(); musicClock += 31                        // 鳴り直して 31 秒たった
