@@ -122,9 +122,107 @@ var fs4 = FreeSpaceGuard(startFree: nil)
 check("空き: 開始時に取れなくても、あとで切れば言う", fs4.feed(free: 1_000_000_000))
 check("空き: しきい値は 5 GB", FreeSpaceGuard.threshold == 5_000_000_000)
 
+// ===== 案 10 ネットの切断と復帰 =====
+var ns = NetPure.State()
+func nStep(_ connected: Bool, _ now: Double, muted: Bool = false) -> NetPure.Event { NetPure.step(&ns, connected: connected, now: now, muted: muted) }
+check("ネット: つながっている間は何もしない", nStep(true, 0) == .none && nStep(true, 100) == .none)
+check("ネット: 切れて 10 秒未満は言わない", nStep(false, 200) == .none && nStep(false, 209.9) == .none)
+check("ネット: 10 秒以上切れたら「切れた」", nStep(false, 210) == .down)
+check("ネット: 切れたと言った後は繰り返さない", nStep(false, 230) == .none && nStep(false, 600) == .none)
+check("ネット: 戻ったら「つながりました」", nStep(true, 650) == .up)
+check("ネット: 戻った後は何もしない", nStep(true, 700) == .none)
+ns = NetPure.State()
+check("ネット: 5 秒だけ切れたら言わない・戻っても言わない", nStep(false, 0) == .none && nStep(false, 5) == .none && nStep(true, 5.5) == .none && nStep(true, 20) == .none)
+check("ネット: 切れたと言っていないときは、戻っても言わない", ns.announcedDown == false)
+ns = NetPure.State()
+_ = nStep(false, 0)
+check("ネット: 邪魔しないモード中に 10 秒たったら、言わずに捨てる", nStep(false, 11, muted: true) == .none && ns.dropped)
+check("ネット: 捨てた後は、邪魔しないモードが終わっても（まだ切れていても）言わない", nStep(false, 60) == .none && nStep(false, 300) == .none)
+check("ネット: 捨てた切断が戻っても言わない", nStep(true, 400) == .none)
+check("ネット: 次の切断はまた普通に言う", nStep(false, 500) == .none && nStep(false, 511) == .down)
+check("ネット: 言った後、邪魔しないモード中に戻っても言わない（預けない）", nStep(true, 600, muted: true) == .none && ns.announcedDown == false)
+// スリープ復帰
+ns = NetPure.State()
+_ = nStep(false, 90)                                  // 眠る前に切れた
+NetPure.woke(&ns, now: 100)
+check("ネット復帰: 復帰直後は、切れた時刻を数え直す", ns.downSince == 100 && ns.wakeUntil == 130)
+check("ネット復帰: 復帰後 30 秒は言わない", nStep(false, 112) == .none && nStep(false, 129.9) == .none)
+check("ネット復帰: 30 秒たってもまだ切れていれば言う", nStep(false, 130) == .down)
+ns = NetPure.State()
+_ = nStep(false, 0); _ = nStep(false, 10)             // 眠る前に「切れた」と言った
+NetPure.woke(&ns, now: 1000)
+check("ネット復帰: 復帰直後に戻っても「つながりました」は言わない", nStep(true, 1010) == .none && ns.announcedDown == false)
+ns = NetPure.State()
+NetPure.woke(&ns, now: 50)
+check("ネット復帰: 復帰後 30 秒以内の短い切断は言わない", nStep(true, 51) == .none && nStep(false, 52) == .none && nStep(false, 70) == .none && ns.announcedDown == false)
+check("ネット復帰: 復帰後 30 秒を過ぎて 10 秒切れたら言う", nStep(true, 71) == .none && nStep(false, 100) == .none && nStep(false, 110) == .down)
+ns = NetPure.State()
+check("ネット: 見直す時刻（つながっていれば無し）", NetPure.nextCheck(ns, now: 0) == nil)
+_ = nStep(false, 100)
+check("ネット: 見直す時刻（切れてから 10 秒後）", abs((NetPure.nextCheck(ns, now: 103) ?? -1) - 7) < 0.001)
+NetPure.woke(&ns, now: 104)
+check("ネット: 見直す時刻（復帰の 30 秒後に延びる）", abs((NetPure.nextCheck(ns, now: 105) ?? -1) - 29) < 0.001)
+_ = nStep(false, 140)
+check("ネット: 言った後・捨てた後は見直さない", NetPure.nextCheck(ns, now: 141) == nil)
+
+// ===== 案 29 充電器に反応 =====
+var cs = ChargerPure.State()
+func cStep(_ plugged: Bool, _ now: Double, day: String = "20261216", muted: Bool = false) -> ChargerPure.Event {
+    ChargerPure.step(&cs, plugged: plugged, now: now, day: day, muted: muted)
+}
+check("充電: 最初は基準を覚えるだけ", cStep(false, 0) == .none && cs.plugged == false)
+check("充電: 変わらなければ何もしない", cStep(false, 5) == .none)
+check("充電: つないだら ありがとう", cStep(true, 10) == .plugged)
+check("充電: 30 秒以内に抜いたら無視", cStep(false, 25) == .none)
+check("充電: その直後につないでも無視（30 秒以内）", cStep(true, 40) == .none)
+check("充電: 30 秒以上たって抜いたら いってらっしゃい", cStep(false, 100) == .unplugged)
+check("充電: ちょうど 30 秒で通る", cStep(true, 130) == .plugged)
+cs = ChargerPure.State(); _ = cStep(false, 0)
+var heard = 0
+for i in 1...20 { if cStep(i % 2 == 1, Double(i) * 60) != .none { heard += 1 } }
+check("充電: 1 日 6 回まで（20 回抜き差しして 6 回）", heard == 6)
+check("充電: 日が変わると数え直す", cStep(true, 5000, day: "20261217") == .plugged)
+cs = ChargerPure.State(); _ = cStep(false, 0)
+check("充電: 邪魔しないモード中は言わない（数えない）", cStep(true, 100, muted: true) == .none && cs.count == 0)
+check("充電: 言わなくても状態は覚える（次の抜き差しは普通に出る）", cs.plugged == true && cStep(false, 200) == .unplugged)
+cs = ChargerPure.State(); _ = cStep(false, 0)
+_ = cStep(true, 100, muted: true)
+check("充電: 言わなかった変化でも 30 秒の間引きは数える", cStep(false, 110) == .none)
+var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+check("充電: 日付のキー", ChargerPure.dayKey(Date(timeIntervalSince1970: 1_797_346_800), calendar: cal) == "20261216")
+
+// ===== 案 12 ダウンロードが終わったら知らせる =====
+typealias Snap = DownloadPure.Snapshot
+func snap(_ names: [String], _ sizes: [String: Int64] = [:]) -> Snap { Snap(names: Set(names), sizes: sizes) }
+check("DL: 途中ファイルの拡張子", ["a.crdownload", "a.part", "a.partial", "a.download", "a.opdownload", "A.CRDOWNLOAD"].allSatisfy { DownloadPure.partialExt($0) != nil })
+check("DL: 途中でないファイル", ["a.zip", "crdownload", "a.crdownloads", "a.parted"].allSatisfy { DownloadPure.partialExt($0) == nil })
+check("DL: 本体の名前", DownloadPure.finalName("movie.zip.crdownload") == "movie.zip" && DownloadPure.finalName(".crdownload") == nil)
+check("DL: Chrome（.crdownload が消えて本体ができた）", DownloadPure.completed(before: snap(["a.zip.crdownload", "x.txt"]), after: snap(["a.zip", "x.txt"])) == ["a.zip"])
+check("DL: Firefox（.part）", DownloadPure.completed(before: snap(["a.zip.part"]), after: snap(["a.zip"])) == ["a.zip"])
+check("DL: Safari（.download フォルダ）", DownloadPure.completed(before: snap(["a.zip.download"]), after: snap(["a.zip"])) == ["a.zip"])
+check("DL: Opera（.opdownload）・.partial", DownloadPure.completed(before: snap(["a.mp4.opdownload", "b.mp4.partial"]), after: snap(["a.mp4", "b.mp4"])) == ["a.mp4", "b.mp4"])
+check("DL: 大文字の拡張子", DownloadPure.completed(before: snap(["A.ZIP.CRDOWNLOAD"]), after: snap(["A.ZIP"])) == ["A.ZIP"])
+check("DL: まだ途中なら言わない", DownloadPure.completed(before: snap(["a.zip.crdownload"]), after: snap(["a.zip.crdownload"])) == [])
+check("DL: 取り消し（途中ファイルだけ消えた）は言わない", DownloadPure.completed(before: snap(["a.zip.crdownload"]), after: snap([])) == [])
+check("DL: 途中ファイルが無かった新しいファイルは言わない", DownloadPure.completed(before: snap(["x.txt"]), after: snap(["x.txt", "new.zip"])) == [])
+check("DL: Chrome の Unconfirmed（名前が変わる）は本体を見つけられないので言わない", DownloadPure.completed(before: snap(["Unconfirmed 123.crdownload"]), after: snap(["real.zip"])) == [])
+check("DL: 変化がなければ空", DownloadPure.completed(before: snap(["a", "b.part"]), after: snap(["a", "b.part"])) == [])
+check("DL: 隠しファイルは対象外", DownloadPure.completed(before: snap([".a.crdownload"]), after: snap([".a"])) == [])
+check("DL: Firefox の空の仮ファイルが先にある（取り消しは大きさが同じ）", DownloadPure.completed(before: snap(["a.zip", "a.zip.part"], ["a.zip": 0]), after: snap(["a.zip"], ["a.zip": 0])) == [])
+check("DL: Firefox の空の仮ファイルが先にある（完了は大きさが変わる）", DownloadPure.completed(before: snap(["a.zip", "a.zip.part"], ["a.zip": 0]), after: snap(["a.zip"], ["a.zip": 5000])) == ["a.zip"])
+check("DL: 大きさを調べる名前は、途中ファイルとその本体だけ", Set(DownloadPure.interesting(names: ["a.zip", "a.zip.part", "b.txt", "c.mp4", "d.crdownload"], previousPartials: ["c.mp4.crdownload"])) == ["a.zip", "a.zip.part", "c.mp4", "d.crdownload"])
+check("DL: 知らせの文（1 件）", DownloadPure.message(["a.zip"]) == "ダウンロードが終わりました：a.zip")
+check("DL: 名前は 30 文字まで", DownloadPure.message([String(repeating: "あ", count: 50) + ".zip"]) == "ダウンロードが終わりました：" + String(repeating: "あ", count: 30))
+check("DL: 知らせの文（複数）", DownloadPure.message(["a.zip", "b.zip", "c.zip"]) == "ダウンロードが終わりました：a.zip ほか 2 件")
+check("DL: 空なら知らせない", DownloadPure.message([]) == nil)
+check("DL: 名前の制御文字・改行は除く", DownloadPure.message(["a\nb.zip"]) == "ダウンロードが終わりました：ab.zip")
+
 // ===== 設定キーの既定値（Studio の正本と一致） =====
 func bool(_ k: String) -> Bool? { StudioPrefs.defaultValues[k] as? Bool }
 check("既定: quietCall は true", bool("quietCall") == true)
 check("既定: awakeWhileWatching は true", bool("awakeWhileWatching") == true)
+check("既定: netNotice は true", bool("netNotice") == true)
+check("既定: chargerNotice は true", bool("chargerNotice") == true)
+check("既定: downloadNotice は false（既定オフ）", bool("downloadNotice") == false)
 
 print("ok=\(ok) ng=\(ng)"); exit(ng == 0 ? 0 : 1)

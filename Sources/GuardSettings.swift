@@ -8,7 +8,13 @@ struct GuardCard: View {
             KeyToggleRow(m: m, key: "quietCall", title: "通話中は静かにする",
                          detail: "マイクやカメラが使われているあいだは黙って、あとでまとめてお知らせします。音や映像は見ません")
             KeyToggleRow(m: m, key: "awakeWhileWatching", title: "見張り中は Mac を眠らせない",
-                         detail: "頼んだ見張りのあいだだけスリープを止めます（3 時間まで。電池が少ないときはやめます）。画面は暗くなります",
+                         detail: "頼んだ見張りのあいだだけスリープを止めます（3 時間まで。電池が少ないときはやめます）。画面は暗くなります")
+            KeyToggleRow(m: m, key: "netNotice", title: "ネットの切断をお知らせする",
+                         detail: "10 秒以上つながらないときに知らせます。つながっているかどうかだけを見ます")
+            KeyToggleRow(m: m, key: "chargerNotice", title: "充電器の抜き差しに反応する",
+                         detail: "つないだときと外したときに、ひとこと言います（電池のある Mac だけ）")
+            KeyToggleRow(m: m, key: "downloadNotice", title: "ダウンロードの完了をお知らせする",
+                         detail: "オンにすると、macOS がダウンロードフォルダへのアクセスを確認することがあります",
                          last: true)
         }
     }

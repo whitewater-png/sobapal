@@ -448,6 +448,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     //
     // LANE-PROPS: guard
     lazy var awake = AwakeBox(app: self)           // Awake.swift    見張り中は Mac を眠らせない
+    lazy var netWatch = NetWatch(app: self)        // Net.swift      ネットの切断と復帰
+    lazy var charger = ChargerWatch(app: self)     // Charger.swift  充電器の抜き差し
+    lazy var downloads = DownloadWatch(app: self)  // Downloads.swift ダウンロードが終わったら知らせる（既定オフ）
     //
     // LANE-PROPS: assist
     //

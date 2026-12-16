@@ -6,6 +6,13 @@ extension App {
     func guardStart() {
         // 案 7：マイク・カメラの使用が変わったら、邪魔しないモードを見直す（取りこぼしても 4 秒おきの見直しが保険）
         quiet.call.startListening { [weak self] in self?.quiet.refreshSoon() }
+        // 案 10：ネットの切断と復帰（つながっているかだけを見る）
+        netWatch.start()
+        // 案 29：充電器の抜き差し（電池の無い Mac では何もしない）
+        charger.start()
+        // 案 12：ダウンロードの完了（設定がオンのときだけフォルダを見る。設定が変わったら始める・止める）
+        downloads.apply()
+        NotificationCenter.default.addObserver(forName: StudioPrefs.notification, object: nil, queue: .main) { [weak self] _ in self?.downloads.apply() }
     }
 
     /// 邪魔しないモード中・キャラを隠している間は黙る、ひとことの出し口。
