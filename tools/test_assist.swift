@@ -81,6 +81,23 @@ check("14 捨てる条件", BreakLogic.shouldSpeak(mutedToday: false, quiet: fal
       && !BreakLogic.shouldSpeak(mutedToday: false, quiet: true, concealed: false)
       && !BreakLogic.shouldSpeak(mutedToday: false, quiet: false, concealed: true))
 
+
+// ---- 案 18 呼ぶと来る ----
+do {
+    // 範囲 100...900、キャラの幅 120
+    check("18 マウスの真下：中心がマウスに来る", SummonLogic.targetX(mouseX: 500, petWidth: 120, minX: 100, maxX: 900) == 440)
+    check("18 左の端は越えない", SummonLogic.targetX(mouseX: 110, petWidth: 120, minX: 100, maxX: 900) == 100)
+    check("18 右の端は越えない", SummonLogic.targetX(mouseX: 2000, petWidth: 120, minX: 100, maxX: 900) == 900)
+    check("18 範囲が狭すぎても落ちない", SummonLogic.targetX(mouseX: 500, petWidth: 120, minX: 100, maxX: 50) == 100)
+    check("18 遠いなら歩く", SummonLogic.plan(petX: 100, mouseX: 500, petWidth: 120, minX: 100, maxX: 900) == .walk(to: 440))
+    check("18 左へも歩く", SummonLogic.plan(petX: 800, mouseX: 300, petWidth: 120, minX: 100, maxX: 900) == .walk(to: 240))
+    check("18 すぐそばなら着いた扱い", SummonLogic.plan(petX: 430, mouseX: 500, petWidth: 120, minX: 100, maxX: 900) == .arrived)
+    check("18 ちょうど 30 は着いた扱い・31 は歩く", SummonLogic.plan(petX: 410, mouseX: 500, petWidth: 120, minX: 100, maxX: 900) == .arrived
+          && SummonLogic.plan(petX: 409, mouseX: 500, petWidth: 120, minX: 100, maxX: 900) == .walk(to: 440))
+    check("18 端のマウスでも端に寄るだけ", SummonLogic.plan(petX: 600, mouseX: 5, petWidth: 120, minX: 100, maxX: 900) == .walk(to: 100))
+    check("18 ショートカットの数", SummonLogic.requiredChords == 3 && SummonLogic.totalChords == 4)
+}
+
 // ---- 末尾：結果 ----
 print("\(ok) 件 OK / \(ng) 件 NG")
 exit(ng == 0 ? 0 : 1)
