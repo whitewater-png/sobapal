@@ -17,16 +17,18 @@ struct Sheet {
     let alpha: [UInt8]                             // クリック判定用。y=0 が画像の上端
     let frames: [[SKTexture]]                      // [行][コマ]。毎コマ作り直さないよう先に切り出す
     let footGap: [[CGFloat]]                       // [行][コマ] 足もと（絵のいちばん下）から枠の下端まで。枠の高さに対する割合
+    let fromCache: Bool                            // 確認用：縮めた絵を、保存してあったものから読んだか
 
-    /// 表示する大きさまで縮めて持つ（2 倍シートを原寸で持つと数十 MB になる）
+    /// 表示する大きさまで縮めて持つ（2 倍シートを原寸で持つと数十 MB になる）。
+    /// 縮めた絵は cache/sheets に保存しておき、次からはそれを読む（SheetCache.swift。合わなければ元の絵から作り直す）
     init?(url: URL, pointHeight: CGFloat, backingScale: CGFloat) {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
-        // 大きさを先に確かめる（信頼できないファイルで巨大な確保や行のずれを起こさない）
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        // 大きさを先に確かめる（信頼できないファイルで巨大な確保や行のずれを起こさない。絵はまだ読まない）
+        guard let (iw, ih) = Self.pixelSize(src) else { return nil }
         var shape: (cols: Int, rows: Int)?
         for c in [8, 16] {
-            let s = Double(img.width) / (Self.cellW * Double(c))
-            let n = Double(img.height) / (Self.cellH * s)
+            let s = Double(iw) / (Self.cellW * Double(c))
+            let n = Double(ih) / (Self.cellH * s)
             if (s == 1 || s == 2) && (n == 9 || n == 11) { shape = (c, Int(n)); break }
         }
         guard let shape else { return nil }
@@ -35,12 +37,27 @@ struct Sheet {
         let cellH = Int((pointHeight * backingScale).rounded())
         let cellW = Int((Double(cellH) * Self.cellW / Self.cellH).rounded())
         width = cellW * cols; height = cellH * rows
-        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.interpolationQuality = .high
-        ctx.draw(img, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let small = ctx.makeImage() else { return nil }
+        // 保存してあれば（検算が合えば）それを使う。元のファイルの情報が取れなければ保存は使わない
+        var key: String?, meta: SheetMeta?
+        if let o = SheetCache.source(of: url) {
+            key = SheetCachePure.key(path: o.path, size: o.size, mtimeMs: o.mtimeMs, cellH: cellH)
+            meta = SheetMeta(version: SheetCachePure.version, cols: cols, rows: rows, width: width, height: height,
+                             cellW: cellW, cellH: cellH, srcPath: o.path, srcSize: o.size, srcMtimeMs: o.mtimeMs)
+        }
+        var small: CGImage?
+        if let key, let meta { small = SheetCache.load(key: key, expect: meta) }
+        fromCache = small != nil
+        if small == nil {
+            guard let img = CGImageSourceCreateImageAtIndex(src, 0, nil), img.width == iw, img.height == ih,
+                  let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            ctx.interpolationQuality = .high
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: width, height: height))
+            small = ctx.makeImage()
+            if let key, let meta, let s = small { SheetCache.store(s, key: key, meta: meta) }
+        }
+        guard let small else { return nil }
         let a = alphaMap(small)
         alpha = a
 
@@ -66,6 +83,15 @@ struct Sheet {
                 return 0
             }
         }
+    }
+
+    /// 絵の大きさ（px）。絵そのものは読まない。取れなければ読んで確かめる
+    private static func pixelSize(_ src: CGImageSource) -> (Int, Int)? {
+        if let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+           let w = (p[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue, let h = (p[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+           w > 0, h > 0 { return (w, h) }
+        guard let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        return (img.width, img.height)
     }
 
     /// そのコマのその位置が不透明か（u, v は 0〜1、左上原点）
