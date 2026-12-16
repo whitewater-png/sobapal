@@ -283,7 +283,7 @@ final class DropBox {
                     guard let self = self, let w = w, self.watches[id] != nil else { return }
                     w.busy = false
                     w.ticks += 1
-                    if let lv = w.space.feed(free: free) { self.app?.speak(lv == .under1 ? (self.app?.line("disk_low1", "保存先の空きが 1 GB を切りました。") ?? "") : (self.app?.line("disk_low5", "保存先の空きが 5 GB を切りました。") ?? "")) }
+                    if let lv = w.space.feed(free: free) { self.app?.speak(lv == .under1 ? (self.app?.line("disk_low1", "保存先の空きが 1 GB を切りました。") ?? "") : (self.app?.line("disk_low5", "保存先の空きが 5 GB を切りました。") ?? ""), hold: 12, lock: true) }   // S2：1 回きりの知らせなので、メモ・予定の吹き出しが出ている間でも捨てられない（lock: true）
                     switch w.judge.feed(size) {
                     case .waiting:
                         if w.ticks % 150 == 0 { self.app?.signals.inject("work", session: w.session) }   // 5 分おき

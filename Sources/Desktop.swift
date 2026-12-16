@@ -176,7 +176,7 @@ extension App {
         if let t = awake.statusText { add(t,nil,jobs).isEnabled = false }
         //
         // LANE-MENU-JOBS: assist
-            let breakItem = add("今日はもう休憩を言わない",#selector(toggleBreakMute),jobs); breakItem.state = breakMutedToday ? .on : .off
+        let breakItem = add("今日はもう休憩を言わない",#selector(toggleBreakMute),jobs); breakItem.state = breakMutedToday ? .on : .off
         //
         // LANE-MENU-JOBS: bond
         //

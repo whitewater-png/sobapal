@@ -162,7 +162,7 @@ enum CLI {
     static func watchPid(_ a: [String]) -> Int32 {
         guard let s = a.first, let pid = Int32(s), pid > 0 else { return fail("PID が不正です") }
         let name = a.count > 1 ? a[1] : s
-        let session = "pid-\(pid)"
+        let session = "pid-\(pid)-\(getpid())"          // 見張り先の pid と、この CLI の pid（CLI が消えたら数えなくなる。S4）
         send("work", "", session: session)
         let guards = stopOnSignal(session), alive = keepAlive(session)
         defer { alive.cancel(); _ = guards }
@@ -202,6 +202,8 @@ final class SignalCenter {
     weak var app: App?
     private var sessions: [String: (state: String, seen: Date)] = [:]
     private var lastDone: [String: Date] = [:]
+    /// アプリの中（inject）から入れた見張りの名前。送り主の pid が名前から分からないもの（drop:…・古い形の pid-）は、ここにあるものだけ眠らせない数に入れる（S4）
+    private var insideSessions = Set<String>()
     private var sweeper: Timer?
 
     init(app: App) { self.app = app }
@@ -210,7 +212,7 @@ final class SignalCenter {
         get { (app?.defaults.object(forKey: "signals") as? Bool) ?? true }
         set {
             app?.defaults.set(newValue, forKey: "signals")
-            if !newValue { sessions.removeAll(); app?.awake.reevaluate() }
+            if !newValue { sessions.removeAll(); insideSessions.removeAll(); app?.awake.reevaluate() }
         }
     }
     /// 自分で頼んだ見張り（--run・--watch-pid・--watch-file・ファイルを落とした見張り）で作業中のものの数（案 8）
@@ -218,7 +220,8 @@ final class SignalCenter {
     var requestedWatchCount: Int {
         sessions.reduce(0) { n, kv in
             guard kv.value.state == "work", AwakePure.isRequested(session: kv.key) else { return n }
-            if let pid = AwakePure.ownerPid(session: kv.key), !AwakeProbe.alive(pid) { return n }
+            if let pid = AwakePure.ownerPid(session: kv.key) { if !AwakeProbe.alive(pid) { return n } }
+            else if AwakePure.countsOnlyInside(session: kv.key), !insideSessions.contains(kv.key) { return n }       // S4：送り主が分からない名前は、アプリの中から入れたものだけ数える
             return n + 1
         }
     }
@@ -255,6 +258,7 @@ final class SignalCenter {
         case "work":
             app.fx.workSignal(session)                  // 案 26：作業の始まりの時刻を覚える（最初の work から）
             sessions[session] = ("work", now)
+            if inside { insideSessions.insert(session) }
         case "waiting":
             let was = sessions[session]?.state
             app.fx.workWaiting(session)                 // 案 26：確認待ちの間は作業の長さに入れない
@@ -264,7 +268,7 @@ final class SignalCenter {
                 app.speak(text.isEmpty ? app.line("cc_waiting", "確認をお願いします。") : text)
             }
         case "done":
-            sessions[session] = nil
+            sessions[session] = nil; insideSessions.remove(session)
             if let t = lastDone[session], now.timeIntervalSince(t) < 3 { break }
             lastDone[session] = now
             app.stats.note(.taskDone)
@@ -272,12 +276,12 @@ final class SignalCenter {
             if canPlay { app.scene.play(.jumping, loops: 2) }
             app.speak(text.isEmpty ? app.line("cc_done", "終わりました。おつかれさまです。") : text)
         case "failed":
-            sessions[session] = nil
+            sessions[session] = nil; insideSessions.remove(session)
             app.fx.finished(session: session, success: false)    // 案 26：失敗では出さない（始まりの時刻だけ忘れる）
             if canPlay { app.scene.play(.failed, loops: 1) }
             app.speak(text.isEmpty ? app.line("cc_failed", "うまくいかなかったみたいです。") : text)
         case "idle":
-            sessions[session] = nil
+            sessions[session] = nil; insideSessions.remove(session)
             app.fx.workCancelled(session)
         default:                                       // say
             if !text.isEmpty { app.speak(text) }
@@ -290,6 +294,7 @@ final class SignalCenter {
         let limit = Date().addingTimeInterval(-30 * 60)
         let before = sessions.count
         sessions = sessions.filter { $0.value.seen > limit }
+        insideSessions = insideSessions.filter { sessions[$0] != nil }
         lastDone = lastDone.filter { $0.value > limit }
         if sessions.count != before { app?.updateRest(); app?.awake.reevaluate() }
     }

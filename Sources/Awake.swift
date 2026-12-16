@@ -26,7 +26,11 @@ enum AwakePure {
     /// drop:<名前>:<回数>（ドロップの動作の実行）だけ。
     /// auto:（自動見張り）・cc-（Claude Code）・cli は含めない
     static func isRequested(session: String) -> Bool {
-        for prefix in ["run-", "pid-", "file-"] where session.hasPrefix(prefix) {
+        if session.hasPrefix("pid-") {            // pid-<見張り先>-<CLI の pid>（いまの形）／ pid-<見張り先>（古い形）
+            let parts = session.dropFirst(4).split(separator: "-", omittingEmptySubsequences: false)
+            return (1...2).contains(parts.count) && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy { $0 >= "0" && $0 <= "9" } }
+        }
+        for prefix in ["run-", "file-"] where session.hasPrefix(prefix) {
             let rest = session.dropFirst(prefix.count)
             return !rest.isEmpty && rest.allSatisfy { $0 >= "0" && $0 <= "9" }
         }
@@ -38,13 +42,23 @@ enum AwakePure {
         return !name.isEmpty && !count.isEmpty && count.allSatisfy { $0 >= "0" && $0 <= "9" }
     }
 
-    /// そのセッションを送っている CLI 自身の pid（run-<pid> と file-<pid> だけ。pid-<pid> は見張り先の pid なので対象外）。
+    /// そのセッションを送っている CLI 自身の pid（run-<pid>・file-<pid>・pid-<見張り先>-<CLI の pid>。古い形の pid-<見張り先> は見張り先の pid なので対象外）。
     /// CLI が SIGKILL などで消えたとき、合図の掃除（30 分）を待たずに数えるのをやめるために使う
     static func ownerPid(session: String) -> Int32? {
         for prefix in ["run-", "file-"] where session.hasPrefix(prefix) {
             return Int32(session.dropFirst(prefix.count))
         }
+        if session.hasPrefix("pid-") {
+            let parts = session.dropFirst(4).split(separator: "-", omittingEmptySubsequences: false)
+            return parts.count == 2 ? Int32(parts[1]) : nil
+        }
         return nil
+    }
+
+    /// 送り主の pid が名前から分からないもの（drop:…・古い形の pid-<見張り先>）。外から（分散通知で）送られても数えない＝アプリの中（inject）から入れたものだけ数える（S4）。
+    /// 同じ利用者の別プロセスが合図を送り続けて、Mac の眠りを最長 3 時間止めることを防ぐ
+    static func countsOnlyInside(session: String) -> Bool {
+        isRequested(session: session) && ownerPid(session: session) == nil
     }
 
     /// いま持つか放すかを決める。requested = 自分で頼んだ見張りの数。now は単調な時計の秒（壁時計を戻しても 3 時間が延びない）

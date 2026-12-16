@@ -72,6 +72,23 @@
             require(signals.requestedWatchCount == 0 && !awake.holding && !mine(), "G1: --run を SIGKILL したら、次の見直しで放す（30 分の掃除を待たない）")
             require(AwakeProbe.alive(pid) && !AwakeProbe.alive(dp) && !AwakeProbe.alive(0) && !AwakeProbe.alive(-5), "G1: 生きている・居ない・0 以下の pid の判定")
 
+            // ===== F4・S4 送り主の pid が分からない名前は、外から送られても数えない／--watch-pid も送り主（CLI）の pid を確かめる =====
+            require(AwakeProbe.alive(1), "F4: pid 1 は一般ユーザーでは kill(1,0) が EPERM（権限が無くて確かめられない）。そのときは「居る」として扱う")
+            let target = spawn("/bin/sleep", ["20"])
+            let wp = spawn(me, ["--watch-pid", "\(target.processIdentifier)", "寝ている子"]); wait(0.7)
+            require(signals.requestedWatchCount == 1 && awake.holding && mine(), "S4: --watch-pid の間は持つ（名前は pid-<見張り先>-<CLI の pid>）")
+            kill(wp.processIdentifier, SIGKILL); wp.waitUntilExit(); awake.reevaluate()
+            require(signals.requestedWatchCount == 0 && !awake.holding && !mine(), "S4: --watch-pid の CLI を SIGKILL したら、見張り先が生きていても、次の見直しで放す（30 分の掃除を待たない）")
+            target.terminate(); target.waitUntilExit()
+            let forged = ["drop:" + UUID().uuidString, "drop:縮小コピー:1", "pid-4321"]
+            for s in forged { spawn(me, ["--signal", "work", "--session", s]).waitUntilExit() }
+            wait(0.5)
+            require(signals.hasWork && signals.requestedWatchCount == 0 && !awake.holding && !mine(), "S4: 外から（--signal）送られた drop:・古い形の pid- は、作業中には見えても、眠らせない数には入れない")
+            signals.inject("work", session: forged[0])
+            require(signals.requestedWatchCount == 1 && awake.holding && mine(), "S4: 同じ名前でも、アプリの中から入れたもの（ドロップの見張り）は数える")
+            for s in forged { signals.inject("idle", session: s) }
+            require(signals.requestedWatchCount == 0 && !awake.holding && !signals.hasWork, "S4: 片づけ（作業中も残らない）")
+
             // ===== G6 設定を切ったらすぐ放す（設定画面と同じ経路） =====
             signals.inject("work", session: "pid-4321")
             require(awake.holding, "G6: （前提）持った")

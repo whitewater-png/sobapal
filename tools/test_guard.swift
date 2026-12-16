@@ -50,6 +50,11 @@ check("合成: 両方不明なら不明", CallPure.combine(audio: nil, camera: n
 check("入力の補正: 機器が使用中でも、どのプロセスも入力していなければ使用中でない（音楽だけ）", CallPure.refineAudio(devices: true, processInput: false) == false)
 check("入力の補正: 機器が使用中で、どこかのプロセスが入力していれば使用中", CallPure.refineAudio(devices: true, processInput: true) == true)
 check("入力の補正: プロセスの値が読めない（14.2 未満など）なら機器の値のまま", CallPure.refineAudio(devices: true, processInput: nil) == true)
+// F8：読めなかったプロセスが多いときは「音楽だけ」と決めつけない（通話アプリのプロセスが読めなかったのかもしれない）
+check("プロセスの入力: 1 つでも入力していれば true（読めないものが混じっていても）", CallPure.processInputVerdict([0, 1, nil, nil, nil]) == true && CallPure.processInputVerdict([nil, 2]) == true)
+check("プロセスの入力: 読めたものが全部 0 で、読めないのが半分以下なら false（音楽だけ）", CallPure.processInputVerdict([0, 0, 0]) == false && CallPure.processInputVerdict([0, 0, nil, nil]) == false && CallPure.processInputVerdict([0, nil]) == false)
+check("プロセスの入力: 読めないのが半分を超えたら nil（機器の値のまま）", CallPure.processInputVerdict([0, nil, nil]) == nil && CallPure.processInputVerdict([0, nil, nil, nil]) == nil)
+check("プロセスの入力: 1 つも読めない・一覧が空なら nil", CallPure.processInputVerdict([nil, nil]) == nil && CallPure.processInputVerdict([]) == nil)
 check("入力の補正: 機器が使用中でなければ、プロセスの値に関わらず使用中でない", CallPure.refineAudio(devices: false, processInput: true) == false)
 check("入力の補正: 機器が不明なら不明", CallPure.refineAudio(devices: nil, processInput: true) == nil)
 
@@ -73,7 +78,14 @@ check("間引き: 戻ったあとは数え直し", bo.feed(found: false) == 5)
 let uuid = UUID().uuidString
 check("見張り判定: ファイルを落とした見張り drop:<UUID>", AwakePure.isRequested(session: "drop:" + uuid))
 check("見張り判定: --run", AwakePure.isRequested(session: "run-12345"))
-check("見張り判定: --watch-pid", AwakePure.isRequested(session: "pid-77"))
+check("見張り判定: --watch-pid", AwakePure.isRequested(session: "pid-77") && AwakePure.isRequested(session: "pid-77-4242"))
+check("見張り判定: 形の崩れた pid- は対象外", !AwakePure.isRequested(session: "pid-") && !AwakePure.isRequested(session: "pid-77-") && !AwakePure.isRequested(session: "pid--5")
+      && !AwakePure.isRequested(session: "pid-1-2-3") && !AwakePure.isRequested(session: "pid-7x") && !AwakePure.isRequested(session: "pid-7-x"))
+// S4：送り主の pid が名前から分からないもの（drop:…・古い形の pid-）は、アプリの中から入れたものだけ数える
+check("S4 送り主の pid が分かる名前（run-・file-・pid-見張り先-CLI）と、分からない名前（drop:・古い pid-）", AwakePure.ownerPid(session: "pid-5-4242") == 4242 && AwakePure.ownerPid(session: "pid-5") == nil
+      && !AwakePure.countsOnlyInside(session: "run-12") && !AwakePure.countsOnlyInside(session: "file-9") && !AwakePure.countsOnlyInside(session: "pid-5-4242")
+      && AwakePure.countsOnlyInside(session: "pid-5") && AwakePure.countsOnlyInside(session: "drop:" + UUID().uuidString) && AwakePure.countsOnlyInside(session: "drop:名前:3")
+      && !AwakePure.countsOnlyInside(session: "auto:4242") && !AwakePure.countsOnlyInside(session: "cc-x"))
 check("見張り判定: --watch-file", AwakePure.isRequested(session: "file-9001"))
 check("見張り判定: ドロップの動作の実行 drop:名前:回数 も対象（監督の判断 b）", AwakePure.isRequested(session: "drop:縮小コピー（横 1280）:3") && AwakePure.isRequested(session: "drop:名前に:コロン:12"))
 check("見張り判定: 形の崩れた drop: は対象外", !AwakePure.isRequested(session: "drop:abc") && !AwakePure.isRequested(session: "drop:")

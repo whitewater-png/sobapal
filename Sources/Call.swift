@@ -75,6 +75,16 @@ enum CallPure {
         return processInput ?? true
     }
 
+    /// プロセスごとの入力の値（読めたら 0 以外が「入力している」。読めなければ nil）から、どこかが入力しているかを決める（F8）。
+    /// 1 つでも入力していれば true。読めなかったプロセスが半分を超える（通話アプリがその中に入っているかもしれない）なら nil＝機器の値のまま。
+    /// 半分以下が読めなくて、読めたものが全部 0 なら false（音楽だけ）
+    static func processInputVerdict(_ reads: [UInt32?]) -> Bool? {
+        if reads.contains(where: { ($0 ?? 0) != 0 }) { return true }
+        let unreadable = reads.filter { $0 == nil }.count
+        guard !reads.isEmpty, unreadable * 2 <= reads.count, unreadable < reads.count else { return nil }
+        return false
+    }
+
     /// マイクとカメラをまとめる。どちらかが使用中なら使用中。両方読めなければ nil
     static func combine(audio: Bool?, camera: Bool?) -> Bool? {
         if audio == true || camera == true { return true }
@@ -154,14 +164,7 @@ enum CallProbe {
         guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size) == noErr else { return nil }
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
         guard size > 0, AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &ids) == noErr else { return nil }
-        var readable = false
-        for id in ids {
-            if let v = caUInt32(id, kAudioProcessPropertyIsRunningInput) {
-                readable = true
-                if v != 0 { return true }
-            }
-        }
-        return readable ? false : nil
+        return CallPure.processInputVerdict(ids.map { caUInt32($0, kAudioProcessPropertyIsRunningInput) })       // 読めなかったプロセスが半分を超えたら nil（F8）
     }
 
     // CoreMediaIO
