@@ -185,7 +185,7 @@ final class MemoBox: NSObject {
         timer = app.every(10) { [weak self] in self?.tick() }
     }
 
-    private func tick() {
+    func tick() {   // 確認用に外からも呼べる（10 秒おきに自分でも呼ぶ）
         guard let app, !app.bubble.locked else { return }   // 前のメモを出している間は次を出さない
         load()
         let now = Date()
@@ -194,6 +194,7 @@ final class MemoBox: NSObject {
         save()
         if !app.view.dragging { app.scene.play(.waving, loops: 3) }
         app.speak(MemoLogic.message(m, now: now), hold: 30, lock: true)
+        app.bubbleActions.offer(.memo(id: m.id))         // 案 15：吹き出しの下に「5 分後」「済んだ」
     }
 
     // MARK: メニュー
@@ -235,13 +236,40 @@ final class MemoBox: NSObject {
 
     @objc private func postpone(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String, MemoLogic.presets.indices.contains(sender.tag) else { return }
-        let sec = MemoLogic.presets[sender.tag].seconds
-        update(id) { MemoLogic.postponed($0, by: sec, now: Date()) }
+        postpone(id: id, seconds: MemoLogic.presets[sender.tag].seconds)
+    }
+
+    /// 再通知・ずらし（メニューと吹き出しのボタンの共通の処理）。そのメモがあれば true
+    @discardableResult
+    func postpone(id: String, seconds: TimeInterval) -> Bool {
+        load()
+        guard memos.contains(where: { $0.id == id }) else { return false }
+        update(id) { MemoLogic.postponed($0, by: seconds, now: Date()) }
+        return true
     }
 
     @objc private func complete(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
-        load(); memos = MemoLogic.completed(memos, id: id); save()
+        complete(id: id)
+    }
+
+    /// 完了（メニューと吹き出しのボタンの共通の処理）。そのメモがあれば true
+    @discardableResult
+    func complete(id: String) -> Bool {
+        load()
+        let had = memos.contains { $0.id == id }
+        memos = MemoLogic.completed(memos, id: id); save()
+        return had
+    }
+
+    /// 予定の「5 分後にもう一度」：新しいメモを 1 件作る。知らせ待ちが上限なら作らず false
+    @discardableResult
+    func addFollowUp(text: String, after: TimeInterval) -> Bool {
+        load()
+        guard BubbleActionLogic.canCreateFollowUp(pendingCount: memos.filter { $0.fired == nil }.count) else { return false }
+        memos.append(Memo(id: UUID().uuidString, text: text, due: Date().addingTimeInterval(after)))
+        memos = MemoLogic.sorted(memos); save()
+        return true
     }
 
     @objc private func reschedule(_ sender: NSMenuItem) {

@@ -111,6 +111,9 @@ final class BubblePanel: NSPanel {
     /// 上書き禁止で出している文と、残りの秒数（邪魔しないモードが消すときに預かり直すため）
     private(set) var lockedText: String?
     var lockedRemaining: TimeInterval { max(0, lockedUntil.timeIntervalSinceNow) }
+    /// 吹き出しが消えるとき・動くときの知らせ口（案 15：吹き出しの下のボタンが一緒に消える・ついてくる）
+    var onHide: (() -> Void)?
+    var onFollow: (() -> Void)?
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -150,6 +153,7 @@ final class BubblePanel: NSPanel {
     }
 
     func hide() {
+        onHide?()
         hideWork?.cancel()
         lockedUntil = .distantPast
         lockedText = nil
@@ -171,5 +175,6 @@ final class BubblePanel: NSPanel {
         let y = min(pet.minY + pet.height * 0.80, s.maxY - h)
         if frame.origin != CGPoint(x: x, y: y) { setFrameOrigin(CGPoint(x: x, y: y)) }
         bubble.tailX = pet.midX - x
+        onFollow?()
     }
 }

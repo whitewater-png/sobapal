@@ -7,7 +7,7 @@ func check(_ c: Bool, _ m: String) { if !c { failed += 1; print("FAIL: \(m)") } 
 
 // 1 キーと既定値・範囲（BRIEF の共通契約）
 let d: [String: Any] = StudioPrefs.defaultValues
-check(d.count >= 19, "新規キー 19 個以上（各レーンの追加分を含む） (\(d.count))")
+check(d.count >= 19, "新規キー 19 個以上（30 案の追加分を含む） (\(d.count))")
 check(d["petScale"] as? Double == 1 && d["petTop"] as? Bool == true && d["petEco"] as? Bool == true, "既定値 scale/top/eco")
 check(d["bubbleSeconds"] as? Double == 6 && d["bubbleFont"] as? Double == 14 && d["workMinutes"] as? Int == 25 && d["restMinutes"] as? Int == 5, "既定値 bubble/work/rest")
 check(StudioPrefs.clamp("petScale", 5.0) as? Double == 1.8 && StudioPrefs.clamp("petOpacity", 0.0) as? Double == 0.25, "clamp double")

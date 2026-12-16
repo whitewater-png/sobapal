@@ -6,7 +6,9 @@ final class PetKeys {
     private var refs = [EventHotKeyRef]()
     private var handler: EventHandlerRef?
     weak var owner: App?
-    var active: Bool { refs.count == 3 }
+    /// P・M・J の 3 つがそろっていれば有効。K（呼ぶ）は他のアプリと重なっても、ほかの 3 つは使える
+    var active: Bool { refs.count >= SummonLogic.requiredChords }
+    var summonReady: Bool { refs.count >= SummonLogic.totalChords }
     func stop() {
         refs.forEach { UnregisterEventHotKey($0) }; refs.removeAll()
         if let handler { RemoveEventHandler(handler) }; handler = nil
@@ -27,15 +29,17 @@ final class PetKeys {
                 case 1: if app.petHidden { app.revealPet() } else { app.hidePet(minutes:0); app.inbox.record("キャラクターを隠しました。⌃⌥⌘P で戻せます。") }
                 case 2: app.askMemo()
                 case 3: app.openChat()
+                case 4: app.summonPet()
                 default: break
                 }
             }
             return noErr
         }, 1, &kind, Unmanaged.passUnretained(self).toOpaque(), &handler) == noErr else { return false }
-        for (i,key) in [kVK_ANSI_P,kVK_ANSI_M,kVK_ANSI_J].enumerated() {
+        for (i,key) in [kVK_ANSI_P,kVK_ANSI_M,kVK_ANSI_J,kVK_ANSI_K].enumerated() {
             var ref: EventHotKeyRef?
-            guard RegisterEventHotKey(UInt32(key), UInt32(controlKey | optionKey | cmdKey), EventHotKeyID(signature:0x44735074,id:UInt32(i+1)), GetApplicationEventTarget(), 0, &ref) == noErr, let ref else { stop(); return false }
-            refs.append(ref)
+            let ok = RegisterEventHotKey(UInt32(key), UInt32(controlKey | optionKey | cmdKey), EventHotKeyID(signature:0x44735074,id:UInt32(i+1)), GetApplicationEventTarget(), 0, &ref) == noErr
+            if ok, let ref { refs.append(ref) }
+            else if i < SummonLogic.requiredChords { stop(); return false }       // K だけ重なっていても、ほかの 3 つは使えるようにする
         }
         return true
     }
@@ -134,6 +138,7 @@ extension App {
         // LANE-MENU-TOP: guard
         //
         // LANE-MENU-TOP: assist
+        launcher.fillMenu(menu)
         //
         // LANE-MENU-TOP: bond
         //
@@ -150,6 +155,7 @@ extension App {
         // LANE-MENU-PLAY: guard
         //
         // LANE-MENU-PLAY: assist
+        add("ここへおいで",#selector(summonFromMenu),play)
         //
         // LANE-MENU-PLAY: bond
         //
@@ -167,6 +173,7 @@ extension App {
         if let t = awake.statusText { add(t,nil,jobs).isEnabled = false }
         //
         // LANE-MENU-JOBS: assist
+            let breakItem = add("今日はもう休憩を言わない",#selector(toggleBreakMute),jobs); breakItem.state = breakMutedToday ? .on : .off
         //
         // LANE-MENU-JOBS: bond
         //
@@ -183,7 +190,7 @@ extension App {
         let help = group("使い方とショートカット",in:menu)
         add("はじめての Deskpet…",#selector(showGuide),help)
         add("全アプリでショートカットを使う",#selector(switchKeys),help).state = petKeys.active ? .on : .off
-        for text in ["⌃⌥⌘P   表示／非表示","⌃⌥⌘M   メモ","⌃⌥⌘J   会話"] { add(text,nil,help).isEnabled = false }
+        for text in ["⌃⌥⌘P   表示／非表示","⌃⌥⌘M   メモ","⌃⌥⌘J   会話","⌃⌥⌘K   呼ぶ" + (petKeys.active && !petKeys.summonReady ? "（ほかのアプリが使っています）" : "")] { add(text,nil,help).isEnabled = false }
         add("Deskpet を終了",#selector(NSApplication.terminate(_:)),menu,"q").target = NSApp
     }
 }

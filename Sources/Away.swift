@@ -116,7 +116,10 @@ final class AwayWatch {
         // 確認用に DESKPET_AWAY_WELCOME_SEC で「おかえり」を言う離席の長さを縮められる
         let welcome = ProcessInfo.processInfo.environment["DESKPET_AWAY_WELCOME_SEC"].flatMap(Double.init)
         if welcome.map({ max(away, lastIdle) >= $0 }) ?? AwayPure.saysWelcome(awaySec: max(away, lastIdle)) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak app] in app?.say("welcome_back") }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak app] in
+                if app?.morning.greet(.welcomeBack) == true { return }   // 案 20：その日はじめてなら朝のひとこと
+                app?.say("welcome_back")
+            }
         }
     }
 }

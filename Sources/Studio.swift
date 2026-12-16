@@ -23,6 +23,8 @@ enum StudioPrefs {
         ("quietCall", .bool(true)), ("awakeWhileWatching", .bool(true)), ("netNotice", .bool(true)), ("chargerNotice", .bool(true)), ("downloadNotice", .bool(false)),
         //
         // LANE-SPECS: assist
+        ("weatherOn", .bool(false)), ("weatherPlace", .string("")),
+        ("breakMinutes", .int(60, 30...120)), ("eyeBreak", .bool(false)),
         //
         // LANE-SPECS: bond
         //
@@ -517,6 +519,7 @@ struct WatchPage: View {
         }
         // LANE-STUDIO-WatchPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
         GuardCard(m: m)
+        BreakCareCard(m: m)
     }
 }
 
@@ -535,6 +538,7 @@ struct GeneralPage: View {
             }
         }
         // LANE-STUDIO-GeneralPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
+        WeatherCard(m: m)
     }
 }
 

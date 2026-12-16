@@ -87,6 +87,17 @@ final class CalendarWatch {
         e.attendees?.contains { $0.isCurrentUser && $0.participantStatus == .declined } ?? false
     }
 
+    /// 朝のひとこと用：いまから 24 時までの予定（終日・取り消し・辞退を除く）。カレンダーがオフ・未許可なら nil（何も読まない）
+    func todaysEvents(now: Date = Date()) -> [MorningLogic.Event]? {
+        guard enabled, authorized else { return nil }
+        let cal = Calendar.current
+        guard let end = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now)) else { return nil }
+        let pred = store.predicateForEvents(withStart: now, end: end, calendars: nil)
+        return store.events(matching: pred)
+            .filter { !$0.isAllDay && $0.status != .canceled && !declined($0) && $0.startDate != nil }
+            .map { MorningLogic.Event(title: $0.title ?? "", start: $0.startDate) }
+    }
+
     private func check() {
         guard let app, enabled, authorized else { return }
         let now = Date()
@@ -104,6 +115,7 @@ final class CalendarWatch {
             told[k] = start
             let title = Lines.clean(e.title ?? "", limit: 40)
             app.speak(CalendarText.message(title: title, remaining: remaining), hold: 20, lock: true)
+            app.bubbleActions.offer(.calendar(title: title))                     // 案 15：「5 分後にもう一度」
             if !app.view.dragging { app.scene.play(.waving, loops: 2) }
             break                                                           // 1 回に 1 件（次は次の判定で）
         }
