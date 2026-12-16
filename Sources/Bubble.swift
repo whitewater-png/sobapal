@@ -115,6 +115,8 @@ final class BubblePanel: NSPanel {
     /// 吹き出しが消えるとき・動くときの知らせ口（案 15：吹き出しの下のボタンが一緒に消える・ついてくる）
     var onHide: (() -> Void)?
     var onFollow: (() -> Void)?
+    /// 吹き出しを出していて、まだ消す段取りに入っていない（消えるアニメの間は false）。描画ではなくタイマーだけで決まる
+    var showing: Bool { hideWork.map { !$0.isCancelled } ?? false }
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)

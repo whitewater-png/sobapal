@@ -126,12 +126,12 @@
             guard let pts = bodyAndClear() else { print("FAIL perf-1 体と透明な点"); exit(1) }
             let farAway = CGPoint(x: petFrame.maxX + 400, y: petFrame.maxY + 400)
             panel.ignoresMouseEvents = true
-            idle.pointerStep(mouse: pts.body)
+            idle.pointerStep(at: pts.body)
             require(!panel.ignoresMouseEvents && idle.paused && view.isPaused, "perf-1 描画が止まったまま、体の上で ignoresMouseEvents が false になった")
-            idle.pointerStep(mouse: pts.clear)
+            idle.pointerStep(at: pts.clear)
             require(panel.ignoresMouseEvents && idle.paused && view.isPaused, "perf-1 描画が止まったまま、枠の中の透明な所で true に戻った")
-            idle.pointerStep(mouse: pts.body); require(!panel.ignoresMouseEvents && idle.paused, "perf-1 体に戻ると false（止まったまま）")
-            idle.pointerStep(mouse: farAway); require(panel.ignoresMouseEvents && idle.paused, "perf-1 遠くでは true（止まったまま）")
+            idle.pointerStep(at: pts.body); require(!panel.ignoresMouseEvents && idle.paused, "perf-1 体に戻ると false（止まったまま）")
+            idle.pointerStep(at: farAway); require(panel.ignoresMouseEvents && idle.paused, "perf-1 遠くでは true（止まったまま）")
             // 体の上の mouseMoved / 出入りが、IdleGovernor の判定（pointerStep）へ届く
             func ev(_ t: NSEvent.EventType) -> NSEvent {
                 if t == .mouseMoved { return NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)! }
@@ -148,10 +148,10 @@
             let nearBefore = idle.nearTimerActive
             idle.frameEnd(mouse: pts.body)
             require(idle.nearTimerActive, "perf-1 保険の描画（frameEnd）のとき、マウスが体の上なら近くのタイマーが起きる（前：\(nearBefore)）")
-            idle.pointerStep(mouse: pts.body)
+            idle.pointerStep(at: pts.body)
             // 目で追う（オン）：体の近くで動くと描画を起こす（今まで通り）
             gazeOn = true; _ = settle()
-            idle.pointerStep(mouse: CGPoint(x: petFrame.midX + 40, y: petFrame.midY + 20))
+            idle.pointerStep(at: CGPoint(x: petFrame.midX + 40, y: petFrame.midY + 20))
             require(!idle.paused && !view.isPaused, "perf-1 目で追う（オン）：マウスが近くで動くと描画が起きる")
             // 動いていないマウスでは延ばさない（近くのタイマーが 30 回/秒で呼んでも、止まるのを邪魔しない）
             quiet(); _ = settle(4)
@@ -166,7 +166,7 @@
             setStats(StatsDay(date: today, pomodoro: 2, task: 0, auto: 0, workSec: 4800, keys: 12345))
             hover.eventsProvider = { nil }                          // カレンダーはオフの想定
             guard let hp = bodyAndClear() else { print("FAIL 19 体の点"); exit(1) }
-            let expected = "作業 1 時間 20 分・ポモドーロ 2 回・打鍵 1.2 万回"
+            let expected = "作業 1 時間 20 分・ポモドーロ 2 回・キーを打った回数 1.2 万回"
             var t0 = 5000.0
             func hv(_ m: CGPoint, _ dt: Double) { hover.tick(mouse: m, now: t0 + dt, schedule: false) }
             func freshHover() { hover.cancel(); t0 += 100 }

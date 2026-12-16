@@ -70,8 +70,16 @@ final class QuietMode {
     var zoomRunning: () -> Bool = {
         QuietPure.needsProcessScan(bundleIDs: NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
     }
-    /// 確認用：全プロセスの走査を始めた回数（Zoom が起動していないときは増えない）
-    private(set) var scanCount = 0
+    /// 全プロセスの走査（画面共有の見当）。確認用に差し替えられる
+    var screenScan: () -> Bool = { QuietMode.screenSharing() }
+    /// 確認用：全プロセスの走査を実際に行った回数（Zoom が起動していないときは増えない）
+    private let scanLock = NSLock()
+    private var scans = 0
+    var scanCount: Int { scanLock.lock(); defer { scanLock.unlock() }; return scans }
+    private func scanProcesses() -> Bool {
+        scanLock.lock(); scans += 1; scanLock.unlock()
+        return screenScan()
+    }
     private var wasHolding = false
     private var pending: [(text: String, hold: TimeInterval?, lock: Bool)] = []
     private var flushWork: DispatchWorkItem?
@@ -161,11 +169,10 @@ final class QuietMode {
         let fullscreen = fullScreenFront(app)
         // 全プロセスの走査は Zoom が起動しているときだけ（案 3）。一覧はメインで読む
         let scanZoom = zoomRunning()
-        if scanZoom { scanCount += 1 }
         let watchCall = enabled && callEnabled
         busy = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let sharing = scanZoom ? Self.screenSharing() : false
+            let sharing = scanZoom ? self?.scanProcesses() ?? false : false
             let focus = Self.focusOn()
             let using = watchCall ? CallProbe.inUse() : nil          // 機器は開かない。読めなければ nil（不明）
             DispatchQueue.main.async {

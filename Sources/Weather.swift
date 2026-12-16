@@ -91,9 +91,13 @@ enum WeatherLogic {
 }
 // PURE-END
 
-/// 実際に問い合わせる部分。completion は必ずメインスレッドで 1 回だけ呼ぶ。5 秒で諦めて nil
+/// 実際に問い合わせる部分。fetch は **メインスレッドから呼ぶ**。completion はメインスレッドで必ず 1 回だけ。
+/// 5 秒で諦めて nil。諦めたあとは、動いている通信を取り消し、次の地名候補や予報の問い合わせは始めない
 enum WeatherService {
     static let timeout: TimeInterval = 5
+    /// 1 回の問い合わせ。done はメインスレッドで呼ぶ。戻り値は取り消し。試験では差し替えて本物に送らない
+    typealias Transport = (URL, @escaping (Data?) -> Void) -> (() -> Void)
+
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral               // cookie も保存しない
         c.timeoutIntervalForRequest = timeout; c.timeoutIntervalForResource = timeout
@@ -101,31 +105,40 @@ enum WeatherService {
         return URLSession(configuration: c)
     }()
 
-    static func fetch(place: String, completion: @escaping (String?) -> Void) {
+    static var transport: Transport = { url, done in
+        var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        r.httpShouldHandleCookies = false
+        let task = session.dataTask(with: r) { data, resp, _ in
+            let ok = (resp as? HTTPURLResponse)?.statusCode == 200 && (data?.count ?? Int.max) <= WeatherLogic.maxResponse
+            DispatchQueue.main.async { done(ok ? data : nil) }
+        }
+        task.resume()
+        return { task.cancel() }
+    }
+
+    static func fetch(place: String, timeout: TimeInterval = WeatherService.timeout, transport: Transport? = nil, completion: @escaping (String?) -> Void) {
+        let send = transport ?? Self.transport
         var finished = false
-        func finish(_ s: String?) { DispatchQueue.main.async { guard !finished else { return }; finished = true; completion(s) } }
+        var cancel: (() -> Void)?
+        func finish(_ s: String?) { guard !finished else { return }; finished = true; cancel?(); cancel = nil; completion(s) }
         DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { finish(nil) }
-        // 地名の候補を順に（見つかった時点で止める）。全体で 5 秒
+        func request(_ url: URL, _ next: @escaping (Data?) -> Void) {
+            guard !finished else { return }
+            cancel = send(url) { data in guard !finished else { return }; next(data) }
+        }
+        // 地名の候補を順に（見つかった時点で止める）。全体で timeout 秒
         func lookup(_ rest: [String]) {
+            guard !finished else { return }
             guard let name = rest.first, let gu = WeatherLogic.geocodeURL(place: name) else { finish(nil); return }
-            get(gu) { data in
+            request(gu) { data in
                 guard let data, let ll = WeatherLogic.parseGeocode(data) else { lookup(Array(rest.dropFirst())); return }
                 guard let fu = WeatherLogic.forecastURL(lat: ll.lat, lon: ll.lon) else { finish(nil); return }
-                get(fu) { data in
+                request(fu) { data in
                     guard let data, let w = WeatherLogic.parseForecast(data) else { finish(nil); return }
                     finish(WeatherLogic.text(code: w.code, max: w.max))
                 }
             }
         }
         lookup(WeatherLogic.placeCandidates(place))
-    }
-
-    private static func get(_ url: URL, _ done: @escaping (Data?) -> Void) {
-        var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
-        r.httpShouldHandleCookies = false
-        session.dataTask(with: r) { data, resp, _ in
-            guard let h = resp as? HTTPURLResponse, h.statusCode == 200, let data, data.count <= WeatherLogic.maxResponse else { done(nil); return }
-            done(data)
-        }.resume()
     }
 }

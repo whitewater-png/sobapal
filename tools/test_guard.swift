@@ -46,6 +46,12 @@ check("集計: 仮想しか無ければ不明", CallPure.anyInUse([D(name: "Blac
 check("合成: 片方が使用中なら使用中", CallPure.combine(audio: false, camera: true) == true && CallPure.combine(audio: true, camera: nil) == true)
 check("合成: 片方だけ読めて未使用なら未使用", CallPure.combine(audio: nil, camera: false) == false)
 check("合成: 両方不明なら不明", CallPure.combine(audio: nil, camera: nil) == nil)
+// 監督の判断 a：入出力一体の機器（AirPods など）は、プロセスごとの入力で確かめる
+check("入力の補正: 機器が使用中でも、どのプロセスも入力していなければ使用中でない（音楽だけ）", CallPure.refineAudio(devices: true, processInput: false) == false)
+check("入力の補正: 機器が使用中で、どこかのプロセスが入力していれば使用中", CallPure.refineAudio(devices: true, processInput: true) == true)
+check("入力の補正: プロセスの値が読めない（14.2 未満など）なら機器の値のまま", CallPure.refineAudio(devices: true, processInput: nil) == true)
+check("入力の補正: 機器が使用中でなければ、プロセスの値に関わらず使用中でない", CallPure.refineAudio(devices: false, processInput: true) == false)
+check("入力の補正: 機器が不明なら不明", CallPure.refineAudio(devices: nil, processInput: true) == nil)
 
 // ===== 案 3 の一部 =====
 check("Zoom: 起動していないときは走査しない", !QuietPure.needsProcessScan(bundleIDs: ["com.apple.finder", "com.google.Chrome"]))
@@ -69,13 +75,16 @@ check("見張り判定: ファイルを落とした見張り drop:<UUID>", Awake
 check("見張り判定: --run", AwakePure.isRequested(session: "run-12345"))
 check("見張り判定: --watch-pid", AwakePure.isRequested(session: "pid-77"))
 check("見張り判定: --watch-file", AwakePure.isRequested(session: "file-9001"))
-check("見張り判定: ドロップの動作の実行 drop:名前:回数 は対象外", !AwakePure.isRequested(session: "drop:縮小コピー:3"))
-check("見張り判定: UUID 風でない drop: は対象外", !AwakePure.isRequested(session: "drop:abc") && !AwakePure.isRequested(session: "drop:"))
+check("見張り判定: ドロップの動作の実行 drop:名前:回数 も対象（監督の判断 b）", AwakePure.isRequested(session: "drop:縮小コピー（横 1280）:3") && AwakePure.isRequested(session: "drop:名前に:コロン:12"))
+check("見張り判定: 形の崩れた drop: は対象外", !AwakePure.isRequested(session: "drop:abc") && !AwakePure.isRequested(session: "drop:")
+      && !AwakePure.isRequested(session: "drop:名前:") && !AwakePure.isRequested(session: "drop::3") && !AwakePure.isRequested(session: "drop:名前:x"))
+check("見張り元の pid: run- と file- だけ（pid- は見張り先の pid なので対象外）", AwakePure.ownerPid(session: "run-123") == 123 && AwakePure.ownerPid(session: "file-77") == 77
+      && AwakePure.ownerPid(session: "pid-5") == nil && AwakePure.ownerPid(session: "drop:" + uuid) == nil && AwakePure.ownerPid(session: "run-x") == nil)
 check("見張り判定: 自動見張り auto: は対象外", !AwakePure.isRequested(session: "auto:4242"))
 check("見張り判定: Claude Code cc- は対象外", !AwakePure.isRequested(session: "cc-3f2a"))
 check("見張り判定: 既定の cli は対象外", !AwakePure.isRequested(session: "cli") && !AwakePure.isRequested(session: "?"))
 check("見張り判定: 数字でない run-xx は対象外", !AwakePure.isRequested(session: "run-") && !AwakePure.isRequested(session: "run-12a"))
-check("見張り判定: UUID の後ろに足した drop: は対象外", !AwakePure.isRequested(session: "drop:" + uuid + ":1"))
+
 
 typealias AB = AwakePure.Battery
 var aw = AwakePure.State()
@@ -110,16 +119,19 @@ check("電池: 電池の無い Mac（nil）でも持つ", aStep(1, 0, nil) == .a
 
 // ===== 案 9 見張り中も空き容量を見る =====
 var fs = FreeSpaceGuard()
-check("空き: 取れなければ何もしない", !fs.feed(free: nil))
-check("空き: 5 GB 以上なら言わない", !fs.feed(free: 6_000_000_000) && !fs.feed(free: 5_000_000_000))
-check("空き: 5 GB を切ったら 1 回だけ言う", fs.feed(free: 4_999_999_999) && !fs.feed(free: 4_000_000_000) && !fs.feed(free: 1_000))
-check("空き: 戻って、また切っても言わない（1 回だけ）", !fs.feed(free: 9_000_000_000) && !fs.feed(free: 3_000_000_000))
+check("空き: 取れなければ何もしない", fs.feed(free: nil) == nil)
+check("空き: 5 GB 以上なら言わない", fs.feed(free: 6_000_000_000) == nil && fs.feed(free: 5_000_000_000) == nil)
+check("空き: 5 GB を切ったら 1 回だけ言う", fs.feed(free: 4_999_999_999) == .under5 && fs.feed(free: 4_000_000_000) == nil && fs.feed(free: 1_000) == nil)
+check("空き: 戻って、また切っても言わない（1 回だけ）", fs.feed(free: 9_000_000_000) == nil && fs.feed(free: 3_000_000_000) == nil)
 var fs2 = FreeSpaceGuard(startFree: 4_000_000_000)
-check("空き: 開始時にすでに 5 GB 未満なら、開始時の注意だけ（続けて言わない）", !fs2.feed(free: 3_900_000_000))
+check("空き: 開始時にすでに 5 GB 未満なら、5 GB の知らせは続けて言わない", fs2.feed(free: 3_900_000_000) == nil && fs2.feed(free: 1_000_000_000) == nil)
+check("空き: 開始時にすでに 5 GB 未満でも、1 GB を切ったら 1 回だけ言う（査読 G12）", fs2.feed(free: 999_999_999) == .under1 && fs2.feed(free: 100_000_000) == nil)
+var fs2b = FreeSpaceGuard(startFree: 500_000_000)
+check("空き: 開始時に 1 GB 未満なら、そこからは言わない（開始時の注意が出ている）", fs2b.feed(free: 100_000_000) == nil)
 var fs3 = FreeSpaceGuard(startFree: 8_000_000_000)
-check("空き: 開始時 5〜10 GB なら、あとで切ったときに言う", fs3.feed(free: 4_000_000_000))
+check("空き: 開始時 5〜10 GB なら、あとで切ったときに言う（1 GB では続けて言わない）", fs3.feed(free: 4_000_000_000) == .under5 && fs3.feed(free: 500_000_000) == nil)
 var fs4 = FreeSpaceGuard(startFree: nil)
-check("空き: 開始時に取れなくても、あとで切れば言う", fs4.feed(free: 1_000_000_000))
+check("空き: 開始時に取れなくても、あとで切れば言う", fs4.feed(free: 1_000_000_000) == .under5)
 check("空き: しきい値は 5 GB", FreeSpaceGuard.threshold == 5_000_000_000)
 
 // ===== 案 10 ネットの切断と復帰 =====
@@ -205,7 +217,17 @@ check("DL: 大文字の拡張子", DownloadPure.completed(before: snap(["A.ZIP.C
 check("DL: まだ途中なら言わない", DownloadPure.completed(before: snap(["a.zip.crdownload"]), after: snap(["a.zip.crdownload"])) == [])
 check("DL: 取り消し（途中ファイルだけ消えた）は言わない", DownloadPure.completed(before: snap(["a.zip.crdownload"]), after: snap([])) == [])
 check("DL: 途中ファイルが無かった新しいファイルは言わない", DownloadPure.completed(before: snap(["x.txt"]), after: snap(["x.txt", "new.zip"])) == [])
-check("DL: Chrome の Unconfirmed（名前が変わる）は本体を見つけられないので言わない", DownloadPure.completed(before: snap(["Unconfirmed 123.crdownload"]), after: snap(["real.zip"])) == [])
+check("DL: Unconfirmed の判定", DownloadPure.isUnconfirmed("Unconfirmed 123456.crdownload") && !DownloadPure.isUnconfirmed("a.zip.crdownload") && !DownloadPure.isUnconfirmed("Unconfirmed 1.part"))
+// 査読 G4：Chrome の Unconfirmed 123.crdownload（完了で本名に変わる）
+check("DL: Unconfirmed が消えて、新しい普通のファイルが 1 つだけ現れたら、その名前で知らせる", DownloadPure.completed(before: snap(["Unconfirmed 123.crdownload", "x.txt"]), after: snap(["real.zip", "x.txt"])) == ["real.zip"])
+check("DL: Unconfirmed がまだあれば言わない", DownloadPure.completed(before: snap(["Unconfirmed 123.crdownload"]), after: snap(["Unconfirmed 123.crdownload", "other.zip"])) == [])
+check("DL: Unconfirmed が消えても新しいファイルが無ければ言わない（取り消し）", DownloadPure.completed(before: snap(["Unconfirmed 123.crdownload"]), after: snap([])) == [])
+check("DL: 新しいファイルが 2 つ以上なら取り違えないよう言わない", DownloadPure.completed(before: snap(["Unconfirmed 123.crdownload"]), after: snap(["a.zip", "b.zip"])) == [])
+check("DL: Unconfirmed が 2 つ同時に消えたら言わない", DownloadPure.completed(before: snap(["Unconfirmed 1.crdownload", "Unconfirmed 2.crdownload"]), after: snap(["a.zip"])) == [])
+check("DL: 新しいファイルが途中ファイル（名前が決まった中間の形）なら、まだ言わない", DownloadPure.completed(before: snap(["Unconfirmed 123.crdownload"]), after: snap(["real.zip.crdownload"])) == [])
+check("DL: 隠しファイルが現れただけなら言わない", DownloadPure.completed(before: snap(["Unconfirmed 123.crdownload"]), after: snap([".DS_Store"])) == [])
+check("DL: 普通の途中ファイルの完了と Unconfirmed の完了が同時でも、取り違えない", DownloadPure.completed(before: snap(["Unconfirmed 9.crdownload", "b.zip.crdownload"]), after: snap(["real.zip", "b.zip"])) == ["b.zip", "real.zip"])
+check("DL: Unconfirmed の完了の文", DownloadPure.message(DownloadPure.completed(before: snap(["Unconfirmed 123.crdownload"]), after: snap(["real.zip"]))) == "ダウンロードが終わりました：real.zip")
 check("DL: 変化がなければ空", DownloadPure.completed(before: snap(["a", "b.part"]), after: snap(["a", "b.part"])) == [])
 check("DL: 隠しファイルは対象外", DownloadPure.completed(before: snap([".a.crdownload"]), after: snap([".a"])) == [])
 check("DL: Firefox の空の仮ファイルが先にある（取り消しは大きさが同じ）", DownloadPure.completed(before: snap(["a.zip", "a.zip.part"], ["a.zip": 0]), after: snap(["a.zip"], ["a.zip": 0])) == [])

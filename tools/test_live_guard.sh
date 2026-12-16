@@ -21,7 +21,9 @@ s = s[:start] + '''        defaults.set(true, forKey:"deskpetWelcomed")
         startDesktop(); refreshAppearance()
         // Timer で動かす（main キューのブロックの中で RunLoop を回すと、別の main キューのブロックが動かないため）
         Timer.scheduledTimer(withTimeInterval:0.4, repeats:false) { [self] _ in
-            func require(_ ok:Bool, _ name:String) { if !ok { print("FAIL",name); exit(1) }; print("OK",name) }
+            // DESKPET_TEST_KEEP_GOING=1 なら、落ちても止まらずに最後まで走る（わざと壊す確認で、どの確認が落ちるかを全部見るため）
+            let keepGoing = ProcessInfo.processInfo.environment["DESKPET_TEST_KEEP_GOING"] == "1"
+            func require(_ ok:Bool, _ name:String) { if !ok { print("FAIL",name); if !keepGoing { exit(1) } } else { print("OK",name) } }
             func wait(_ s:Double) { RunLoop.current.run(until:Date().addingTimeInterval(s)) }
 ''' + body + '''
         }''' + s[end:]

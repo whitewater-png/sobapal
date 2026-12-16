@@ -968,7 +968,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func togglePomodoro() { if pomodoro.running { pomodoro.stop() } else { pomodoro.begin() } }
     @objc func askMemo() { memos.ask() }
     @objc func askKeep() { keeps.ask() }
-    @objc func toggleGaze() { gazeOn.toggle(); if !gazeOn { scene.gaze = nil; scene.body.zRotation = 0 } }
+    @objc func toggleGaze() { gazeOn.toggle(); if !gazeOn { scene.gaze = nil; scene.body.zRotation = 0; scene.onWake?() } }
     @objc func togglePerch() { perch.enabled.toggle() }
     @objc func toggleMacWatch() { macWatch.enabled.toggle() }
     @objc func toggleSignals() { signals.enabled.toggle(); updateRest() }

@@ -47,10 +47,14 @@ final class KeyCounter {
     private var prev: UInt32?
     private(set) var recent = 0                      // 直前の 1 分の差
     private var recentAt = Date.distantPast
+    private let source: () -> UInt32
 
-    private func read() -> UInt32 {
-        CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+    /// source は確認用に差し替えられる（ふだんは回数だけを返す OS の読み取り）
+    init(source: @escaping () -> UInt32 = { CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown) }) {
+        self.source = source
     }
+
+    private func read() -> UInt32 { source() }
 
     /// 1 分おきに呼ぶ。今日に足す回数を返す（初回は基準を覚えるだけで 0）
     @discardableResult

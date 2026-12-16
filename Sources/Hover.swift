@@ -48,7 +48,7 @@ enum HoverPure {
         var parts: [String] = []
         if let t = StatsText.duration(workSec, spaced: true) { parts.append("作業 \(t)") }
         if pomodoro > 0 { parts.append("ポモドーロ \(pomodoro) 回") }
-        if keysOn, keys > 0 { parts.append("打鍵 \(KeyCountLogic.amount(keys))") }
+        if keysOn, keys > 0 { parts.append("\(StatsText.keysLabel) \(KeyCountLogic.amount(keys))") }
         var lines: [String] = []
         if !parts.isEmpty { lines.append(parts.joined(separator: "・")) }
         if let n = next {
@@ -69,7 +69,7 @@ final class HoverPanel: NSPanel {
         ignoresMouseEvents = true
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        bubble.widthLimit = 340                                  // 「作業 1 時間 20 分・ポモドーロ 2 回・打鍵 1.2 万回」が 1 行に収まる幅
+        bubble.widthLimit = 340                                  // 「作業 1 時間 20 分・ポモドーロ 2 回・キーを打った回数 1.2 万回」が 1 行に収まる幅
         contentView = bubble
     }
     override var canBecomeKey: Bool { false }

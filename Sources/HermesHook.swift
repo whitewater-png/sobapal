@@ -36,11 +36,24 @@ enum HermesHookLogic {
         return out.isEmpty ? "_" : out
     }
 
+    /// 文字列の短い指紋（FNV-1a 32 ビットの 16 進 8 けた）。整形で情報が落ちた名前どうしを区別する
+    static func fingerprint(_ s: String) -> String {
+        var h: UInt32 = 2_166_136_261
+        for b in s.utf8 { h ^= UInt32(b); h = h &* 16_777_619 }
+        return String(format: "%08x", h)
+    }
+
+    /// safe に整える。文字を変えた・切ったときだけ「-指紋」を付けて（全体で limit 文字以内）、別の ID が同じ名前にならないようにする
+    static func tag(_ s: String, limit: Int) -> String {
+        if s.unicodeScalars.count <= limit, safe(s, limit: limit) == s { return s }
+        return safe(s, limit: limit - 9) + "-" + fingerprint(s)
+    }
+
     /// hermes:<プロファイル>:<セッション ID>（全体で 100 文字以内）
     static func sessionName(profile: String?, sessionID: String?) -> String {
         let p = (profile ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let s = (sessionID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return "hermes:\(p.isEmpty ? "default" : safe(p, limit: 24)):\(s.isEmpty ? "unknown" : safe(s, limit: 60))"
+        return "hermes:\(p.isEmpty ? "default" : tag(p, limit: 24)):\(s.isEmpty ? "unknown" : tag(s, limit: 60))"
     }
 
     /// Hermes のフック入力 → (場面, セッション名, プロファイル)。対象外は nil
@@ -81,9 +94,9 @@ enum HermesHookLogic {
         }
     }
 
-    /// 1 日たったものを消し、200 件を超えたら古い方から落とす
+    /// 1 日たったもの・未来の時刻のもの（時計を進めてから戻したなど。1 分の誤差は許す）を消し、200 件を超えたら古い方から落とす
     static func prune(_ table: inout [String: HermesTimes], now: Double) {
-        table = table.filter { now - $0.value.last <= keepSec }
+        table = table.filter { now - $0.value.last <= keepSec && $0.value.last <= now + 60 }
         if table.count > maxSessions {
             let keep = table.sorted { $0.value.last > $1.value.last }.prefix(maxSessions)
             table = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })

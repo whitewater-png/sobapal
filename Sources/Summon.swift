@@ -7,6 +7,11 @@ enum SummonLogic {
     static let minWalk: CGFloat = 30
     /// ショートカットは P・M・J の 3 つが必須、K（呼ぶ）は足りなくても全体を止めない
     static let requiredChords = 3, totalChords = 4
+    /// 登録できた数 → ショートカット全体が有効か（P・M・J の 3 つ以上）／K（呼ぶ）も使えるか（4 つそろった）
+    static func keysActive(registered n: Int) -> Bool { n >= requiredChords }
+    static func summonReady(registered n: Int) -> Bool { n >= totalChords }
+    /// 登録に失敗したとき全部やめるか：P・M・J（番号 0〜2）は必須、K（3）だけなら続ける
+    static func mustRegister(index i: Int) -> Bool { i < requiredChords }
 
     /// キャラの左端の x：中心がマウスの真下に来る。歩ける範囲（minX…maxX）は越えない。範囲が狭すぎるときは minX
     static func targetX(mouseX: CGFloat, petWidth: CGFloat, minX: CGFloat, maxX: CGFloat) -> CGFloat {

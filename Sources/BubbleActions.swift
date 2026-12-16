@@ -96,6 +96,8 @@ final class BubbleActions: NSObject {
     func offer(_ n: BubbleNotice) -> Bool {
         guard let app else { return false }
         hookBubble()
+        // 別の知らせのボタンが出ているあいだは差し替えない（吹き出しの文は前の知らせも言っているので、前のボタンを残す。新しい知らせは文だけ）
+        if panel.isVisible, let cur = notice, cur != n { return false }
         guard BubbleActionLogic.canShow(concealed: app.mo.concealed, quiet: app.quiet.holding,
                                         bubbleShowing: app.bubble.isVisible && app.bubble.locked) else { hideButtons(); return false }
         notice = n
@@ -128,7 +130,7 @@ final class BubbleActions: NSObject {
             stack.addArrangedSubview(btn)
         }
         let fit = stack.fittingSize
-        let pad: CGFloat = 6
+        let pad: CGFloat = 3        // 窓の余白は小さく（キャラの頭に重なる分、なでる・つかむ操作を邪魔しにくくする）
         let size = CGSize(width: fit.width + pad * 2, height: fit.height + pad * 2)
         let chrome = ButtonsChrome(frame: NSRect(origin: .zero, size: size))
         stack.frame = NSRect(x: pad, y: pad, width: fit.width, height: fit.height)

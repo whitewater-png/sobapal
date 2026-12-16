@@ -180,11 +180,19 @@ enum BondLogic {
 enum BondStore {
     static let key = "bond"
 
+    /// 読めなかった生データの退避先。すでに退避したものは上書きしない（2 回目の破損で 1 回目を失わない）。
+    /// 戻すときは `defaults read jp.ryo.deskpet bond.broken` で中身を見て、直した JSON を `bond` に書く
+    static let brokenKey = key + ".broken"
+
     static func load(_ defaults: UserDefaults, now: Date = Date()) -> BondData {
-        var raw = defaults.data(forKey: key)
-        if raw == nil, let s = defaults.string(forKey: key) { raw = Data(s.utf8) }
-        let r = BondLogic.decode(raw, today: BondLogic.dayKey(now))
-        if r.broken, let raw { defaults.set(raw, forKey: key + ".broken") }
+        let obj = defaults.object(forKey: key)
+        var raw: Data?
+        if let d = obj as? Data { raw = d } else if let s = obj as? String { raw = Data(s.utf8) }
+        var r = BondLogic.decode(raw, today: BondLogic.dayKey(now))
+        if obj != nil && raw == nil { r.broken = true }                   // Data でも文字列でもない型で入っていた
+        if r.broken, let obj, defaults.object(forKey: brokenKey) == nil {
+            defaults.set(raw ?? obj, forKey: brokenKey)
+        }
         return r.data
     }
 

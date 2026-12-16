@@ -177,10 +177,11 @@ final class IdleGovernor {
         let now = CACurrentMediaTime()
         guard enabled, now - lastPointer >= 0.016 else { return }
         lastPointer = now
-        pointerStep(now, mouse: mouse)
+        pointerStep(now, at: mouse)
     }
 
-    func pointerStep(_ now: Double = CACurrentMediaTime(), mouse: CGPoint? = nil) {
+    /// mouse は確認用（マウス位置を与えて、止まったままの判定を試す）。省くと本物のマウス位置
+    func pointerStep(_ now: Double = CACurrentMediaTime(), at mouse: CGPoint? = nil) {
         guard enabled, let app, app.scene != nil, app.panel != nil else { return }
         let dt = min(0.1, now - lastPointerTick); lastPointerTick = now
         pointerSteps += 1
@@ -190,10 +191,15 @@ final class IdleGovernor {
         // （近くのタイマーが 30 回/秒で呼んでも、マウスが動いていなければ延ばさない）
         if app.gazeOn, moved, f.insetBy(dx: -520, dy: -520).contains(m) { holdUntil = now + 0.4; wake() }
         if paused { app.pointerTick(dt, mouse: mouse) }   // 動いているときは、描くたびの処理（frame）が同じことをする
-        startNearTimerIfNeeded(m, f)
+        // キャラの近くでは、イベントが来なくても追えるよう短いタイマーで見る（透明な所と体のあいだの出入りなど）
+        if f.insetBy(dx: -30, dy: -30).contains(m) {
+            startNearTimerIfNeeded(m, f)
+        } else if app.view?.pressed != true {             // 離れたら止める（つかんでいる間は残す）
+            nearTimer?.invalidate(); nearTimer = nil
+        }
     }
 
-    /// キャラの近くでは、イベントが来なくても追えるよう短いタイマーで見る（透明な所と体のあいだの出入りなど）
+    /// マウスがキャラの近く（30pt 以内）なら近くのタイマーを起こす（pointerStep と、保険の描画 frameEnd から）
     private func startNearTimerIfNeeded(_ m: CGPoint, _ f: CGRect) {
         guard nearTimer == nil, f.insetBy(dx: -30, dy: -30).contains(m) else { return }
         let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.nearTick() }
@@ -202,7 +208,7 @@ final class IdleGovernor {
         nearTimer = t
     }
 
-    /// 確認用：マウス監視の数（オンなら 2、オフなら 0）・近くのタイマーが動いているか
+    /// 確認用：マウスの監視の数（オンなら global と local の 2 つ、オフなら 0）・近くのタイマーが動いているか
     var monitorCount: Int { monitors.count }
     var nearTimerActive: Bool { nearTimer != nil }
 
