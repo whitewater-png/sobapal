@@ -53,6 +53,9 @@ has   "X16 誕生日：通話中は言わない" StudioBond.swift "集中モー�
 has   "X17 Hermes の完了：おつかれさまです" HermesHook.swift "の作業が終わりました。おつかれさまです。"
 if grep -nE '"[^"]*(一緒に|仲良)' Sources/Bond.swift Sources/BondBox.swift | grep -v '^\S*:\s*//' | grep -q .; then fail "X17 なかよしの台詞・メニューをひらがなに揃える（「一緒に」「仲良」が文字列に残っている）"; else pass "X17 なかよしの台詞・メニューはひらがな（いっしょに・なかよく）"; fi
 
+# --- 配線（S2）：1 回きりの空き容量の知らせは、メモ・予定の吹き出しが出ていても捨てられない（lock: true） ---
+has   "S2 空き容量の知らせは lock: true（1 回きりなので捨てられない）" Drop.swift 'disk_low5", "保存先の空きが 5 GB を切りました。") ?? ""), hold: 12, lock: true)'
+
 # --- 設定の説明の数字が実装と合っているか（直さなかった説明も、値が動いたら気づけるように）---
 awakeH=$(num Awake.swift 's/.*maxHold *= *\([0-9][0-9]*\.*[0-9]*\) *\* *3600.*/\1/p'); awakeH=${awakeH%.*}
 has   "数字：眠らせない最長（実装 AwakePure.maxHold=${awakeH} 時間）が説明と同じ" GuardSettings.swift "（${awakeH:-?} 時間まで"
