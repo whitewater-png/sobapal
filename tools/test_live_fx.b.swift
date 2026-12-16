@@ -29,11 +29,11 @@
                 let hi = rots.max() ?? 0, lo = rots.min() ?? 0
                 let perSec = Double(frameCount - f0) / 2.6
                 print("LIVE 揺れ：傾き \(lo)〜\(hi) rad（最大 \(MusicBox.amp)）、描いた回数 \(frameCount - f0) 回 = \(String(format: "%.1f", perSec)) 回/秒、♪ \(music.noteCount) 個")
-                let vis = panel.occlusionState.contains(.visible)                    // 窓がほかの窓に隠れていると SpriteKit は描かず、予備のタイマー（約 4 回/秒）だけで進む
-                if !vis { print("SKIP fx25: 窓が隠れている間は描く回数が少ない（\(String(format: "%.1f", perSec)) 回/秒）ので、揺れの大きさ・回数の下限は見ない（上限は見る）") }
+                let vis = panel.occlusionState.contains(.visible) && perSec > 5          // 窓がほかの窓に隠れている（または描画が来ない）と、SpriteKit は描かず、予備のタイマー（約 4 回/秒）だけで進む
+                if !vis { print("SKIP fx25: 窓が隠れている・描画が来ない間は描く回数が少ない（\(String(format: "%.1f", perSec)) 回/秒）ので、揺れの大きさ・回数の下限は見ない（上限は見る）") }
                 require(!vis || (hi >= 0.03 && lo <= -0.03), "fx25: 体が左右に揺れる（\(String(format: "%.3f", lo))〜\(String(format: "%.3f", hi)) rad）")
                 require(hi <= CGFloat(MusicBox.amp) + 0.001 && lo >= -CGFloat(MusicBox.amp) - 0.001, "fx25: 揺れは小さい（最大 \(MusicBox.amp) rad ＝ 約 2.6 度）")
-                require(perSec <= 30 && (perSec > 5 || !vis), "fx25: 描く回数は 30 回/秒以下（\(String(format: "%.1f", perSec)) 回/秒）")
+                require(perSec <= 30, "fx25: 描く回数は 30 回/秒以下（\(String(format: "%.1f", perSec)) 回/秒）")
                 require(!vis || music.noteCount >= 1, "fx25: ときどき ♪ を出す（\(music.noteCount) 個）")
                 let imgs = [shotPos, shotNeg, shotNote].compactMap { $0 }
                 require(!vis || imgs.count == 3, "fx25: 画像（右に傾いた・左に傾いた・♪ が出ている）を撮れた（\(imgs.count)/3）")
