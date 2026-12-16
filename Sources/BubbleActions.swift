@@ -101,8 +101,8 @@ final class BubbleActions: NSObject {
         notice = n
         current = BubbleActionLogic.buttons(for: n)
         build()
+        panel.orderFrontRegardless()        // reposition は出ている窓にだけ働くので、先に出す
         reposition()
-        panel.orderFrontRegardless()
         return true
     }
 

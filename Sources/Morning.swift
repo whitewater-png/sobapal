@@ -64,7 +64,11 @@ final class MorningBox: NSObject {
         d.set(MorningLogic.dayKey(now), forKey: Self.sayKey)                     // 先に覚える（天気を待つ間に別のあいさつが重ならないように）
         let hour = Calendar.current.component(.hour, from: now)
         let finish: (String?) -> Void = { [weak self] weather in
-            guard let self, let app = self.app, let text = MorningLogic.sentence(hour: hour, events: events, weather: weather) else { return }
+            guard let self, let app = self.app else { return }
+            // 添えるものが何も無かった（天気だけがオンで取得に失敗した）ときは、いつものあいさつを出す
+            guard let text = MorningLogic.sentence(hour: hour, events: events, weather: weather) else {
+                app.say(source == .launch ? "hello_" + Lines.partOfDay() : "welcome_back"); return
+            }
             app.presentNotice(text, hold: 14)
         }
         guard weatherWanted else { finish(nil); return true }

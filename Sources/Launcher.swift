@@ -218,11 +218,16 @@ final class LauncherBox: NSObject {
     // MARK: 一覧を編集
     /// 無ければ見本を作る（あれば何も書き換えない）。Finder で表示する
     @objc func editList() {
+        ensureSample()
+        NSWorkspace.shared.activateFileViewerSelecting([Self.fileURL])
+    }
+
+    /// ファイルが無いときだけ見本を作る（既にあれば何も書き換えない）。作ったら true
+    @discardableResult
+    func ensureSample() -> Bool {
         let url = Self.fileURL
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: url.path) {
-            try? Data(LauncherLogic.sampleJSON.utf8).write(to: url, options: [.withoutOverwriting])
-        }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        guard !FileManager.default.fileExists(atPath: url.path) else { return false }
+        return (try? Data(LauncherLogic.sampleJSON.utf8).write(to: url, options: [.withoutOverwriting])) != nil
     }
 }
