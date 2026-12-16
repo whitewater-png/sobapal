@@ -89,8 +89,31 @@ enum LauncherLogic {
 
     /// 確認ダイアログの本文。コマンドの全文は、本文ではなく下のスクロールできる文字欄に出す
     static func approvalMessage(_ e: LauncherEntry) -> String {
-        "「\(e.name)」を実行します。\n下の欄が、実行するコマンドの全文です（\(e.target.count) 文字。長いときは欄を動かして最後まで読めます）。\n許可すると、名前もコマンドも同じあいだは、次から確認しません。"
+        let lines = e.target.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline }).count
+        var s = "「\(e.name)」を実行します。\n下の欄が、実行する内容の全文です（\(e.target.count) 文字・\(lines) 行。長いときは欄を動かして最後まで読めます）。\n「実行する」を押すと、名前も内容も変えないかぎり、次から確認しません。内容が呼ぶほかのファイルの中身は、確かめません。"
+        if hasBlankRun(e.target) { s += "\n空の行が続いています。欄を動かして、最後まで確かめてください。" }
+        return s
     }
+
+    /// 空（空白だけ）の行が n 行以上続いているか。先頭の 1 行だけが見えて、あとの内容が欄の外に隠れる書き方への注意（F1）
+    static func hasBlankRun(_ text: String, atLeast n: Int = 5) -> Bool {
+        var run = 0
+        for line in text.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline }) {
+            if line.allSatisfy({ $0.isWhitespace }) { run += 1; if run >= n { return true } } else { run = 0 }
+        }
+        return false
+    }
+
+    /// 「書き方を見る」の文（X15。一覧は利用者が書くので、書ける種類と決まりをメニューから読めるようにする）
+    static let helpText = """
+    「よく使うもの」は、launcher.json に 1 件ずつ {"name": 表示名, "kind": 種類, "target": 中身} の形で書きます。
+    種類（kind）は 4 つです。
+    ・app … アプリの場所（例：/System/Applications/Calculator.app）
+    ・folder … フォルダの場所（例：~/Downloads）
+    ・url … ページの住所。https:// か http:// で始まるものだけ開きます
+    ・script … 実行するコマンド（\(scriptLimit) 文字まで）。1 本ずつ、実行の前に全文を見せて確認します
+    全部で \(maxCount) 件までです。読めなかった項目は飛ばして、メニューに件数を出します。
+    """
 
     /// メニューに添える注意書き（読めなかった件数など）
     static func notices(_ l: Loaded) -> [String] {
@@ -145,7 +168,7 @@ final class LauncherBox: NSObject {
     static func askConfirm(_ e: LauncherEntry) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
-        a.messageText = "スクリプトを実行しますか？"
+        a.messageText = "「\(e.name)」を実行しますか？"
         a.informativeText = LauncherLogic.approvalMessage(e)
         a.accessoryView = commandView(for: e)
         a.addButton(withTitle: "実行する"); a.addButton(withTitle: "やめる")
@@ -179,6 +202,7 @@ final class LauncherBox: NSObject {
         if snapshot.entries.isEmpty { let it = sub.addItem(withTitle: "（まだ何もありません）", action: nil, keyEquivalent: ""); it.isEnabled = false }
         for n in LauncherLogic.notices(snapshot) { sub.addItem(withTitle: n, action: nil, keyEquivalent: "").isEnabled = false }
         sub.addItem(.separator())
+        let help = sub.addItem(withTitle: "書き方を見る", action: #selector(showHelp), keyEquivalent: ""); help.target = self
         let edit = sub.addItem(withTitle: "一覧を編集…", action: #selector(editList), keyEquivalent: ""); edit.target = self
         menu.addItem(withTitle: "よく使うもの", action: nil, keyEquivalent: "").submenu = sub
     }
@@ -243,6 +267,16 @@ final class LauncherBox: NSObject {
     }
 
     // MARK: 一覧を編集
+    /// 書ける種類と決まりを見せる（X15）
+    @objc func showHelp() {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = "よく使うものの書き方"
+        a.informativeText = LauncherLogic.helpText
+        a.addButton(withTitle: "閉じる")
+        a.runModal()
+    }
+
     /// 無ければ見本を作る（あれば何も書き換えない）。Finder で表示する
     @objc func editList() {
         ensureSample()

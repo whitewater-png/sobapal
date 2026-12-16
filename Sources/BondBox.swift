@@ -57,7 +57,7 @@ final class BondBox: NSObject {
             if reacting && waited < 40 { self.waitThenLevelUp(since: since); return }
             self.levelUpPending = false
             if !reacting && self.mayJump { app.scene.play(.jumping, loops: 2) }
-            app.speak(app.line("bond_up", "もっと仲良くなれた気がします。"), hold: 7)
+            app.speak(app.line("bond_up", "もっとなかよくなれた気がします。"), hold: 7)
         }
     }
 
@@ -86,7 +86,7 @@ final class BondBox: NSObject {
         if key.hasPrefix("b") {
             app.speak(app.line("birthday", "お誕生日おめでとうございます。"), hold: 10)
         } else if let n = Int(key.dropFirst()) {
-            app.speak(BondLogic.anniversaryText(days: n, template: app.line("bond_days", "一緒に {n} 日目です。いつもありがとうございます。")), hold: 10)
+            app.speak(BondLogic.anniversaryText(days: n, template: app.line("bond_days", "いっしょに {n} 日目です。いつもありがとうございます。")), hold: 10)
         }
         return true
     }

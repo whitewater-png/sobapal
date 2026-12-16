@@ -8,7 +8,7 @@ struct KeyCountCard: View {
     var body: some View {
         Card("打った回数", footer: "キーを押した回数だけを数えます。何を打ったかは読みません。保存するのは 1 日の合計だけで（いつ打ったかは残しません）、直近 14 日ぶんです。オフにしても、保存済みの合計は残ります（表示と数えるのをやめるだけです）。") {
             KeyToggleRow(m: m, key: "keyCount", title: "打った回数を数える", detail: "今日の記録に「キーを打った回数 1.2 万回」のように出ます")
-            KeyToggleRow(m: m, key: "typingQuiet", title: "たくさん打っている間は静かに", detail: "1 分に 150 回を超えるあいだは、ひとりごとを控えます。お知らせは止めません", last: true)
+            KeyToggleRow(m: m, key: "typingQuiet", title: "たくさん打っている間は、ひとりごとを控える", detail: "1 分に 150 回を超えるあいだは、ひとりごとを控えます。お知らせは止めません", last: true)
         }
     }
 }
@@ -66,7 +66,7 @@ struct BondBirthdayCard: View {
 
     /// 説明文。言わない場面は、実際に見分けられる範囲だけを書く（邪魔しないモードがオフだと画面共有を見分けられない）
     static func footer(quietOn: Bool) -> String {
-        let base = "月と日の両方を選ぶと、その日に 1 回お祝いします（なくても大丈夫です）。Zoom の画面共有中・全画面・集中モード中は言わず、あとで言います。"
+        let base = "月と日の両方を選ぶと、その日に 1 回お祝いします（設定しなくても大丈夫です）。Zoom の画面共有中・全画面・集中モード中・通話中は言わず、あとで言います。"
         return quietOn ? base : base + "いま「邪魔しないモード」がオフなので、画面共有中でも言うことがあります。"
     }
 }

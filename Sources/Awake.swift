@@ -129,10 +129,10 @@ final class AwakeBox: NSObject {
         case .release: releaseAssertion()
         case .releaseLimit:
             releaseAssertion()
-            app.speak(app.line("awake_limit", "3 時間たったので、スリープを止めるのをやめました。"))
+            app.speak(app.line("awake_limit", "3 時間たったので、Mac が眠れるようにしました。"))
         case .releaseBattery:
             releaseAssertion()
-            app.speak(app.line("awake_battery", "電池が少なくなったので、スリープを止めるのをやめました。"))
+            app.speak(app.line("awake_battery", "電池が少なくなったので、Mac が眠れるようにしました。"))
         }
         // タイマーは持っている間だけ（作れなかったとき・放したときは止める）
         if holding { startTimer() } else { stopTimer() }

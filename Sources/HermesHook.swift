@@ -89,7 +89,7 @@ enum HermesHookLogic {
         case .end(let completed):
             let t = table.removeValue(forKey: p.session)
             guard completed, let t, now - t.last <= staleGap, now - t.first >= doneAfter else { return .idle(session: p.session) }
-            let text = p.profile == "default" ? "Hermes の作業が終わりました。" : "Hermes（\(p.profile)）の作業が終わりました。"
+            let text = p.profile == "default" ? "Hermes の作業が終わりました。おつかれさまです。" : "Hermes（\(p.profile)）の作業が終わりました。おつかれさまです。"
             return .done(session: p.session, text: text)
         }
     }

@@ -82,11 +82,12 @@ enum WeatherLogic {
         }
     }
 
-    /// 例「晴れ・最高 12°」。コードが分からない・気温が変なときは nil（天気なし）
+    /// 例「晴れ、最高気温は 12 度」（吹き出しでは「今日の天気は晴れ、最高気温は 12 度です。」。氷点下は「マイナス 3 度」）。コードが分からない・気温が変なときは nil（天気なし）
     static func text(code: Int, max: Double) -> String? {
         let ja = codeJa(code)
         guard !ja.isEmpty, max.isFinite, (-80...60).contains(max) else { return nil }
-        return "\(ja)・最高 \(Int(max.rounded()))°"
+        let n = Int(max.rounded())
+        return "\(ja)、最高気温は \(n < 0 ? "マイナス \(-n)" : "\(n)") 度"
     }
 }
 // PURE-END

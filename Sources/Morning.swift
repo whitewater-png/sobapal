@@ -41,7 +41,7 @@ enum MorningLogic {
                 s += "\(morning ? "今日の予定は" : "今日のこれからの予定は") \(events.count) 件、最初は \(c.hour ?? 0):\(String(format: "%02d", c.minute ?? 0))「\(t.isEmpty ? "予定" : t)」です。"
             } else { s += morning ? "今日は予定がありません。" : "今日はもう予定がありません。" }
         }
-        if !w.isEmpty { s += "今日の天気は、\(w)です。" }
+        if !w.isEmpty { s += "今日の天気は\(w)です。" }
         return s
     }
 }

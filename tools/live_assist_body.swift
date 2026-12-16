@@ -205,11 +205,11 @@
             let d = defaults
             for k in ["morningDay", "weatherDay", "weatherText", "weatherOn", "weatherPlace"] { d.removeObject(forKey: k) }
             var asked: [String] = []
-            morning.fetchWeather = { place, done in asked.append(place); done("晴れ・最高 12°") }
+            morning.fetchWeather = { place, done in asked.append(place); done("晴れ、最高気温は 12 度") }
             require(!morning.greet(.launch), "20 calendar off + weather off -> normal greeting")
             d.set(true, forKey: "weatherOn"); d.set("東京", forKey: "weatherPlace")
             require(morning.greet(.launch) && asked == ["東京"], "20 weather on -> replaced greeting, fetched once (asked \(asked))")
-            require(bubble.isVisible && bubble.bubble.full.contains("今日の天気は、晴れ・最高 12°です。"), "20 greeting text: \(bubble.bubble.full.replacingOccurrences(of: "\n", with: "⏎"))")
+            require(bubble.isVisible && bubble.bubble.full.contains("今日の天気は晴れ、最高気温は 12 度です。"), "20 greeting text: \(bubble.bubble.full.replacingOccurrences(of: "\n", with: "⏎"))")
             require(d.string(forKey: "morningDay") == MorningLogic.dayKey(Date()) && d.string(forKey: "weatherDay") == MorningLogic.dayKey(Date()), "20 remembers today (said + weather)")
             require(!morning.greet(.welcomeBack) && asked.count == 1, "20 second time today: not again (no double, no fetch)")
             d.set("2000-01-01", forKey: "morningDay")
@@ -223,7 +223,7 @@
             reset()
             // 天気がオフなら、地名があっても通信しない（査読 A4）
             asked = []
-            morning.fetchWeather = { place, done in asked.append(place); done("晴れ・最高 12°") }
+            morning.fetchWeather = { place, done in asked.append(place); done("晴れ、最高気温は 12 度") }
             d.set(false, forKey: "weatherOn"); d.set("東京", forKey: "weatherPlace")
             require(!morning.greet(.launch) && asked.isEmpty && d.string(forKey: "morningDay") == nil, "20 weatherOn=false + place set: no request, normal greeting, day not consumed")
             // 天気がオフでも予定は言う（通信しない）

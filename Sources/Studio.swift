@@ -60,7 +60,12 @@ enum StudioPrefs {
         }
     }
     /// 新規キーだけを初期値に戻す（既存の設定・メモ・記録・位置には触れない）
-    static func reset(_ d: UserDefaults) { for (k, _) in specs { d.removeObject(forKey: k) } }
+    static func reset(_ d: UserDefaults) {
+        for (k, _) in specs { d.removeObject(forKey: k) }
+        for k in alsoReset { d.removeObject(forKey: k) }
+    }
+    /// 設定のリセットで一緒に忘れるもの：スクリプトの許可の記録（忘れると、また 1 本ずつ確認する＝安全側。F3）。旧 launcherApprovedHash は読まないが、残さない
+    static let alsoReset = ["launcherApproved", "launcherApprovedHash"]
     /// 未登録キーの既定値だけ登録する（親が起動時に呼べる）
     static func register(_ d: UserDefaults = .standard) { d.register(defaults: defaultValues) }
 }
@@ -102,7 +107,7 @@ enum StudioFlags {
         StudioFlag(id: "macWatch", title: "Mac の調子を見る", detail: "重い・熱いときに知らせます", key: "macWatch", fallback: true, get: { $0.macWatch.enabled }, toggle: { $0.toggleMacWatch() }),
         StudioFlag(id: "signals", title: "Claude Code・見張りの知らせ", detail: "終わった・止まったを教えます", key: "signals", fallback: true, get: { $0.signals.enabled }, toggle: { $0.toggleSignals() }),
         StudioFlag(id: "autoWatch", title: "重い処理を自動で見張る", detail: "長い処理の終わりを知らせます", key: "autoWatch", fallback: false, get: { $0.autoWatch.enabled }, toggle: { $0.toggleAutoWatch() }),
-        StudioFlag(id: "quiet", title: "邪魔しないモード", detail: "画面共有・全画面・集中モード中は黙ります", key: "quiet", fallback: true, get: { $0.quiet.enabled }, toggle: { $0.toggleQuiet() }),
+        StudioFlag(id: "quiet", title: "邪魔しないモード", detail: "画面共有・全画面・集中モード・通話中は黙ります", key: "quiet", fallback: true, get: { $0.quiet.enabled }, toggle: { $0.toggleQuiet() }),
         StudioFlag(id: "away", title: "離席したら眠る", detail: "戻ると「おかえり」と言います", key: "away", fallback: true, get: { $0.away.enabled }, toggle: { $0.toggleAway() }),
         StudioFlag(id: "calendar", title: "次の予定を知らせる", detail: "カレンダーへのアクセスを求めます", key: "calendar", fallback: false, get: { $0.calendar.enabled }, toggle: { $0.toggleCalendar() }),
         // LANE-FLAGS: perf
@@ -488,9 +493,9 @@ struct DisplayPage: View {
             KeyToggleRow(m: m, key: "petFade", title: "マウスが近いと薄くする", detail: nil)
             KeyToggleRow(m: m, key: "petShareHide", title: "Zoom の画面共有中は隠れる", detail: "検出には数秒かかります。機密画面は共有前に手動で隠してください")
             ToggleRow(m: m, id: "overlay")
-            KeyToggleRow(m: m, key: "petEco", title: "省エネ（自動）", detail: "低電力モードや本体が熱いときに、描く回数を減らします。なめらかな絵は動きが少し粗くなります")
-            KeyToggleRow(m: m, key: "petEcoBattery", title: "電池のときも省エネ", detail: "「省エネ（自動）」がオンのとき、電源につながっていなくても同じようにします")
-            KeyToggleRow(m: m, key: "petIdlePause", title: "止まっている間は描かない", detail: "じっとしている間は、絵が変わるときだけ描きます。動きがおかしいときはオフにしてください", last: true)
+            KeyToggleRow(m: m, key: "petEco", title: "省エネ（自動）", detail: "低電力モードや本体が熱いときに、動きを控えめにして Mac の負担を減らします。なめらかな絵は動きが少し粗くなります")
+            KeyToggleRow(m: m, key: "petEcoBattery", title: "電池のときも省エネ", detail: "電池で動いているときも、同じように省エネにします（「省エネ（自動）」がオンのとき）")
+            KeyToggleRow(m: m, key: "petIdlePause", title: "止まっている間は更新を休む", detail: "キャラが動いていないあいだは画面の更新を休んで、Mac の負担を減らします。動きがおかしいときはオフにしてください", last: true)
         }
         if m.hidePet != nil {
             Card("ちょっと隠す", footer: "メニューバーのメニューからも戻せます。") {

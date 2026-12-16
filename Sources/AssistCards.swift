@@ -21,7 +21,7 @@ struct BreakCareCard: View {
 struct WeatherCard: View {
     @ObservedObject var m: StudioModel
     var body: some View {
-        Card("朝のひとこと", footer: "オンにすると、朝のあいさつに今日の天気を添えます。地名と、その場所の緯度・経度を、天気のサービス（Open-Meteo）に送ります。1 日に 1 回だけ取ります（地名が見つからないときは、「市」「都」を付けて数回探します。失敗しても取り直しません）。\n天気: Open-Meteo.com（CC BY 4.0）") {
+        Card("朝のひとこと", footer: "オンにすると、朝のあいさつに今日の天気を添えます（「ときどき話しかける」がオンのとき）。地名と、その場所の緯度・経度を、天気のサービス（Open-Meteo）に送ります。取るのは 1 日に 1 回だけです。\n天気: Open-Meteo.com（CC BY 4.0）") {
             KeyToggleRow(m: m, key: "weatherOn", title: "天気を添える", detail: "地名を天気のサービスに送ります")
             Row(title: "地名", detail: "例：東京", last: true) {
                 TextField("東京", text: m.binding("weatherPlace", m.string)).textFieldStyle(.roundedBorder).frame(width: 190)

@@ -5,10 +5,10 @@ import SwiftUI
 struct TouchCard: View {
     @ObservedObject var m: StudioModel
     var body: some View {
-        Card("さわったときの動き", footer: "「じっとしている」や macOS の「視差効果を減らす」がオンのときは、投げられる動きと傾きは出ません。") {
+        Card("さわったときの動き", footer: "「じっとしている」や macOS の「視差効果を減らす」がオンのときは、投げられる動きと傾きは出ません。省エネのときも、傾きは出ません。") {
             KeyToggleRow(m: m, key: "petToss", title: "投げられる", detail: "つかんで勢いよく放すと飛んで、画面のふちで跳ね返ります。動かしている間は少し傾きます")
-            KeyToggleRow(m: m, key: "petPeek", title: "画面のはしでひょっこり", detail: "オンにすると、画面の左右のはしに置いたとき半分隠れて、近づくと顔を出します（隣の画面がある側では使いません）")
-            KeyToggleRow(m: m, key: "hoverInfo", title: "のせるだけで今日の様子", detail: "マウスを 1 秒のせると、今日の作業時間などを小さく出します。画面共有の見分けは Zoom だけなので、ほかのアプリで画面を共有するときは、オフにしておくと安心です", last: true)
+            KeyToggleRow(m: m, key: "petPeek", title: "画面のはしでひょっこり", detail: "オンにすると、画面の左右のはしに置いたとき半分隠れて、マウスが近づくと顔を出します。クリックすると画面の中へ戻ります（隣の画面や Dock がある側では使いません）")
+            KeyToggleRow(m: m, key: "hoverInfo", title: "のせるだけで今日の様子", detail: "マウスを 1 秒のせると、今日の作業時間や次の予定を小さく出します。画面共有の見分けは Zoom だけなので、ほかのアプリで共有するときはオフにしてください", last: true)
         }
     }
 }

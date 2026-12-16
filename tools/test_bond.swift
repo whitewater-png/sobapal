@@ -115,11 +115,15 @@ let neg = BondLogic.decode(Data(#"{"first":"2026-13-45","points":-10}"#.utf8), t
 check("負の点は 0・ありえない日付は今日", neg.data.points == 0 && neg.data.first == t0)
 let hugeSaid = BondLogic.decode(Data(("{\"said\":[" + (0..<500).map { "\"d\($0)\"" }.joined(separator: ",") + "]}").utf8), today: t0)
 check("読むときに切り詰めない（言った印 500 件がそのまま）", hugeSaid.data.said.count == 500)
-check("メニューの 1 行", BondLogic.menuLine(BondData(first: "2026-11-24", points: 40), today: "2026-12-16") == "なかよし ★★☆☆☆・一緒に 23 日目")
+check("メニューの 1 行", BondLogic.menuLine(BondData(first: "2026-11-24", points: 40), today: "2026-12-16") == "なかよし ★★☆☆☆・いっしょに 23 日目")
 check("台詞の既定は段階 1〜4 に各 2〜3 個", (1...4).allSatisfy { (2...3).contains(BondLogic.defaultLines(stage: $0).count) } && BondLogic.defaultLines(stage: 0).isEmpty)
 check("台詞は 60 文字以内で改行なし", (1...4).flatMap { BondLogic.defaultLines(stage: $0) }.allSatisfy { $0.count <= 60 && !$0.contains("\n") })
-check("記念日の台詞（100 日目）", BondLogic.anniversaryText(days: 100, template: "一緒に {n} 日目です。いつもありがとうございます。") == "一緒に 100 日目です。いつもありがとうございます。")
-check("記念日の台詞（365 日目は 1 年と添える）", BondLogic.anniversaryText(days: 365, template: "一緒に {n} 日目です。").contains("1 年"))
+// X1・X2：既存の lines.json と同じく呼びかけ・自分の呼び方を使わない／音を聞くとは言わない（打った回数しか数えない・マイクは使わない）
+let bondAll = (1...4).flatMap { BondLogic.defaultLines(stage: $0) }
+check("X2 台詞に呼びかけ・自分の呼び方（あなた・きみ・わたし・ぼく）を使わない", !bondAll.contains { l in ["あなた", "きみ", "わたし", "ぼく", "私", "僕", "君"].contains { l.contains($0) } })
+check("X1 台詞に「音」「聞」を使わない（音は聞かない）", !bondAll.contains { $0.contains("音") || $0.contains("聞") })
+check("記念日の台詞（100 日目）", BondLogic.anniversaryText(days: 100, template: "いっしょに {n} 日目です。いつもありがとうございます。") == "いっしょに 100 日目です。いつもありがとうございます。")
+check("記念日の台詞（365 日目は 1 年と添える）", BondLogic.anniversaryText(days: 365, template: "いっしょに {n} 日目です。").contains("1 年"))
 check("確率は段階が上がるほど増えるが 0.5 未満", (1...4).map { BondLogic.murmurChance(stage: $0) } == (1...4).map { BondLogic.murmurChance(stage: $0) }.sorted() && BondLogic.murmurChance(stage: 0) == 0 && BondLogic.murmurChance(stage: 4) < 0.5)
 
 // ===== 案 11 Hermes のフック =====
@@ -136,7 +140,7 @@ check("29 秒の作業は完了にしない（解除）", HermesHookLogic.decide
 check("終わったら覚えを消す", tb29.isEmpty)
 var tb30 = tb
 let d30 = HermesHookLogic.decide(endOK, table: &tb30, now: 1030)
-check("30 秒ちょうどは完了", d30 == .done(session: "hermes:default:sess_abc123", text: "Hermes の作業が終わりました。") && tb30.isEmpty)
+check("30 秒ちょうどは完了", d30 == .done(session: "hermes:default:sess_abc123", text: "Hermes の作業が終わりました。おつかれさまです。") && tb30.isEmpty)
 var tb300 = tb
 check("5 分の作業は完了", { if case .done = HermesHookLogic.decide(endOK, table: &tb300, now: 1300) { return true }; return false }())
 var empty: [String: HermesTimes] = [:]
@@ -151,7 +155,7 @@ for (label, extra) in [("失敗", #"{"completed":false,"failed":true,"interrupte
 var tbNamed = HermesTimes(first: 0, last: 0)
 var tn: [String: HermesTimes] = ["hermes:henrietta:s1": tbNamed]
 let endNamed = json(#"{"hook_event_name":"on_session_end","session_id":"s1","profile":"henrietta","extra":{"completed":true}}"#)
-check("default 以外のプロファイルは文に添える", HermesHookLogic.decide(endNamed, table: &tn, now: 100) == .done(session: "hermes:henrietta:s1", text: "Hermes（henrietta）の作業が終わりました。"))
+check("default 以外のプロファイルは文に添える", HermesHookLogic.decide(endNamed, table: &tn, now: 100) == .done(session: "hermes:henrietta:s1", text: "Hermes（henrietta）の作業が終わりました。おつかれさまです。"))
 tbNamed.last = 1
 for name in ["pre_tool_call", "pre_llm_call", "post_llm_call", "on_session_start", "subagent_stop", "on_tool_start", "", "Post_Tool_Call"] {
     var t: [String: HermesTimes] = [:]

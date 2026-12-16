@@ -36,7 +36,7 @@ func run(_ place: String, _ fake: Fake, timeout: Double = 1, wait: Double = 0.4)
 do {
     let f = Fake([.some(geoNone), .some(geoOK), .some(fc)])
     let r = run("東京", f)
-    check("東京：結果は「晴れ・最高 12°」で 1 回だけ返る", r.result == .some("晴れ・最高 12°") && r.calls == 1, "\(String(describing: r.result)) \(r.calls)")
+    check("東京：結果は「晴れ、最高気温は 12 度」で 1 回だけ返る", r.result == .some("晴れ、最高気温は 12 度") && r.calls == 1, "\(String(describing: r.result)) \(r.calls)")
     check("東京：問い合わせは 3 回（市→都→予報）", f.urls.count == 3, "\(f.urls)")
     let names = f.urls.prefix(2).map { URLComponents(url: $0, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "name" }!.value! }
     check("東京：送った地名は 東京市・東京都 の順", names == ["東京市", "東京都"], "\(names)")
