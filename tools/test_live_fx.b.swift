@@ -122,6 +122,51 @@
                 defaults.removeObject(forKey: "quiet"); defaults.removeObject(forKey: "quietCall"); quiet.refreshNow()
             }
 
+            // ===== R1 本当の経路：forced なし（実測の道）のまま、機器の読み取りだけを差し替えて、マイクが使用中なら揺れないこと =====
+            // 差し替えるのは music.outputProbe / micProbe（背景キューで呼ぶ読み取り。既定は MusicProbe.outputRunning / CallProbe.inUse）。時計は純粋時計（5 秒ずつ 110 秒ぶん）
+            var rClock = 5000.0, outCalls = 0, micCalls = 0, rProbe0 = 0, rMic0 = 0
+            let rLock = NSLock()
+            let stuck = DispatchSemaphore(value: 0)
+            step(0.1) { [self] in
+                music.forced = false; music.micForced = nil; music.poll(); fx.clear()                   // いったん鳴りやめる（数え直し）
+                music.clock = { rClock }
+                music.outputProbe = { rLock.lock(); outCalls += 1; rLock.unlock(); return true }          // 出力：使用中
+                music.micProbe = { rLock.lock(); micCalls += 1; rLock.unlock(); return true }             // マイク：使用中
+                defaults.set(false, forKey: "quiet"); defaults.set(false, forKey: "quietCall"); quiet.refreshNow()   // 邪魔しないモードも通話の判定も切る（マイクの読み取りだけで止まること）
+                music.forced = nil                                                                      // 実測の道（forced なし）
+                rProbe0 = music.probeCount
+            }
+            for _ in 0..<22 { step(0.08) { [self] in rClock += 5; music.poll() } }                       // 5 秒ずつ 110 秒ぶん
+            step(0.3) { [self] in
+                rLock.lock(); let o = outCalls, m = micCalls; rLock.unlock()
+                require(music.forced == nil && rClock >= 5110, "fx25 R1: （準備）forced なしのまま、純粋時計で 110 秒たった（時計 \(rClock)）")
+                require(!music.swaying, "fx25 R1: 実測の道で「出力 使用中・マイク 使用中」が 110 秒続いても、揺れ始めない（通話のはじめの 15〜20 秒に揺れない）")
+                require(music.probeCount - rProbe0 >= 15 && o >= 15, "fx25 R1: 機器の読み取りが繰り返し行われている（読んだ回数 \(music.probeCount - rProbe0)・出力 \(o) 回）")
+                require(m >= 15, "fx25 R1: 出力が使用中のあいだは、マイクの読み取りも行われている（\(m) 回。マイクの結果を使わない・読まない形に壊すとここで落ちる）")
+                rMic0 = m
+                music.micProbe = { rLock.lock(); micCalls += 1; rLock.unlock(); return false }            // マイクが空いた
+                rClock += 5; music.poll()
+            }
+            step(0.3) { [self] in
+                require(music.swaying && micCalls > rMic0, "fx25 R1: マイクが空くと、鳴り続けているぶんすぐ揺れ始める（同じ実測の道）")
+                // S5・R4：背景の読み取りが戻らないとき（coreaudiod が詰まる）でも、5 秒たてば「読めなかった」とみなして揺れが止まる
+                music.outputProbe = { stuck.wait(); return true }
+                rClock += 5; music.poll()                                                               // 新しい読み取りを始める（戻ってこない）
+                rClock += 2; music.poll()
+                require(music.swaying, "fx25 S5: 読み取りが戻らなくても、2 秒ではまだ止めない")
+                rClock += 6; music.poll()
+                require(!music.swaying, "fx25 S5: 読み取りが 5 秒戻らなければ「読めなかった」とみなして揺れが止まる")
+                stuck.signal()                                                                          // 詰まりを解く
+            }
+            step(0.3) { [self] in
+                music.outputProbe = { MusicProbe.outputRunning() }; music.micProbe = { CallProbe.inUse() }   // 後始末：既定の読み取りに戻す
+                music.forced = false; music.micForced = nil; music.poll(); fx.clear()
+                music.clock = { musicClock }
+                defaults.removeObject(forKey: "quiet"); defaults.removeObject(forKey: "quietCall"); quiet.refreshNow()
+                music.forced = true; music.micForced = false; music.poll(); musicClock += 31; music.poll()   // 次の確認のために、鳴り続けて揺れている状態に戻す
+                require(music.swaying, "fx25 R1: （後始末）読み取りを既定に戻し、揺れている状態に戻した")
+            }
+
             // ===== 合流で壊れやすい 2 点（REPORT §5-3）=====
             // (1) touch（案 24）が view.onDragStart を包んでも、びっくり（案 30）と touch の傾きの両方が動く
             // (2) 音楽の揺れの最中につかんでも、傾きを書くのが重ならない（つかんだ瞬間に揺れが止まり、放して戻している間は揺れ・照れの揺すりが書かない）

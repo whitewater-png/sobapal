@@ -110,6 +110,11 @@ final class MusicBox: NSObject {
     private var lastRunning = false, micBusy = false             // 直近の読み取り（場面が急に変わったとき、読み直さずに見直すため）
     private var sample: (at: Double, running: Bool, mic: Bool)?
     private var probing = false
+    private var probeStart = 0.0                                 // 背景の読み取りを始めた時刻（clock）。戻らないまま probeTimeout たったら「読めなかった」とみなす（R4・S5）
+    static let probeTimeout = 5.0
+    /// 確認用：機器の読み取り（背景キューで呼ぶ）。実測の道（forced なし）をそのまま通したまま、読んだ結果だけ差し替えられる（R1）
+    var outputProbe: () -> Bool? = { MusicProbe.outputRunning() }
+    var micProbe: () -> Bool? = { CallProbe.inUse() }
     static let amp = 0.045                                       // 最大の傾き（rad。約 2.6 度。頭の高さで ±7pt ほど）
     static let sampleKeep = 2.0                                  // 機器の読み取りは、揺れている間の 0.5 秒おきの見直しでも 2 秒に 1 回まで
 
@@ -134,17 +139,22 @@ final class MusicBox: NSObject {
         guard app?.scene != nil else { return }
         guard enabled else { sample = nil; apply(running: false, mic: false); return }       // オフなら機器も読まない
         if let f = forced { apply(running: f, mic: micForced ?? false); return }
-        let now = CACurrentMediaTime()
-        if let s = sample, now - s.at < Self.sampleKeep { apply(running: s.running, mic: s.mic); return }
-        guard !probing else { return }
-        probing = true
+        let now = clock()
+        if let s = sample, (0..<Self.sampleKeep).contains(now - s.at) { apply(running: s.running, mic: s.mic); return }          // 時計が戻ったとき（試験）は古い読み取りとして読み直す
+        guard !probing else {
+            // 背景の読み取りが戻らない（coreaudiod が詰まっている）。揺れが 3 分を過ぎても続かないよう、5 秒たったら「読めなかった」とみなして止める
+            if now - probeStart >= Self.probeTimeout { apply(running: false, mic: false) }
+            return
+        }
+        probing = true; probeStart = now
+        let outputProbe = self.outputProbe, micProbe = self.micProbe       // main で控えてから背景へ（差し替えを背景から読まない）
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let running = MusicProbe.outputRunning() ?? false
-            let mic = running ? (CallProbe.inUse() ?? false) : false         // 鳴っていないときはマイクを見る必要が無い
+            let running = outputProbe() ?? false
+            let mic = running ? (micProbe() ?? false) : false                // 鳴っていないときはマイクを見る必要が無い
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.probing = false; self.probeCount += 1
-                self.sample = (CACurrentMediaTime(), running, mic)
+                self.sample = (self.clock(), running, mic)
                 self.apply(running: running, mic: mic)
             }
         }
