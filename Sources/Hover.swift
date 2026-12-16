@@ -98,6 +98,9 @@ final class HoverBox {
     private var scheduledDue: Double?
     private var strokeAt = -1000.0
     var eventsProvider: (() -> [MorningLogic.Event]?)?    // 確認用：予定の取得を差し替える（既定はカレンダー）
+    var mouseOverride: CGPoint?                           // 確認用：本物のマウスの代わりに使う位置
+    var autoTick = true                                   // 確認用：false なら描くたびの判定（touchTick）を止める（時刻とマウスを与えて 1 回ずつ試すため）
+    var window: HoverPanel { panel }                      // 確認用：小さな吹き出しの窓
     init(app: App) { self.app = app }
 
     var enabled: Bool { app?.defaults.object(forKey: "hoverInfo") as? Bool ?? true }
@@ -129,7 +132,7 @@ final class HoverBox {
     func tick(mouse: CGPoint? = nil, now: Double = CACurrentMediaTime(), schedule: Bool = true) {
         guard let app, app.panel != nil, let scene = app.scene else { return }
         if !enabled && state == HoverPure.State() && !panel.isVisible { return }      // オフなら何もしない（数えない）
-        let m = mouse ?? NSEvent.mouseLocation, f = app.petFrame
+        let m = mouse ?? mouseOverride ?? NSEvent.mouseLocation, f = app.petFrame
         let k = app.petSize.height / petHeight
         let over = f.contains(m) && scene.hits(CGPoint(x: (m.x - f.minX) / k, y: (m.y - f.minY) / k))
         let (n, a) = HoverPure.step(state, .init(mouse: m, over: over, blocked: block(now: now).any, now: now))

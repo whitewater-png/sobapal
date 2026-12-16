@@ -8,6 +8,7 @@ extension App {
     func touchStart() {
         view.onDropText = { [weak self] t in self?.away.touched(); self?.textDrop.handle(t) }     // 案 16
         view.onPointer = { [weak self] in self?.idle.pointerEvent() }                             // 体の上のマウスの動き（perf-1）
+        view.updateTrackingAreas()                                                                // 窓に入る前でも、ここで入れておく（何度呼んでも 1 つ）
         let move = view.onMove
         view.onMove = { [weak self] o in move?(o); self?.toss.track(o) }                          // 案 24：位置をためて速さを出す
         let click = view.onClick
@@ -32,7 +33,8 @@ extension App {
 
     /// 描くたび（frame）と、描かないで待っている間のマウスの動き（pointerTick）から呼ぶ。mouse は確認用（マウス位置を与えて試す）
     func touchTick(_ dt: TimeInterval, mouse: CGPoint? = nil) {
-        let m = mouse ?? NSEvent.mouseLocation
+        guard hover.autoTick else { return }                       // 確認用：時刻とマウスを与えて 1 回ずつ試すあいだは止める
+        let m = mouse ?? hover.mouseOverride ?? NSEvent.mouseLocation
         hover.tick(mouse: m)
         peek.tick(mouse: m)
     }

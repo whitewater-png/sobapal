@@ -469,6 +469,7 @@ pressWork?.cancel()
         let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(t); tracking = t
     }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); updateTrackingAreas() }   // AppKit 任せにせず、窓に入ったときに必ず入れる
     override func mouseMoved(with e: NSEvent) { onPointer?() }
     override func mouseEntered(with e: NSEvent) { onPointer?() }
     override func mouseExited(with e: NSEvent) { onPointer?() }

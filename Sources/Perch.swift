@@ -73,6 +73,7 @@ final class Perch {
 
     /// 跳んでいる／落ちている最中
     var inFlight: Bool { app?.isAnimating("flight") ?? false }
+    var windowsProvider: (() -> [PerchWindow])?        // 確認用：窓の一覧の差し替え（既定は本物の窓）
     private(set) var perched = false
     private var winID: CGWindowID?
     private var lastFrame = CGRect.zero  // 乗っている窓の、前回の位置
@@ -93,6 +94,7 @@ final class Perch {
 
     /// 手前から順の窓。layer 0・自分以外・見える・十分な大きさだけ。span は手前の窓との重なりを見て決める
     func windows() -> [PerchWindow] {
+        if let p = windowsProvider { return p() }          // 確認用：窓の一覧を差し替える（案 24 の確認。本物の窓に左右されない）
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]], let mainH = NSScreen.screens.first?.frame.height else { return [] }
         let me = Int(ProcessInfo.processInfo.processIdentifier)

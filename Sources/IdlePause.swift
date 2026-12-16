@@ -87,6 +87,7 @@ final class IdleGovernor {
     private var nearTimer: Timer?
     private var lastPointer = 0.0, lastPointerTick = CACurrentMediaTime()
     private var lastMouse: CGPoint?
+    private(set) var pointerSteps = 0                    // 確認用：マウスの動きで判定を進めた回数
 
     // MARK: 設定（petIdlePause。MotionKit.refresh から）
     func configure(enabled on: Bool) {
@@ -110,13 +111,13 @@ final class IdleGovernor {
     }
 
     /// 1 回描き終わるたびに呼ばれる（PetScene.update の最後）。止めてよければ、次に描く時刻まで止める
-    func frameEnd() {
+    func frameEnd(mouse: CGPoint? = nil) {                  // mouse は確認用（マウス位置を与えて試す）
         let now = CACurrentMediaTime()
         lastDraw = now
         guard enabled, let app, let scene = app.scene, app.view != nil else { return }
         // 歩き終わりにキャラがマウスの真下に来た・起動したときからマウスが上にある、などでもイベントは来ないので、
         // 保険の描画のたびに「マウスが近くなら近くのタイマーを起こす」（perf-1）
-        if app.panel != nil { startNearTimerIfNeeded(NSEvent.mouseLocation, app.petFrame) }
+        if app.panel != nil { startNearTimerIfNeeded(mouse ?? NSEvent.mouseLocation, app.petFrame) }
         let state = busy(now)
         guard IdlePure.mayPause(enabled: enabled, busy: state) else { wakeTimer?.invalidate(); wakeTimer = nil; return }
         let next = IdlePure.nextDraw(now: now, calmNext: scene.calmDeadline, breathNext: scene.breathNextChange(now: now), lastDraw: now)
@@ -182,6 +183,7 @@ final class IdleGovernor {
     func pointerStep(_ now: Double = CACurrentMediaTime(), mouse: CGPoint? = nil) {
         guard enabled, let app, app.scene != nil, app.panel != nil else { return }
         let dt = min(0.1, now - lastPointerTick); lastPointerTick = now
+        pointerSteps += 1
         let m = mouse ?? NSEvent.mouseLocation, f = app.petFrame
         let moved = m != lastMouse; lastMouse = m
         // 目で追う：マウスが目で追う範囲の中で動いているあいだは、描いて追いかける。止まったら 0.4 秒後に止める

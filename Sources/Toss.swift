@@ -111,6 +111,9 @@ final class TossBox {
     private var lastFrame: Double?
     private(set) var tossing = false                      // 投げて飛んでいる最中
     private(set) var lastPlan: TossPure.Plan?             // 確認用：直近に投げた道筋
+    private(set) var lastEnd: CGPoint?                    // 確認用：直近に着いた位置と、窓に乗ったか
+    private(set) var lastPerched = false
+    var tilt: Double { angle }                            // 確認用：いまの傾き（ラジアン）
     static let hookKey = "toss-tilt"
     init(app: App) { self.app = app }
 
@@ -131,10 +134,11 @@ final class TossBox {
 
     func velocity(now: Double = CACurrentMediaTime()) -> (vx: Double, vy: Double) { TossPure.velocity(samples, now: now) }
 
-    private func frame(_ t: Double) {
+    /// 描くたび（onEachFrame）に傾きを進める。t は確認用に与えられる（本番は CACurrentMediaTime の時刻）
+    func frame(_ t: Double) {
         guard let app else { return }
         let dt = min(0.1, t - (lastFrame ?? t)); lastFrame = t
-        let target = TossPure.tilt(vx: velocity().vx)
+        let target = TossPure.tilt(vx: velocity(now: t).vx)
         angle += (target - angle) * (1 - pow(0.78, dt * 60))
         app.scene.pet.zRotation = CGFloat(angle)
     }
@@ -199,6 +203,7 @@ final class TossBox {
         app.scene.airHeight = 0
         app.clampToScreen()
         app.perch.afterDrop()                              // 窓の上辺なら乗る（落としたときと同じ規則）
+        lastEnd = app.petOrigin; lastPerched = app.perch.perched
         app.savePosition()
         app.scene.play(.jumping, loops: 1)
         app.scene.squash(0.12)
