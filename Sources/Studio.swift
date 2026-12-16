@@ -31,6 +31,7 @@ enum StudioPrefs {
         ("keyCount", .bool(true)), ("typingQuiet", .bool(true)),   // 案 13
         //
         // LANE-SPECS: fx
+        ("fxDecor", .bool(true)), ("musicSway", .bool(true)), ("seasonal", .bool(true)),   // 案 21・22・26・30 の飾り／案 25／案 27
         //
         // LANE-SPECS: touch
         //

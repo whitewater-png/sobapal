@@ -1,0 +1,109 @@
+// fx レーンの純粋部分の試験。tools/test_fx.sh が PURE 部分と一緒にビルドする。件数は固定しない（キーごとに確かめる）
+import Foundation
+var ok = 0, ng = 0
+func check(_ t: String, _ c: Bool) { if c { ok += 1; print("OK \(t)") } else { ng += 1; print("NG \(t)") } }
+
+// ===== 案 21 なでるとハート =====
+check("21 なでる 1・2 回目はハート", FxPure.strokeFx(strokesIn20s: 1) == .hearts && FxPure.strokeFx(strokesIn20s: 2) == .hearts)
+check("21 3 回目は照れ（案 30）", FxPure.strokeFx(strokesIn20s: 3) == .shy)
+check("21 4 回目はハートに戻る", FxPure.strokeFx(strokesIn20s: 4) == .hearts)
+check("21 5 回目（遊ぶ）はキラキラ", FxPure.strokeFx(strokesIn20s: 5) == .sparkles && FxPure.strokeFx(strokesIn20s: 6) == .sparkles)
+check("21 個数は乱数 0 で 2 個", FxPure.count(unit: 0) == 2)
+check("21 個数は乱数 0.999 と 1.0 で 4 個（端でも 4 を超えない）", FxPure.count(unit: 0.999) == 4 && FxPure.count(unit: 1.0) == 4)
+check("21 個数は範囲外・NaN でも 2〜4", [-5.0, 7.0, .nan, .infinity].allSatisfy { (2...4).contains(FxPure.count(unit: $0)) })
+var seen = Set<Int>(); for i in 0..<100 { seen.insert(FxPure.count(unit: Double(i) / 100)) }
+check("21 個数は 2・3・4 のどれも出る", seen == [2, 3, 4])
+check("21 出してよい：ふつう", FxPure.mayShow(enabled: true, reduced: false, eco: false, concealed: false))
+check("21 じっとしている（reduced）では出さない", !FxPure.mayShow(enabled: true, reduced: true, eco: false, concealed: false))
+check("21 省エネでは出さない", !FxPure.mayShow(enabled: true, reduced: false, eco: true, concealed: false))
+check("21 隠れている間は出さない", !FxPure.mayShow(enabled: true, reduced: false, eco: false, concealed: true))
+check("21 設定オフでは出さない", !FxPure.mayShow(enabled: false, reduced: false, eco: false, concealed: false))
+check("21 上がる高さは 0 で 0・1 で全部・単調に増える", FxPure.rise(p: 0, dist: 30) == 0 && FxPure.rise(p: 1, dist: 30) == 30
+      && FxPure.rise(p: 0.3, dist: 30) < FxPure.rise(p: 0.6, dist: 30))
+check("21 上がる高さは範囲外の p を丸める", FxPure.rise(p: -1, dist: 30) == 0 && FxPure.rise(p: 9, dist: 30) == 30)
+check("21 透明度：出だしは 0・途中は 1・終わりは 0", FxPure.fade(p: 0) == 0 && FxPure.fade(p: 0.4) == 1 && FxPure.fade(p: 1) == 0)
+check("21 透明度は 0〜1 に収まる", (0...100).allSatisfy { (0.0...1.0).contains(FxPure.fade(p: Double($0) / 100)) })
+check("21 透明度：終わりに向けて減る", FxPure.fade(p: 0.7) > FxPure.fade(p: 0.9))
+let c1 = FxPure.clamp(x: 200, y: 400, halfW: 69, height: 150, margin: 6)
+check("21 はみ出さない（窓の中へ収める）", c1.x == 63 && c1.y == 144)
+let c2 = FxPure.clamp(x: -200, y: -5, halfW: 69, height: 150, margin: 6)
+check("21 はみ出さない（下・左）", c2.x == -63 && c2.y == 6)
+check("21 収まっている点は動かさない", FxPure.clamp(x: 10, y: 80, halfW: 69, height: 150, margin: 6) == (10, 80))
+check("21 上げる距離は窓の上を超えない", FxPure.riseDistance(startY: 140, height: 150, margin: 6, want: 28) == 4
+      && FxPure.riseDistance(startY: 90, height: 150, margin: 6, want: 28) == 28)
+check("21 上げる距離は負にならない", FxPure.riseDistance(startY: 400, height: 150, margin: 6, want: 28) == 0)
+
+// ===== 案 22 頭の上のマーク =====
+let m0 = FxPure.marks(pending: 0, quietHolding: true, sweatUntil: nil, now: 100, may: true)
+check("22 預かりが 0 なら「！」は出ない", !m0.exclaim && !m0.sweat)
+let m1 = FxPure.marks(pending: 2, quietHolding: true, sweatUntil: nil, now: 100, may: true)
+check("22 邪魔しないモードで 1 件以上預かると「！」", m1.exclaim && !m1.sweat)
+check("22 邪魔しないモードでなければ（預かりが残っていても）出さない", !FxPure.marks(pending: 2, quietHolding: false, sweatUntil: nil, now: 100, may: true).exclaim)
+check("22 預かりが 0 に戻ると「！」は消える", !FxPure.marks(pending: 0, quietHolding: true, sweatUntil: nil, now: 101, may: true).exclaim)
+check("22 汗は期限までは出る", FxPure.marks(pending: 0, quietHolding: false, sweatUntil: 130, now: 129.9, may: true).sweat)
+check("22 汗は期限で消える", !FxPure.marks(pending: 0, quietHolding: false, sweatUntil: 130, now: 130, may: true).sweat)
+check("22 汗は 30 秒", FxPure.sweatSeconds == 30)
+let m2 = FxPure.marks(pending: 1, quietHolding: true, sweatUntil: 200, now: 100, may: true)
+check("22 汗と「！」は同時に出せる", m2.exclaim && m2.sweat)
+let m3 = FxPure.marks(pending: 1, quietHolding: true, sweatUntil: 200, now: 100, may: false)
+check("22 出してはいけない（じっとしている・省エネ・隠れている）なら両方消す", !m3.exclaim && !m3.sweat)
+
+// ===== 案 26 長い作業が終わったら紙吹雪 =====
+let day = "2026-12-16"
+let d0 = ConfettiLogic.decide(duration: 61, success: true, stored: nil, today: day)
+check("26 61 秒の完了で出る", d0.fire && d0.next == ConfettiLogic.Day(day: day, count: 1))
+check("26 ちょうど 60 秒でも出る", ConfettiLogic.decide(duration: 60, success: true, stored: nil, today: day).fire)
+check("26 59.9 秒では出ない", !ConfettiLogic.decide(duration: 59.9, success: true, stored: nil, today: day).fire)
+check("26 始まりが分からない（nil）では出ない", !ConfettiLogic.decide(duration: nil, success: true, stored: nil, today: day).fire)
+check("26 失敗では出ない", !ConfettiLogic.decide(duration: 600, success: false, stored: nil, today: day).fire)
+check("26 出なかったときは回数を増やさない", ConfettiLogic.decide(duration: 5, success: true, stored: .init(day: day, count: 3), today: day).next.count == 3)
+check("26 9 回目までは出る（10 回目も出る）", ConfettiLogic.decide(duration: 90, success: true, stored: .init(day: day, count: 9), today: day).fire)
+check("26 1 日 10 回まで：11 回目は出ない", !ConfettiLogic.decide(duration: 90, success: true, stored: .init(day: day, count: 10), today: day).fire)
+check("26 日が変わると回数が戻る", ConfettiLogic.decide(duration: 90, success: true, stored: .init(day: "2026-12-15", count: 10), today: day).fire
+      && ConfettiLogic.decide(duration: 90, success: true, stored: .init(day: "2026-12-15", count: 10), today: day).next == .init(day: day, count: 1))
+check("26 負の長さ（時計が戻った）では出ない", !ConfettiLogic.decide(duration: -5, success: true, stored: nil, today: day).fire)
+check("26 NaN では出ない", !ConfettiLogic.decide(duration: .nan, success: true, stored: nil, today: day).fire)
+var clock = WorkClock()
+clock.work("a", now: 1000)
+clock.work("a", now: 1300)                                   // 5 分おきの送り直し。始まりは動かない
+check("26 作業の始まりは最初の work の時刻", clock.finish("a", now: 1400) == 400)
+check("26 終わったら忘れる（2 回目の完了は nil）", clock.finish("a", now: 1500) == nil)
+check("26 work の無い完了は nil", clock.finish("zzz", now: 1500) == nil)
+clock.work("b", now: 2000); clock.cancel("b")
+check("26 idle（cancel）で忘れる", clock.finish("b", now: 2100) == nil)
+clock.work("c", now: 3000)
+clock.work("c", now: 3000 + 31 * 60 + 1)                     // 31 分以上あいた（アプリ側の 30 分の掃除で消えていた）→ 新しい作業
+check("26 長くあいた work は新しい作業として数え直す", clock.finish("c", now: 3000 + 31 * 60 + 11) == 10)
+clock.work("d", now: 10); clock.work("e", now: 20)
+check("26 セッションごとに別（d と e）", clock.finish("e", now: 100) == 80 && clock.finish("d", now: 100) == 90)
+for i in 0..<200 { clock.work("s\(i)", now: Double(i)) }
+check("26 覚える数に上限がある（古いものから捨てる）", clock.count <= WorkClock.maxEntries)
+
+// ===== 案 27 頭の位置（小物を頭の上に置くための、絵からの計測。足もとの footGap と逆向き）=====
+func sheetAlpha(w: Int, h: Int, dots: [(Int, Int, UInt8)]) -> [UInt8] {
+    var a = [UInt8](repeating: 0, count: w * h)
+    for (x, y, v) in dots { a[y * w + x] = v }
+    return a
+}
+let h1 = HeadPure.measure(alpha: sheetAlpha(w: 10, h: 10, dots: [(3, 2, 255)]), width: 10, x0: 0, y0: 0, cellW: 10, cellH: 10)
+check("27 頭：てっぺんの位置と左右の中心", h1.found && h1.gap == 0.2 && h1.x == 0.35)
+let h2 = HeadPure.measure(alpha: sheetAlpha(w: 10, h: 10, dots: []), width: 10, x0: 0, y0: 0, cellW: 10, cellH: 10)
+check("27 頭：空のコマは見つからない（既定の位置）", !h2.found && h2.gap == HeadPure.defaultHead.gap && h2.x == 0.5)
+let h3 = HeadPure.measure(alpha: sheetAlpha(w: 20, h: 20, dots: [(13, 14, 200)]), width: 20, x0: 10, y0: 10, cellW: 10, cellH: 10)
+check("27 頭：2 つ目のコマ（x0・y0 のずれ）", h3.found && h3.gap == 0.4 && h3.x == 0.35)
+check("27 頭：別のコマの画素は数えない", !HeadPure.measure(alpha: sheetAlpha(w: 20, h: 10, dots: [(3, 2, 255)]), width: 20, x0: 10, y0: 0, cellW: 10, cellH: 10).found)
+check("27 頭：しきい値（40 は透明扱い・41 は不透明）",
+      !HeadPure.measure(alpha: sheetAlpha(w: 10, h: 10, dots: [(3, 2, 40)]), width: 10, x0: 0, y0: 0, cellW: 10, cellH: 10).found
+      && HeadPure.measure(alpha: sheetAlpha(w: 10, h: 10, dots: [(3, 2, 41)]), width: 10, x0: 0, y0: 0, cellW: 10, cellH: 10).found)
+var band = sheetAlpha(w: 10, h: 10, dots: [(2, 2, 255), (3, 2, 255), (4, 2, 255)])
+for x in 2...8 { band[3 * 10 + x] = 255 }
+for x in 0..<10 { band[6 * 10 + x] = 255 }                // もっと下の幅広い行（髪の広がり）は中心に影響しない
+let h4 = HeadPure.measure(alpha: band, width: 10, x0: 0, y0: 0, cellW: 10, cellH: 10)
+check("27 頭：てっぺん付近の 2 行だけで中心を出す（0.49）", h4.gap == 0.2 && abs(h4.x - 0.49) < 1e-9)
+check("27 頭：配列が足りない・大きさが 0 なら既定の位置（落ちない）",
+      !HeadPure.measure(alpha: [0, 0], width: 10, x0: 0, y0: 0, cellW: 10, cellH: 10).found
+      && !HeadPure.measure(alpha: [], width: 0, x0: 0, y0: 0, cellW: 0, cellH: 0).found
+      && !HeadPure.measure(alpha: sheetAlpha(w: 10, h: 10, dots: [(3, 2, 255)]), width: 10, x0: 5, y0: 0, cellW: 10, cellH: 10).found)
+
+print("ok=\(ok) ng=\(ng)")
+exit(ng == 0 ? 0 : 1)

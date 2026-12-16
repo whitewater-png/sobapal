@@ -184,9 +184,11 @@ final class MacWatch {
         switch a {
         case .mem:
             if !drag { app.scene.play(.failed, loops: 1) }
+            app.fx.sweat()                                       // 案 22：頭の上に汗（30 秒）
             // 知らせのきっかけは macOS の「逼迫」。使用率の数字は低く見えることがあり紛らわしいので添えない
             app.speak(app.line("mac_mem", "メモリがいっぱいです。使っていないアプリを閉じませんか。"))
         case .cpu:
+            app.fx.sweat()                                       // 案 22：頭の上に汗（30 秒）
             app.speak(app.line("mac_cpu", "Mac ががんばりすぎています。重い作業が動いていませんか。"))
         case .battLow:
             let b = s.battery ?? 0

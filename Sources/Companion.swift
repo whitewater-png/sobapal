@@ -187,6 +187,7 @@ final class Companion: NSObject {
         strokes = strokes.filter { now.timeIntervalSince($0) < 20 } + [now]
         guard now.timeIntervalSince(last) > 2.5 else { return }
         last = now
+        app.fx.stroked(count: strokes.count)                   // 案 21：ハート（20 秒のうちの何回目か）
         app.bond.add(.stroke)                                  // 案 28：なでる +1
         if strokes.count >= 5 {
             strokes.removeAll()
