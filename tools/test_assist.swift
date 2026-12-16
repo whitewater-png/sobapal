@@ -193,7 +193,10 @@ do {
     check("17 2000 文字を超える script は断る（切って通さない）", LauncherLogic.load(ljson([["name": "x", "kind": "script", "target": String(repeating: "a", count: 2001)]])).invalid == 1
           && LauncherLogic.load(ljson([["name": "x", "kind": "script", "target": String(repeating: "a", count: 2000)]])).entries.count == 1)
     // 大きすぎるファイルは読まない
-    check("17 ファイルが大きすぎれば読めない扱い（読み込まない）", LauncherLogic.load(Data(repeating: 0x20, count: LauncherLogic.maxFileSize + 1)).unreadable && !LauncherLogic.load(Data("[]".utf8)).unreadable)
+    // 中身は正しい JSON（[]）に空白をつけて大きくしたもの：大きさだけを理由に読めない扱いになること（空白だけだと JSON として読めず、大きさの判定が無くても通ってしまう）
+    let padded = Data("[]".utf8) + Data(repeating: 0x20, count: LauncherLogic.maxFileSize)
+    check("17 ファイルが大きすぎれば（中身が正しくても）読めない扱い", padded.count > LauncherLogic.maxFileSize && LauncherLogic.load(padded).unreadable
+          && !LauncherLogic.load(Data("[]".utf8)).unreadable && !LauncherLogic.load(Data("[]".utf8) + Data(repeating: 0x20, count: 100)).unreadable)
     check("17 注意書きに内部のファイル名を出さない", LauncherLogic.notices(LauncherLogic.Loaded(entries: [], invalid: 0, overflow: 0, unreadable: true)).allSatisfy { !$0.contains("launcher.json") && !$0.contains("形式") })
     // URL の抜けの確認（査読 A5）
     for bad in ["https://user@example.com", "file://localhost/etc/hosts", "https:example.com", "HTTPS://user@example.com/", "https://user:@example.com"] {
