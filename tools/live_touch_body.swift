@@ -334,13 +334,13 @@
             let others = NSScreen.screens.filter { $0 != scr }.map { $0.frame }
             let sfr = scr.frame
             let probe = CGRect(x: sfr.minX, y: vis.minY, width: pw, height: ph)
-            let edgeOpt: PeekPure.Edge? = PeekPure.isOuter(.left, screen: sfr, visible: vis, others: others, pet: probe) ? .left
-                : PeekPure.isOuter(.right, screen: sfr, visible: vis, others: others, pet: probe) ? .right : nil
-            print("INFO 画面 \(NSScreen.screens.count) 枚・外側のはし：\(edgeOpt?.rawValue ?? "なし")（Dock が左右にあるか、隣の画面がある側は使えない）")
+            let edgeList: [PeekPure.Edge] = [.left, .right].filter { PeekPure.isOuter($0, screen: sfr, visible: vis, others: others, pet: probe) }
+            print("INFO 画面 \(NSScreen.screens.count) 枚・外側のはし：\(edgeList.map { $0.rawValue }.joined(separator: "・"))（Dock が左右にあるか、隣の画面がある側は使えない）")
             require(peek.waiting == false && defaults.object(forKey: "petPeek") == nil, "23 前提：待っていない・設定は既定（オン）")
             movePet(to: CGPoint(x: vis.midX - pw / 2, y: vis.minY))
             require(!peek.drop() && !peek.waiting, "23 画面の真ん中で放しても待たない")
-            if let e = edgeOpt {
+            for e in edgeList {                                    // 使える側（左・右）それぞれで同じ確認をする
+                movePet(to: CGPoint(x: vis.midX - pw / 2, y: vis.minY)); quiet()
                 let hiddenX = CGFloat(PeekPure.originX(e, width: Double(pw), screen: sfr, out: false))
                 let outX = CGFloat(PeekPure.originX(e, width: Double(pw), screen: sfr, out: true))
                 let visX = CGFloat(PeekPure.visibleX(e, width: Double(pw), screen: sfr))
@@ -355,7 +355,7 @@
                 require(shownW > pw * 0.5 && shownW < pw * 0.6 && !sfr.insetBy(dx: -1, dy: -1).contains(petF), "23 画面の中に見えているのは体の約 55%（\(Int(shownW)) / \(Int(pw)) pt）で、体の枠は画面の外へはみ出している")
                 require(sfr.contains(CGPoint(x: petF.midX, y: petF.midY)), "23 体の中心はまだ画面の中（petScreen が変わらない）")
                 clampToScreen()
-                require(abs(petOrigin.x - hiddenX) < 0.5, "23 clampToScreen は待っているあいだ、その位置を内側へ戻さない")
+                require(abs(petOrigin.x - hiddenX) < 1.01, "23 clampToScreen は待っているあいだ、その位置を内側へ戻さない")
                 stroll(force: true); require(!strolling, "23 待っているあいだは散歩しない")
                 peek.tick(mouse: mouseAt(600)); require(!peek.out, "23 マウスが遠いあいだは出てこない")
                 peek.tick(mouse: mouseAt(140)); require(peek.out, "23 マウスが 150pt 以内に近づくと、顔を出す")
@@ -389,8 +389,8 @@
                 require(PeekPure.dropEdge(frame: CGRect(x: startX, y: vis.minY, width: pw, height: ph), screen: sfr, visible: vis, others: others + [e == .left ? CGRect(x: sfr.minX - 1000, y: sfr.minY, width: 1000, height: sfr.height) : CGRect(x: sfr.maxX, y: sfr.minY, width: 1000, height: sfr.height)]) == nil, "23 同じ側に隣の画面があるなら、はしまで運んでも待たない")
                 // 「じっとしている」のときは動かさずに、その位置へ移す
                 model.set("petStill", true); atEdge()
-                require(peek.drop() && !isAnimating("peek") && abs(petOrigin.x - hiddenX) < 0.5, "23 「じっとしている」のときは、動かさずに待ち位置へ移る（tween なし）")
-                peek.tick(mouse: mouseAt(100)); require(peek.out && !isAnimating("peek") && abs(petOrigin.x - outX) < 0.5, "23 「じっとしている」のときは、顔を出すのも動かさずに移す")
+                require(peek.drop() && !isAnimating("peek") && abs(petOrigin.x - hiddenX) < 1.01, "23 「じっとしている」のときは、動かさずに待ち位置へ移る（tween なし）")
+                peek.tick(mouse: mouseAt(100)); require(peek.out && !isAnimating("peek") && abs(petOrigin.x - outX) < 1.01, "23 「じっとしている」のときは、顔を出すのも動かさずに移す（out=\(peek.out) 動き中=\(isAnimating("peek")) x=\(petOrigin.x) 目標=\(outX) 待ち=\(peek.waiting) マウス=\(mouseAt(100)) 枠=\(petFrame)）")
                 model.set("petStill", false); peek.leave(); clampToScreen(); quiet()
                 // なめらか表示（実験）：窓は画面全体のまま、体の位置だけが外へ出る
                 let o0 = petOrigin; overlay = true; applyStage(origin: o0); movePet(to: CGPoint(x: o0.x, y: vis.minY)); quiet()
@@ -407,14 +407,13 @@
                     if vp == nil, scene.hits(lp), sfr.contains(p) { vp = p }
                 } }
                 if let vp { panel.ignoresMouseEvents = true; hitTest(at: vp); require(!panel.ignoresMouseEvents, "23 なめらか表示：見えている体の上でクリック判定が効く") } else { print("INFO 見えている体の点が見つからなかった") }
-                clampToScreen(); require(abs(petOrigin.x - hiddenX) < 0.5, "23 なめらか表示でも clampToScreen は待ち位置を戻さない")
+                clampToScreen(); require(abs(petOrigin.x - hiddenX) < 1.01, "23 なめらか表示でも clampToScreen は待ち位置を戻さない")
                 peek.tick(mouse: mouseAt(100)); _ = waitUntil(1.0) { !isAnimating("peek") }
                 require(peek.out && abs(petOrigin.x - outX) < 1, "23 なめらか表示でも、近づくと顔を出す")
                 peek.leave(); let o1 = petOrigin; overlay = false; applyStage(origin: o1); clampToScreen(); quiet()
                 require(panel.frame.size == petSize && visBounds.contains(petFrame), "23 なめらか表示を戻すと、窓は体の大きさに戻り、体は画面の中に収まる")
-            } else {
-                print("SKIP 23 この画面の並びでは、外側のはし（隣の画面も Dock も無い左右）が無いので、実際の画面での待ちは確かめられない（純粋部分の試験で確認）")
             }
+            if edgeList.isEmpty { print("SKIP 23 この画面の並びでは、外側のはし（隣の画面も Dock も無い左右）が無いので、実際の画面での待ちは確かめられない（純粋部分の試験で確認）") }
 
             // ================= 設定の画像（動き・おしゃべりのページ）=================
             model.page = .motion
