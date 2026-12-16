@@ -66,6 +66,15 @@ enum CallPure {
         return real.contains(where: { $0.running == false }) ? false : nil
     }
 
+    /// 機器の値（DeviceIsRunningSomewhere）を、プロセスごとの入力（macOS 14.2 以降）で確かめる。
+    /// 入力と出力が一体の機器（AirPods など）は、音楽を聴くだけでも機器としては「使用中」になるため、
+    /// 機器が使用中でも「どこのプロセスも入力していない」なら使用中としない。processInput が nil（読めない・14.2 未満）なら機器の値のまま
+    static func refineAudio(devices: Bool?, processInput: Bool?) -> Bool? {
+        guard let d = devices else { return nil }
+        guard d else { return false }
+        return processInput ?? true
+    }
+
     /// マイクとカメラをまとめる。どちらかが使用中なら使用中。両方読めなければ nil
     static func combine(audio: Bool?, camera: Bool?) -> Bool? {
         if audio == true || camera == true { return true }
@@ -78,8 +87,13 @@ enum CallPure {
 // MARK: 読み取り（機器を開かない。プロパティを読むだけ）
 enum CallProbe {
     /// マイクかカメラが使われているか。読めなければ nil
-    static func inUse() -> Bool? {
-        CallPure.combine(audio: CallPure.anyInUse(audioInputs()), camera: CallPure.anyInUse(cameras()))
+    /// 引数は確認用の差し替え口（既定は実測）
+    static func inUse(audio: () -> [CallPure.Device] = { audioInputs() }, cameras camera: () -> [CallPure.Device] = { cameras() },
+                      processInput: () -> Bool? = { anyProcessInput() }) -> Bool? {
+        let dev = CallPure.anyInUse(audio())
+        // 機器が使用中のときだけ、プロセスごとの入力でも確かめる（入出力一体の機器で音楽だけ聴いている場合を除く）
+        let refined = CallPure.refineAudio(devices: dev, processInput: dev == true ? processInput() : nil)
+        return CallPure.combine(audio: refined, camera: CallPure.anyInUse(camera()))
     }
 
     // CoreAudio
@@ -96,7 +110,7 @@ enum CallProbe {
         return ids
     }
 
-    private static func inputChannels(_ dev: AudioObjectID) -> Int {
+    static func inputChannels(_ dev: AudioObjectID) -> Int {
         var a = caAddress(kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyScopeInput)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(dev, &a, 0, nil, &size) == noErr, size > 0 else { return 0 }
@@ -129,6 +143,25 @@ enum CallProbe {
             return CallPure.Device(name: caName(id), transport: caUInt32(id, kAudioDevicePropertyTransportType),
                                    running: caUInt32(id, kAudioDevicePropertyDeviceIsRunningSomewhere).map { $0 != 0 })
         }
+    }
+
+    /// どこかのプロセスが音声を入力しているか（macOS 14.2 以降。プロセスごとの kAudioProcessPropertyIsRunningInput）。
+    /// 機器は開かない・許可も要らない。13〜14.1 や読めないときは nil
+    static func anyProcessInput() -> Bool? {
+        guard #available(macOS 14.2, *) else { return nil }
+        var a = caAddress(kAudioHardwarePropertyProcessObjectList)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size) == noErr else { return nil }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard size > 0, AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &ids) == noErr else { return nil }
+        var readable = false
+        for id in ids {
+            if let v = caUInt32(id, kAudioProcessPropertyIsRunningInput) {
+                readable = true
+                if v != 0 { return true }
+            }
+        }
+        return readable ? false : nil
     }
 
     // CoreMediaIO
@@ -190,6 +223,9 @@ final class CallWatch {
     private var systemRefs: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
     private var onChange: (() -> Void)?
     private(set) var listening = false
+    /// 確認用：使用中の変化を受けている機器の数
+    var audioListenerCount: Int { audioRefs.count }
+    var cameraListenerCount: Int { cameraRefs.count }
 
     func startListening(onChange: @escaping () -> Void) {
         guard !listening else { return }
@@ -222,7 +258,7 @@ final class CallWatch {
     private func rebuild() {
         removeDeviceListeners()
         let q = DispatchQueue.main
-        for id in CallProbe.audioDeviceIDs() {
+        for id in CallProbe.audioDeviceIDs() where CallProbe.inputChannels(id) > 0 {      // 入力（マイク）のある機器だけ。出力専用の機器の音の出入りでは見直さない
             var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
             let b: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.onChange?() }
             if AudioObjectAddPropertyListenerBlock(id, &a, q, b) == noErr { audioRefs.append((id, a, b)) }

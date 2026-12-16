@@ -96,7 +96,7 @@ final class NetWatch: NSObject {
     func evaluate() {
         checkWork?.cancel(); checkWork = nil
         guard let c = lastConnected, let app else { return }
-        let muted = !enabled || app.quiet.holding || app.mo.concealed || app.petHidden
+        let muted = !enabled || app.guardMuted
         switch NetPure.step(&state, connected: c, now: clock(), muted: muted) {
         case .down: say(app.line("net_down", "ネットが切れたみたいです。"))
         case .up: say(app.line("net_up", "つながりました。"))
