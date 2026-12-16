@@ -1,6 +1,7 @@
 // 案 25 音楽が鳴ると揺れる：出力の音声機器が使われていると（kAudioDevicePropertyDeviceIsRunningSomewhere。許可は要らない。機器は開かない）、
 // 30 秒以上続いたら体を小さくリズムよく左右に揺らし、ときどき「♪」を出す。テンポは固定（1 秒に 2 拍。曲には合わせない＝録音の許可が要るため）。
 // 3 分で止め、そのあと 30 分は出さない。通話中・邪魔しないモード中・作業中・確認待ち・眠り・歩き・窓に乗って移動中は出さない。
+// 通話の判定（45 秒）を待たない：マイク・カメラが使用中なら（通話の設定や邪魔しないモードを切っていても）始めない・止める。読み取りは背景キューで行う
 // 揺らすのは pet 全体の回転（足もとが支点）。描く回数は frame hook（今の描く回数＝毎秒 20 回前後。30 回/秒を超えない）。設定 musicSway（既定 true）
 // 音量 0 の再生や動画でも機器は使われているので反応する（既知）
 import AppKit
@@ -40,6 +41,36 @@ enum MusicLogic {
         return .none
     }
 
+    /// 揺れてはいけない場面。blockedNow が App の状態を集めて渡す（どれか 1 つでも true なら揺れない）。
+    /// 項目の既定値は置かない（足したのに App から渡し忘れるとビルドが通らないように）。1 つずつ試験できるよう、判断はここに置く
+    struct Situation: Equatable {
+        var notAllowed: Bool       // 出してはいけない（設定オフ・じっとしている・省エネ・隠れている）
+        var quietHolding: Bool     // 邪魔しないモードで預かり中
+        var inCall: Bool           // 通話中（邪魔しないモードの判定）
+        var hasWork: Bool          // 作業中（Claude Code などの合図）
+        var hasWaiting: Bool       // 確認待ち
+        var pomodoroFocus: Bool    // ポモドーロの集中
+        var restBusy: Bool         // 待機以外の動き（手を振る・跳ぶなど）
+        var chatBusy: Bool         // チャットの返事を待っている
+        var sleeping: Bool         // 眠っている
+        var awayAsleep: Bool       // 離席で眠っている
+        var strolling: Bool        // 散歩中
+        var walking: Bool          // 歩きの絵
+        var perchFlight: Bool      // 窓へ移動中
+        var dragging: Bool         // つかまれている
+        var pressed: Bool          // 押されている
+        var tossing: Bool          // 投げて飛んでいる・つかんだあとの傾きを戻している（touch の動き。傾きを書くのが重ならないように）
+        var micInUse: Bool         // マイク・カメラが使用中（通話の判定を待たない）
+        var blocked: Bool {
+            notAllowed || quietHolding || inCall || hasWork || hasWaiting || pomodoroFocus || restBusy || chatBusy
+                || sleeping || awayAsleep || strolling || walking || perchFlight || dragging || pressed || tossing || micInUse
+        }
+        /// 何の邪魔も無い場面（試験用）
+        static let calm = Situation(notAllowed: false, quietHolding: false, inCall: false, hasWork: false, hasWaiting: false, pomodoroFocus: false, restBusy: false,
+                                    chatBusy: false, sleeping: false, awayAsleep: false, strolling: false, walking: false, perchFlight: false,
+                                    dragging: false, pressed: false, tossing: false, micInUse: false)
+    }
+
     /// 揺れの角度（rad）。amp が最大。1 拍ごとに左右が替わる（1 秒に beatsPerSecond 拍＝1 周は 2 拍）
     static func angle(t: Double, amp: Double) -> Double { amp * sin(2 * .pi * (beatsPerSecond / 2) * t) }
     /// 次の ♪ までの秒数（2.5〜4.5 秒）。u は 0〜1 の乱数
@@ -65,32 +96,66 @@ final class MusicBox: NSObject {
     init(app: App) { self.app = app; super.init() }
 
     var enabled: Bool { app?.defaults.object(forKey: "musicSway") as? Bool ?? true }
-    /// 確認用：鳴っているかを外から与える（nil なら実測）
+    /// 確認用：鳴っているか・マイクが使われているかを外から与える（nil なら実測）
     var forced: Bool?
+    var micForced: Bool?
     /// 確認用：時計と限度（試験で短くできる）
     var clock: () -> Double = { CACurrentMediaTime() }
     var startAfter = MusicLogic.startAfter, maxRun = MusicLogic.maxRun, rest = MusicLogic.rest
     private(set) var state = MusicLogic.State()
     private(set) var swaying = false
     private(set) var noteCount = 0                               // 確認用：出した ♪ の数
+    private(set) var probeCount = 0                              // 確認用：背景キューで機器を読んだ回数
     private var swayT0 = 0.0, nextNote = 0.0, lastCheck = 0.0
+    private var lastRunning = false, micBusy = false             // 直近の読み取り（場面が急に変わったとき、読み直さずに見直すため）
+    private var sample: (at: Double, running: Bool, mic: Bool)?
+    private var probing = false
     static let amp = 0.045                                       // 最大の傾き（rad。約 2.6 度。頭の高さで ±7pt ほど）
+    static let sampleKeep = 2.0                                  // 機器の読み取りは、揺れている間の 0.5 秒おきの見直しでも 2 秒に 1 回まで
 
-    /// 揺れてはいけない場面か（出してはいけない・通話中・邪魔しないモード・作業中・確認待ち・眠り・歩き・窓への移動中・つかまれている）
+    /// 揺れてはいけない場面か（判断は MusicLogic.Situation。ここでは App の状態を集めるだけ）
     func blockedNow() -> Bool {
         guard let app, let scene = app.scene, let view = app.view else { return true }
-        if !app.fx.mayShow(setting: enabled) { return true }
-        if app.quiet.holding || app.quiet.call.inCall { return true }
-        if app.signals.hasWork || app.signals.hasWaiting || app.pomodoro.isFocus || scene.rest != .idle || app.chat.busy { return true }
-        if scene.sleeping || app.away.asleep { return true }
-        if app.strolling || scene.motion.walking || app.perch.inFlight || view.dragging || view.pressed { return true }
-        return false
+        return MusicLogic.Situation(
+            notAllowed: !app.fx.mayShow(setting: enabled),
+            quietHolding: app.quiet.holding, inCall: app.quiet.call.inCall,
+            hasWork: app.signals.hasWork, hasWaiting: app.signals.hasWaiting, pomodoroFocus: app.pomodoro.isFocus,
+            restBusy: scene.rest != .idle, chatBusy: app.chat.busy,
+            sleeping: scene.sleeping, awayAsleep: app.away.asleep,
+            strolling: app.strolling, walking: scene.motion.walking, perchFlight: app.perch.inFlight,
+            dragging: view.dragging, pressed: view.pressed,
+            tossing: app.toss.tossing || app.isAnimating("toss-settle"),       // touch（案 24）：投げて飛んでいる間・放したあと傾きを戻している間（Toss.settleTilt の tween）
+            micInUse: micBusy).blocked
     }
 
     /// 見直し（5 秒おき・設定の変更・揺れている間の 0.5 秒おき・限度の時刻ちょうど）。始める・止める・休む
+    /// 機器は背景キューで読み、結果を main で受ける（coreaudiod が詰まっても main を待たせない）
     func poll() {
         guard app?.scene != nil else { return }
-        let running = enabled && (forced ?? MusicProbe.outputRunning() ?? false)
+        guard enabled else { sample = nil; apply(running: false, mic: false); return }       // オフなら機器も読まない
+        if let f = forced { apply(running: f, mic: micForced ?? false); return }
+        let now = CACurrentMediaTime()
+        if let s = sample, now - s.at < Self.sampleKeep { apply(running: s.running, mic: s.mic); return }
+        guard !probing else { return }
+        probing = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let running = MusicProbe.outputRunning() ?? false
+            let mic = running ? (CallProbe.inUse() ?? false) : false         // 鳴っていないときはマイクを見る必要が無い
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.probing = false; self.probeCount += 1
+                self.sample = (CACurrentMediaTime(), running, mic)
+                self.apply(running: running, mic: mic)
+            }
+        }
+    }
+
+    /// つかまれたなど場面が急に変わったとき：機器は読み直さず、直近の値のまま見直す（揺れていなければ何もしない）
+    func sceneChanged() { if swaying { apply(running: forced ?? lastRunning, mic: micForced ?? micBusy) } }
+
+    private func apply(running runningNow: Bool, mic: Bool) {
+        lastRunning = runningNow; micBusy = mic
+        let running = enabled && runningNow
         let now = clock()
         switch MusicLogic.step(&state, running: running, blocked: blockedNow(), now: now, startAfter: startAfter, maxRun: maxRun, rest: rest) {
         case .start:

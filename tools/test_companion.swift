@@ -52,6 +52,9 @@ check("先頭コマ 1x 8列", CharacterNames.firstCell(width: 1536, height: 1872
 check("先頭コマ 2x", CharacterNames.firstCell(width: 3072, height: 3744) == CGRect(x: 0, y: 0, width: 384, height: 416))
 check("先頭コマ 不正", CharacterNames.firstCell(width: 100, height: 100) == nil)
 check("取り込み名", CharacterNames.importName("a/b.png") == "b.png" && CharacterNames.importName("..") == nil && CharacterNames.importName("x.gif") == nil)
+check("キャラの一覧に表情の絵（*.faces.webp / .png）は出さない（案 30）",
+      CharacterNames.list(["かおり.webp", "かおり.faces.webp", "sheet.faces.png", "B.FACES.PNG", "ふぇいす.png"]) == ["かおり.webp", "ふぇいす.png"]
+      && CharacterNames.importName("x/かおり.faces.webp") == nil && CharacterNames.importName("かおり.webp") == "かおり.webp")
 
 // 会話：名前と性格
 let base = ChatLogic.prompt(name:"",mood:0)

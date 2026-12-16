@@ -125,6 +125,8 @@ final class FaceBox: NSObject {
     }
     /// 確認用：表情の絵が読めているか
     var hasArt: Bool { sheet != nil }
+    /// 確認用：代わりの照れの頬（楕円 2 つの入れ物）。出していなければ nil
+    var blushNode: SKNode? { blush }
 
     func start() { DispatchQueue.main.async { [weak self] in self?.reload() } }
 

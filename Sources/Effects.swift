@@ -208,7 +208,8 @@ final class EffectsBox: NSObject {
         if items.isEmpty { app?.onEachFrame("fx", nil) }
     }
 
-    /// 飾りを全部片づける（確認用・設定オフ・隠れたとき）
+    /// 飾りを全部片づける（確認用。製品からは呼ばない：設定オフ・隠れたときは新しく出さないだけで、出ているものは 4 秒以内に自然に終わる）。
+    /// 表情の絵（faces.art）を出している最中に使うなら faces.cancel() も一緒に呼ぶ（元の絵を隠したままにしないため）
     func clear() {
         for it in items { it.node.removeFromParent() }
         items = []
@@ -228,7 +229,7 @@ final class EffectsBox: NSObject {
         // ドラッグ開始（急に持ち上げた）でびっくり（案 30）。もとの動き（tools の確認用アプリでも同じ）はそのまま呼ぶ
         if let v = app?.view {
             let prev = v.onDragStart
-            v.onDragStart = { [weak self] in prev?(); self?.app?.faces.play(.startled) }
+            v.onDragStart = { [weak self] in prev?(); self?.app?.music.sceneChanged(); self?.app?.faces.play(.startled) }     // つかんだ瞬間に音楽の揺れを止める（touch の傾きと交互に書かないため）
         }
     }
     @objc private func prefsChanged() { refreshMarks(); app?.season.refresh(); app?.music.poll() }
@@ -243,7 +244,16 @@ final class EffectsBox: NSObject {
     private var swayRot: CGFloat = 0, shakeRot: CGFloat = 0
     func setSway(_ a: CGFloat) { swayRot = a; applyRotation() }
     func setShake(_ a: CGFloat) { shakeRot = a; applyRotation() }
-    private func applyRotation() { app?.scene?.pet.zRotation = swayRot + shakeRot }
+    /// touch（案 24：Toss.swift）が pet.zRotation を書いている間（つかんでいる間・放して 0.25 秒で戻している間）は、こちらは書かない。
+    /// 両方が毎フレーム書くと、傾きが交互に入れ替わってがたつくため。終わったら次の揺れ・揺すりが書き直す（touch の動きは変えない）
+    private var tossOwnsRotation: Bool {
+        guard let app else { return false }
+        return (app.view?.dragging ?? false) || app.isAnimating("toss-settle")
+    }
+    private func applyRotation() {
+        guard !tossOwnsRotation else { return }
+        app?.scene?.pet.zRotation = swayRot + shakeRot
+    }
     /// 確認用：いまの傾き（揺れ + 揺すり）
     var rotation: CGFloat { swayRot + shakeRot }
 

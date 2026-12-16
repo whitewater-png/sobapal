@@ -180,6 +180,36 @@ check("25 既定は 30 秒・3 分・30 分・1 秒に 2 拍", MusicLogic.startA
 check("25 揺れの角度は ±上限・1 周は 1 秒（2 拍）", abs(MusicLogic.angle(t: 0.25, amp: 0.05) - 0.05) < 1e-12 && abs(MusicLogic.angle(t: 0.75, amp: 0.05) + 0.05) < 1e-12 && abs(MusicLogic.angle(t: 1.0, amp: 0.05)) < 1e-12)
 check("25 次の ♪ までは 2.5〜4.5 秒", MusicLogic.noteGap(unit: 0) == 2.5 && MusicLogic.noteGap(unit: 1) == 4.5 && MusicLogic.noteGap(unit: .nan) == 2.5)
 
+// 揺れてはいけない場面（Music の blockedNow の判断。条件を 1 つずつ与えて「止まる」ことを確かめる＝査読 F5）
+let situationKeys: [(String, WritableKeyPath<MusicLogic.Situation, Bool>)] = [
+    ("出してはいけない（設定オフ・じっとしている・省エネ・隠れている）", \.notAllowed), ("邪魔しないモードで預かり中", \.quietHolding), ("通話中", \.inCall),
+    ("作業中", \.hasWork), ("確認待ち", \.hasWaiting), ("ポモドーロの集中", \.pomodoroFocus), ("待機以外の動き", \.restBusy), ("チャット中", \.chatBusy),
+    ("眠っている", \.sleeping), ("離席で眠っている", \.awayAsleep), ("散歩中", \.strolling), ("歩き", \.walking), ("窓へ移動中", \.perchFlight),
+    ("つかまれている", \.dragging), ("押されている", \.pressed), ("投げて飛んでいる・傾きを戻している", \.tossing), ("マイク・カメラが使用中", \.micInUse)]
+check("25 何の条件も無ければ止めない", !MusicLogic.Situation.calm.blocked)
+for (name, kp) in situationKeys {
+    var one = MusicLogic.Situation.calm; one[keyPath: kp] = true
+    check("25 止める条件：\(name)（これ 1 つだけでも止まる）", one.blocked)
+    var others = MusicLogic.Situation(notAllowed: true, quietHolding: true, inCall: true, hasWork: true, hasWaiting: true, pomodoroFocus: true, restBusy: true, chatBusy: true,
+                                      sleeping: true, awayAsleep: true, strolling: true, walking: true, perchFlight: true, dragging: true, pressed: true, tossing: true, micInUse: true)
+    others[keyPath: kp] = false
+    check("25 止める条件：\(name) 以外が 1 つでもあれば止まる", others.blocked)
+}
+check("25 条件の一覧が、構造体のすべての項目を覆っている（足した項目を試験し忘れない）", Mirror(reflecting: MusicLogic.Situation.calm).children.count == situationKeys.count)
+// マイク・カメラが使用中なら、通話の判定（45 秒）を待たずに始めない・止める（査読 F2）
+ms = MusicLogic.State()
+var startedInCall = false, startedNoGuard = false
+var onCall = MusicLogic.Situation.calm; onCall.micInUse = true
+for t in stride(from: 0.0, through: 120, by: 5) { if mstep(true, t, blocked: onCall.blocked) == .start { startedInCall = true } }
+ms = MusicLogic.State()
+for t in stride(from: 0.0, through: 120, by: 5) { if mstep(true, t) == .start { startedNoGuard = true } }
+check("25 通話のはじめ（出力もマイクも使用中）は 120 秒たっても始めない", !startedInCall)
+check("25 （対照）マイクを見なければ 30 秒で始めてしまう＝この試験は効いている", startedNoGuard)
+ms = MusicLogic.State()
+_ = mstep(true, 0); _ = mstep(true, 30)
+check("25 揺れている最中にマイクが使われたら止める（使った 3 秒は数える）", mstep(true, 33, blocked: true) == .stop && ms.used == 3)
+check("25 マイクが空いたら、鳴り続けているぶんですぐ揺れる", mstep(true, 40) == .start)
+
 // ===== 案 30 照れ・びっくりの表情（表情の絵の形の判定・代わりの飾り）=====
 let shapeCases: [(Int, Int, Int?, Int?)] = [
     (1536, 416, 8, 1), (3072, 832, 8, 2), (3072, 416, 16, 1), (6144, 832, 16, 2),          // 8/16 コマ × 2 行、1 倍・2 倍

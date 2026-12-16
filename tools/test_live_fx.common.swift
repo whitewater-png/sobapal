@@ -1,3 +1,4 @@
+            setvbuf(stdout, nil, _IOLBF, 0)                                   // 1 行ずつ出す（途中で落ちても、どこまで進んだか残る）
             let started = Date()
             let tag = ProcessInfo.processInfo.environment["FX_TAG"] ?? ""     // 16 コマの絵のときの画像名の後ろ
             require(panel.isVisible && scene.sheet.cols >= 8, "loaded（\(scene.sheet.cols) 列 × \(scene.sheet.rows) 行）")

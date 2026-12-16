@@ -1,5 +1,6 @@
             // ===== 案 25 音楽が鳴ると揺れる（鳴っているかは外から与える。時計と限度は試験用に差し替え）=====
             var musicClock = 100.0
+            var faceClock = 500.0                                            // 表情の時計（案 30）。音楽の確認のつかみでも使う
             var rots: [CGFloat] = [], shotPos: CGImage?, shotNeg: CGImage?, shotNote: CGImage?
             var sampler: Timer?
             var f0 = 0
@@ -87,14 +88,104 @@
                 require(!hasFrameHooks, "fx25: 止めたあと frame hook が残らない")
             }
 
+            // ===== 案 25 揺れてはいけない場面を 1 つずつ（査読 F2・F5）=====
+            // 外から与えられる場面だけ実際に作る。チャット中・離席で眠っている・投げて飛んでいる最中は外から作れない
+            // → MusicLogic.Situation の 1 項目ずつの試験（tools/test_fx.swift）で見る
+            func expectBlocked(_ name: String, on: () -> Void, off: () -> Void) {
+                on(); music.poll()
+                require(!music.swaying && fx.rotation == 0, "fx25: \(name)では止まる")
+                off(); music.poll()
+                require(music.swaying, "fx25: \(name)が終わると、鳴り続けていればまた揺れる")
+            }
+            let pressEvent = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            step(0.1) { [self] in
+                music.forced = true; music.micForced = nil; music.poll()                  // 鳴り始め
+                musicClock += 31; music.poll()
+                require(music.swaying, "fx25: （準備）鳴り続けて 31 秒たつと揺れる")
+                expectBlocked("散歩中", on: { animate("walk", duration: 60, step: { _ in }) }, off: { cancelAnimation("walk") })
+                expectBlocked("窓へ移動中", on: { animate("flight", duration: 60, step: { _ in }) }, off: { cancelAnimation("flight") })
+                expectBlocked("ポモドーロの集中", on: { pomodoro.begin() }, off: { pomodoro.stop(); scene.play(.idle) })
+                require(pomodoro.running == false, "fx25: （後始末）ポモドーロを止めた")
+                expectBlocked("キャラを押している間", on: { view.mouseDown(with: pressEvent) }, off: { view.releaseIfUp() })
+                // マイク・カメラが使用中（通話の判定 45 秒を待たない）。通話の設定・邪魔しないモードを切っていても同じ
+                defaults.set(false, forKey: "quiet"); defaults.set(false, forKey: "quietCall"); quiet.refreshNow(); music.poll()
+                require(!quiet.holding && !quiet.call.inCall && music.swaying, "fx25: （準備）邪魔しないモードも通話の判定も切ってある")
+                expectBlocked("マイク・カメラが使用中（通話の設定・邪魔しないモードを切っていても）", on: { music.micForced = true }, off: { music.micForced = false })
+                music.forced = false; music.poll()                                                         // いったん鳴りやめる（数え直し）
+                music.micForced = true; music.forced = true; music.poll()                                  // 通話のはじめ：出力もマイクも使い始めた
+                musicClock += 100; music.poll()
+                require(!music.swaying, "fx25: マイクが使用中のあいだは、鳴り続けて 100 秒たっても始めない（通話のはじめの 15〜20 秒に揺れない）")
+                music.micForced = false; music.poll()
+                require(music.swaying, "fx25: マイクが空いたら、鳴り続けているぶんですぐ揺れる")
+                defaults.removeObject(forKey: "quiet"); defaults.removeObject(forKey: "quietCall"); quiet.refreshNow()
+            }
+
+            // ===== 合流で壊れやすい 2 点（REPORT §5-3）=====
+            // (1) touch（案 24）が view.onDragStart を包んでも、びっくり（案 30）と touch の傾きの両方が動く
+            // (2) 音楽の揺れの最中につかんでも、傾きを書くのが重ならない（つかんだ瞬間に揺れが止まり、放して戻している間は揺れ・照れの揺すりが書かない）
+            // ※ 本物のドラッグ（view.dragging）は、実際にマウスを動かさないと作れない。ここでは押した状態（pressed）と、touch が傾きを書く関数を直接呼ぶ。
+            //   押した状態は描くたびに App が解く（マウスのボタンは実際には押されていないため）ので、つかんでいる間の確認は押した直後の同期の部分と touch 側の傾きに絞る
+            var tiltSamples: [(z: CGFloat, tilt: Double)] = [], dragX = 800.0, dragSampler: Timer?, zBefore: CGFloat = 0, probe0 = 0
+            step(0.1) { [self] in
+                require(music.swaying, "fx25: （準備）揺れている最中")
+                faces.cancel(); fx.clear(); faces.clock = { faceClock }                   // （この時点では表情をまだ一度も出していない＝lastKind が .startled なら、このつかみで出た）
+                view.mouseDown(with: pressEvent)                                          // 本物の押し方（pressed）
+                view.onDragStart?()                                                       // App の本物の処理（touch の傾き・ホバー・待ちをやめる）＋ fx の包み（びっくり・揺れを止める）
+                require(faces.lastKind == .startled, "fx30: touch が onDragStart を包んでも、つかむとびっくりが出る（合流後）")
+                require(!music.swaying && fx.rotation == 0, "fx25: つかんだ瞬間に揺れが止まる（0.5 秒の見直しを待たない）")
+                music.forced = false; music.poll()                                         // 曲はいったん終わったことにする（確認用アプリは押した状態をすぐ解くので、つかんでいる間に揺れが戻らないように）
+                dragSampler = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [self] _ in
+                    dragX -= 20; toss.track(CGPoint(x: dragX, y: 300), now: CACurrentMediaTime())       // 左へ 700pt/s ほどで動かし続ける
+                    tiltSamples.append((scene.pet.zRotation, toss.tilt))
+                }
+            }
+            step(0.35) { [self] in
+                dragSampler?.invalidate()
+                let maxTilt = tiltSamples.map { abs($0.tilt) }.max() ?? 0
+                print("LIVE つかんでいる間の傾き：標本 \(tiltSamples.count) 個、touch の傾き 最大 \(String(format: "%.3f", maxTilt)) rad")
+                require(tiltSamples.count >= 5 && maxTilt >= 0.03, "fx25: つかんで動かすと touch の傾きが付く（最大 \(String(format: "%.3f", maxTilt)) rad。touch の動きは変わらない）")
+                require(tiltSamples.allSatisfy { abs(Double($0.z) - $0.tilt) < 1e-5 }, "fx25: つかんでいる間の傾きは touch の値そのもの（\(tiltSamples.count) 個の標本）")
+                // 放す：傾きを 0.25 秒で戻す（touch の Toss.settleTilt）。そのあいだ、揺れや照れの揺すりは傾きを書かず、揺れ始めもしない
+                music.forced = true; music.poll(); musicClock += 31                        // 鳴り直して 31 秒たった
+                toss.settleTilt()
+                require(isAnimating("toss-settle"), "fx25: 放すと touch が傾きを戻し始める（toss-settle）")
+                music.poll()
+                require(!music.swaying, "fx25: 傾きを戻している間は揺れ始めない")
+                zBefore = scene.pet.zRotation
+                fx.setShake(0.03); fx.setSway(0.04)
+                require(scene.pet.zRotation == zBefore && abs(zBefore) > 0.01, "fx25: 傾きを戻している間は、揺れ・照れの揺すりが傾きを書かない（touch の戻しだけ。\(String(format: "%.3f", Double(zBefore))) rad のまま）")
+                fx.setShake(0); fx.setSway(0)
+            }
+            step(0.45) { [self] in
+                require(!isAnimating("toss-settle") && scene.pet.zRotation == 0, "fx25: 0.25 秒で傾きが 0 に戻る（touch の動き）")
+                music.poll()
+                require(music.swaying, "fx25: 戻し終わると、鳴り続けていればまた揺れる")
+            }
+            step(0.2) { [self] in
+                music.forced = false; music.micForced = nil; music.poll(); fx.clear()
+                require(!music.swaying && !hasFrameHooks && scene.pet.zRotation == 0, "fx25: 音が止まると揺れも止まり、frame hook も残らない")
+                // 実測の読み取りは背景キューで行い、main へ返す（鳴っているかは環境しだいなので、値は見ない）
+                probe0 = music.probeCount
+                music.forced = nil; music.poll()
+            }
+            step(0.5) { [self] in
+                require(music.probeCount > probe0, "fx25: 実測（forced なし）は背景キューで読んで main へ返す（読んだ回数 \(music.probeCount)）")
+                music.forced = false; music.micForced = nil; music.poll(); fx.clear()
+                require(!music.swaying, "fx25: （後始末）鳴っていないことにして止める")
+            }
+
             // ===== 案 30 照れ・びっくりの表情（絵が無いときの代わり → 絵を置いたとき → 形が合わないとき）=====
-            var faceClock = 1000.0
             func nextFace() { faceClock += 3 }                               // 続けて出さない決まり（2.5 秒）を試験では時計を進めて越える
             func avg(_ img: CGImage, _ cx: Int, _ cy: Int, _ half: Int = 3) -> (Int, Int, Int) {     // 画像の左上原点の (cx, cy) まわりの平均色
                 let a = pixels(img); var r = 0, g = 0, b = 0, n = 0
                 for y in max(0, cy - half)...min(img.height - 1, cy + half) { for x in max(0, cx - half)...min(img.width - 1, cx + half) {
                     let i = (y * img.width + x) * 4; r += Int(a[i]); g += Int(a[i + 1]); b += Int(a[i + 2]); n += 1 } }
                 return (r / n, g / n, b / n)
+            }
+            /// 体の真ん中あたりの平均色（画像の大きさ＝画面の倍率（1 倍・2 倍）に合わせる）
+            func bodyCenter(_ img: CGImage) -> (Int, Int, Int) {
+                let k = Double(img.width) / Double(petSize.width)
+                return avg(img, Int(Double(img.width) / 2), Int(Double(petSize.height) / 2 * k + 40 * k / 2 * 1.0), Int(max(1, (3 * k / 2).rounded())))
             }
             func faceColor(_ r: Int, _ c: Int) -> (Int, Int, Int) { r == 0 ? (30 + 28 * c, 200, 255 - 28 * c) : (255, 220 - 20 * c, 40) }
             func writeFaces(_ name: String, w: Int, h: Int, cols: Int, rows: Int) {
@@ -109,17 +200,14 @@
             }
             let facesPNG = Bundle.main.resourceURL!.appendingPathComponent("sheet.faces.png")
             var shyShots: [CGImage] = [], startleShots: [CGImage] = [], artShots: [CGImage] = []
-            var cheekBase = (0, 0, 0), bodyKids0 = 0, hopMax: CGFloat = 0, shakeMax: CGFloat = 0, face0 = 0
+            var bodyKids0 = 0, hopMax: CGFloat = 0, shakeMax: CGFloat = 0, face0 = 0
             var faceSampler: Timer?
             step(0.3) { [self] in
                 require(!faces.hasArt && !FileManager.default.fileExists(atPath: facesPNG.path), "fx30: 表情の絵（sheet.faces.png）が無いときは読み込まない")
                 fx.clear(); scene.play(.idle); defaults.set(false, forKey: "seasonal"); season.refresh()     // 帽子は外して確かめる（頬を隠さないよう）
-                faces.clock = { faceClock }
-                if let s = snap() {
-                    let head = scene.headPoint(row: 0, col: 0), c = FacesPure.cheeks(headX: Double(head.x), headY: Double(head.y), width: Double(petSize.width), height: Double(petSize.height))
-                    cheekBase = avg(s, Int((c.left.x + Double(petSize.width) / 2) * 2), Int((Double(petSize.height) - c.left.y) * 2))
-                    shyShots.append(s)
-                }
+                gazeOn = false; scene.gaze = nil; scene.body.zRotation = 0                                    // 目で追う（マウスの位置で体が傾く）を切る＝環境やマウスの位置に左右されない
+                faceClock = 1000; faces.clock = { faceClock }                                // 音楽の確認のつかみ（500）より後の時刻から
+                if let s = snap() { shyShots.append(s) }
                 bodyKids0 = scene.body.children.count
                 require(faces.play(.shy) && faces.lastMode == "fallback" && faces.lastKind == .shy, "fx30: 絵が無いとき、照れは代わりの飾り（頬と揺れ）で出る")
                 require(scene.body.children.count == bodyKids0 + 1, "fx30: 頬の節点（楕円 2 つの入れ物）が body に付く")
@@ -127,14 +215,43 @@
                 faceSampler = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [self] _ in shakeMax = max(shakeMax, abs(fx.rotation)) }
             }
             step(0.3) { [self] in
-                if let s = snap() {
-                    shyShots.append(s)
-                    let head = scene.headPoint(row: 0, col: 0), c = FacesPure.cheeks(headX: Double(head.x), headY: Double(head.y), width: Double(petSize.width), height: Double(petSize.height))
-                    let now = avg(s, Int((c.left.x + Double(petSize.width) / 2) * 2), Int((Double(petSize.height) - c.left.y) * 2))
-                    print("LIVE 頬の色（左）：飾りなし \(cheekBase) → 照れ \(now)")
-                    require(cheekBase.1 - now.1 >= 8, "fx30: 画像の頬のあたりが桃色に染まっている（G が \(cheekBase.1) → \(now.1)）")
-                    require(cheekBase.1 - now.1 <= 70, "fx30: ただし目立ちすぎない（薄い桃色。G の下がりは 70 以下）")
+                // 頬の確かめ：同じ瞬間（同じコマ・同じ傾き）の絵を、頬を出したまま／頬の入れ物を隠して 2 枚撮り、頬の位置で「桃色が足された」ことを見る
+                // （別の瞬間の絵と比べない＝待機のコマ・目で追う・マウスの位置に左右されない。肌の色が暗くても明るくても、足された桃色の割合で見る）
+                guard let blush = faces.blushNode, blush.children.count == 2, let withBlush = snap() else { require(false, "fx30: 頬の節点が取れて、絵が撮れる"); return }
+                blush.isHidden = true
+                guard let without = snap() else { require(false, "fx30: 頬を隠した絵が撮れる"); return }
+                blush.isHidden = false
+                shyShots.append(withBlush)
+                let a = pixels(withBlush), b = pixels(without)
+                let kx = Double(withBlush.width) / Double(scene.size.width), ky = Double(withBlush.height) / Double(scene.size.height)
+                var boxes: [(x0: Int, x1: Int, y0: Int, y1: Int)] = []
+                for n in blush.children {
+                    let c = scene.convert(n.position, from: blush)
+                    let hw = Double(n.xScale) / 2 * kx + 2, hh = Double(n.yScale) / 2 * ky + 2
+                    let px = Double(c.x) * kx, py = (Double(scene.size.height) - Double(c.y)) * ky          // 画像は左上が原点
+                    boxes.append((Int(px - hw), Int(px + hw), Int(py - hh), Int(py + hh)))
                 }
+                let pinkRGB = (255.0, 133.0, 153.0)                                                          // 頬の色（1.0, 0.52, 0.60）
+                var added = 0, closer = 0, sumT = 0.0, outside = 0
+                for y in 0..<withBlush.height { for x in 0..<withBlush.width {
+                    let i = (y * withBlush.width + x) * 4
+                    let d = max(abs(Int(a[i]) - Int(b[i])), abs(Int(a[i + 1]) - Int(b[i + 1])), abs(Int(a[i + 2]) - Int(b[i + 2])), abs(Int(a[i + 3]) - Int(b[i + 3])))
+                    guard d > 2 else { continue }
+                    guard boxes.contains(where: { x >= $0.x0 && x <= $0.x1 && y >= $0.y0 && y <= $0.y1 }) else { outside += 1; continue }
+                    guard b[i + 3] >= 200 else { continue }                                                  // 体の上の画素だけ（透明な所に重なった分は数えない）
+                    let br = Double(b[i]), bg = Double(b[i + 1]), bb = Double(b[i + 2])
+                    let vr = pinkRGB.0 - br, vg = pinkRGB.1 - bg, vb = pinkRGB.2 - bb, len2 = vr * vr + vg * vg + vb * vb
+                    guard len2 > 40 * 40 else { continue }                                                   // もともと桃色に近い所は比べにくい
+                    let dr = Double(a[i]) - br, dg = Double(a[i + 1]) - bg, db = Double(a[i + 2]) - bb
+                    added += 1; sumT += (dr * vr + dg * vg + db * vb) / len2                                 // 桃色へ何割寄ったか
+                    if (pinkRGB.0 - Double(a[i])) * (pinkRGB.0 - Double(a[i])) + (pinkRGB.1 - Double(a[i + 1])) * (pinkRGB.1 - Double(a[i + 1])) + (pinkRGB.2 - Double(a[i + 2])) * (pinkRGB.2 - Double(a[i + 2])) < len2 { closer += 1 }
+                } }
+                let t = added > 0 ? sumT / Double(added) : 0
+                print("LIVE 頬：変わった画素（頬の位置・体の上）\(added) 個、うち桃色に近づいた \(closer) 個、桃色の足され方の平均 \(String(format: "%.2f", t))（1 で真っ桃色）、頬の外で変わった画素 \(outside) 個")
+                require(added >= 30, "fx30: 頬の位置の画素が変わっている（桃色が足された。\(added) 個）")
+                require(Double(closer) >= Double(added) * 0.9, "fx30: 変わった画素のほとんどが桃色に近づいている（\(closer)/\(added)）")
+                require(t >= 0.05 && t <= 0.5, "fx30: ただし目立ちすぎない（薄い桃色。足された割合 \(String(format: "%.2f", t)) が 0.05〜0.5）")
+                require(outside <= 8, "fx30: 同じ瞬間の 2 枚なので、頬の外はほぼ変わらない（\(outside) 画素）")
             }
             step(0.35) { [self] in if let s = snap() { shyShots.append(s) } }
             step(0.6) { [self] in
@@ -193,7 +310,7 @@
             step(0.3) { [self] in
                 if let s = snap() {
                     artShots.append(s)
-                    let c = avg(s, Int(petSize.width), Int(petSize.height) + 40)           // 体の真ん中あたり（左上原点・2 倍の画素）
+                    let c = bodyCenter(s)                                                   // 体の真ん中あたり
                     let lf = faces.lastFrame
                     let ok = (max(0, lf - 1)...min(7, lf + 1)).contains { abs(faceColor(0, $0).0 - c.0) < 22 && abs(faceColor(0, $0).1 - c.1) < 22 && abs(faceColor(0, $0).2 - c.2) < 22 }
                     print("LIVE 表情の絵：いまのコマ \(lf)、体の真ん中の色 \(c)")
@@ -213,7 +330,7 @@
             step(0.3) { [self] in
                 if let s = snap() {
                     artShots.append(s)
-                    let c = avg(s, Int(petSize.width), Int(petSize.height) + 40), lf = faces.lastFrame
+                    let c = bodyCenter(s), lf = faces.lastFrame
                     let ok = (max(0, lf - 1)...min(7, lf + 1)).contains { abs(faceColor(1, $0).0 - c.0) < 22 && abs(faceColor(1, $0).1 - c.1) < 22 && abs(faceColor(1, $0).2 - c.2) < 22 }
                     require(ok, "fx30: 画像の体の真ん中が、2 行目（びっくり）のコマの色になっている（\(c)）")
                 }
