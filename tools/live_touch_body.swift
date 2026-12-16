@@ -1,3 +1,4 @@
+            let tStartAll = Date()
             // ---- 確認用の道具（実際のマウスは動かさない。位置・時刻は関数に与える）----
             func wait(_ s: Double) { let end = Date().addingTimeInterval(s); while Date() < end { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) } }
             func waitUntil(_ s: Double, _ c: () -> Bool) -> Bool {
@@ -429,3 +430,4 @@
             }
             for k in ["petToss", "petPeek", "hoverInfo"] { require(model.bool(k), "設定 \(k) は画面から読むとオン（既定）") }
             model.set("petEco", true)
+            print("INFO 確認用アプリの動作時間", String(format: "%.1f", Date().timeIntervalSince(tStartAll)), "秒（取り決めは 1 回 20 秒以内）")
