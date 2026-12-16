@@ -111,6 +111,8 @@ final class BubblePanel: NSPanel {
     /// 上書き禁止で出している文と、残りの秒数（邪魔しないモードが消すときに預かり直すため）
     private(set) var lockedText: String?
     var lockedRemaining: TimeInterval { max(0, lockedUntil.timeIntervalSinceNow) }
+    /// 吹き出しを出していて、まだ消す段取りに入っていない（消えるアニメの間は false）。描画ではなくタイマーだけで決まる
+    var showing: Bool { hideWork.map { !$0.isCancelled } ?? false }
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)

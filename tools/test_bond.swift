@@ -35,12 +35,12 @@ check("直近 14 日だけ残る", many.count == 14 && many.first?.date == "2026
 let rt = StatsText.decode(try! JSONEncoder().encode(days))
 check("keys が保存で保たれる", rt.contains { $0.date == "2026-12-16" && $0.keys == 100 })
 let big = StatsDay(date: "2026-12-16", pomodoro: 1, task: 0, auto: 0, workSec: 3600, keys: 12_345)
-check("まとめに打鍵が入る", StatsText.summary(big, tail: "おつかれさまです。")?.contains("打鍵 1.2 万回") == true)
-check("メニューの 1 行に打鍵が入る", StatsText.menuLine(big)?.hasSuffix("打鍵 1.2 万回") == true)
+check("まとめに「キーを打った回数」が入る", StatsText.summary(big, tail: "おつかれさまです。")?.contains("キーを打った回数 1.2 万回") == true)
+check("メニューの 1 行に「キーを打った回数」が入る", StatsText.menuLine(big)?.hasSuffix("キーを打った回数 1.2 万回") == true)
 let small = StatsDay(date: "2026-12-16", pomodoro: 0, task: 0, auto: 0, workSec: 0, keys: 3456)
-check("打鍵だけでメニューに出る（3,456 回）", StatsText.menuLine(small) == "今日：打鍵 3,456 回")
-check("打鍵だけで少ない日はまとめを出さない", StatsText.summary(StatsDay(date: "x", keys: 499), tail: "t") == nil)
-check("打鍵だけでも 500 回以上ならまとめる", StatsText.summary(StatsDay(date: "x", keys: 500), tail: "t")?.contains("打鍵 500 回") == true)
+check("キーの回数だけでメニューに出る（3,456 回）", StatsText.menuLine(small) == "今日：キーを打った回数 3,456 回")
+check("キーの回数だけで少ない日はまとめを出さない", StatsText.summary(StatsDay(date: "x", keys: 499), tail: "t") == nil)
+check("キーの回数だけでも 500 回以上ならまとめる", StatsText.summary(StatsDay(date: "x", keys: 500), tail: "t")?.contains("キーを打った回数 500 回") == true)
 check("keys 0 は今までと同じ文", StatsText.summary(StatsDay(date: "x", pomodoro: 2), tail: "t") == "今日はポモドーロ 2 回でした。t")
 
 // ===== 案 28 なかよし度 =====
@@ -168,7 +168,16 @@ check("空は _", HermesHookLogic.safe("", limit: 10) == "_")
 check("名前は 100 文字以内", HermesHookLogic.sessionName(profile: String(repeating: "p", count: 500), sessionID: String(repeating: "s", count: 500)).count <= 100)
 check("プロファイル無しは default・ID 無しは unknown", HermesHookLogic.sessionName(profile: nil, sessionID: nil) == "hermes:default:unknown" && HermesHookLogic.sessionName(profile: "", sessionID: "") == "hermes:default:unknown")
 let weird = HermesHookLogic.decide(json(#"{"hook_event_name":"post_tool_call","session_id":"../../etc\nx","profile":"a b"}"#), table: &tx, now: 1)
-check("変な ID でも作業中の合図になる", weird == .work(session: "hermes:a_b:.._.._etc_x"))
+let fpP = HermesHookLogic.fingerprint("a b"), fpS = HermesHookLogic.fingerprint("../../etc\nx")
+check("変な ID でも作業中の合図になる（変えた名前には元の指紋が付く）", weird == .work(session: "hermes:a_b-\(fpP):.._.._etc_x-\(fpS)"))
+check("指紋は FNV-1a（既知の値）", HermesHookLogic.fingerprint("a") == "e40c292c" && HermesHookLogic.fingerprint("foobar") == "bf9cf968" && HermesHookLogic.fingerprint("") == "811c9dc5")
+let nA = HermesHookLogic.sessionName(profile: "default", sessionID: "a b"), nB = HermesHookLogic.sessionName(profile: "default", sessionID: "a/b")
+let nC = HermesHookLogic.sessionName(profile: "default", sessionID: "a_b")
+check("a b・a/b・a_b は別のセッション名（整形で同じにならない）", Set([nA, nB, nC]).count == 3 && nC == "hermes:default:a_b")
+let long1 = String(repeating: "x", count: 100) + "1", long2 = String(repeating: "x", count: 100) + "2"
+let nL1 = HermesHookLogic.sessionName(profile: "default", sessionID: long1), nL2 = HermesHookLogic.sessionName(profile: "default", sessionID: long2)
+check("長くて切れる ID も先頭が同じだけでは混ざらない・100 文字以内", nL1 != nL2 && nL1.count <= 100 && nL2.count <= 100)
+check("きれいな ID・ちょうど 60 文字の ID はそのまま", HermesHookLogic.sessionName(profile: "p", sessionID: String(repeating: "s", count: 60)) == "hermes:p:" + String(repeating: "s", count: 60))
 check("2 つのプロファイルは別のセッション", { var t: [String: HermesTimes] = [:]
     _ = HermesHookLogic.decide(json(#"{"hook_event_name":"post_tool_call","session_id":"s","profile":"a"}"#), table: &t, now: 1)
     _ = HermesHookLogic.decide(json(#"{"hook_event_name":"post_tool_call","session_id":"s","profile":"b"}"#), table: &t, now: 1)
@@ -181,8 +190,16 @@ var gap2: [String: HermesTimes] = ["hermes:default:sess_abc123": HermesTimes(fir
 _ = HermesHookLogic.decide(tool, table: &gap2, now: 1100 + 30 * 60)
 check("ちょうど 30 分は同じ作業", gap2["hermes:default:sess_abc123"]?.first == 1000)
 var old1: [String: HermesTimes] = ["a": HermesTimes(first: 0, last: 0), "b": HermesTimes(first: 90_000, last: 90_000)]
-HermesHookLogic.prune(&old1, now: 86_400 + 1)
+HermesHookLogic.prune(&old1, now: 90_010)
 check("1 日たったものは消える", old1.keys.sorted() == ["b"])
+var fut: [String: HermesTimes] = ["future": HermesTimes(first: 5000, last: 5000 + 61), "near": HermesTimes(first: 5000, last: 5000 + 60), "now": HermesTimes(first: 4000, last: 4000)]
+HermesHookLogic.prune(&fut, now: 5000)
+check("未来の時刻の覚えは消える（1 分までの誤差は残す）", fut.keys.sorted() == ["near", "now"])
+// 30 分以上とだえた覚えで返事が終わっても、長い作業とは数えない
+var stale: [String: HermesTimes] = ["hermes:default:sess_abc123": HermesTimes(first: 1000, last: 1100)]
+check("30 分以上とだえた覚えは完了にしない（解除）", HermesHookLogic.decide(endOK, table: &stale, now: 1100 + 30 * 60 + 1) == .idle(session: "hermes:default:sess_abc123") && stale.isEmpty)
+var notStale: [String: HermesTimes] = ["hermes:default:sess_abc123": HermesTimes(first: 1000, last: 1100)]
+check("ちょうど 30 分なら完了", { if case .done = HermesHookLogic.decide(endOK, table: &notStale, now: 1100 + 30 * 60) { return true }; return false }())
 var capped: [String: HermesTimes] = [:]
 for k in 0..<300 { capped["s\(k)"] = HermesTimes(first: Double(k), last: Double(k)) }
 HermesHookLogic.prune(&capped, now: 400)

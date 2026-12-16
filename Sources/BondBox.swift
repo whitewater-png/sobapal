@@ -39,16 +39,38 @@ final class BondBox: NSObject {
         return !app.view.dragging && !app.mo.reduced && !app.mo.eco
     }
 
+    private var levelUpPending = false
+
+    /// 段階が上がった。なでた・話した・ポモドーロの反応（吹き出しと動き）の直後に呼ばれるので、
+    /// すぐ言うと反応に上書きされて見えない。反応の吹き出しと動きが終わるまで待ってから、跳ねて言う（最大 40 秒。それでも出ていたら言葉だけ）
     private func levelUp() {
-        guard let app, app.scene != nil else { return }
-        if mayJump { app.scene.play(.jumping, loops: 2) }
-        app.speak(app.line("bond_up", "もっと仲良くなれた気がします。"), hold: 7)
+        guard !levelUpPending else { return }
+        levelUpPending = true
+        waitThenLevelUp(since: Date())
     }
+
+    private func waitThenLevelUp(since: Date) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self, let app = self.app, app.scene != nil else { self?.levelUpPending = false; return }
+            let waited = Date().timeIntervalSince(since)
+            let reacting = app.bubble.showing || app.bubble.locked            // 反応の吹き出しが出ている間（動きは吹き出しより先に終わる）
+            if reacting && waited < 40 { self.waitThenLevelUp(since: since); return }
+            self.levelUpPending = false
+            if !reacting && self.mayJump { app.scene.play(.jumping, loops: 2) }
+            app.speak(app.line("bond_up", "もっと仲良くなれた気がします。"), hold: 7)
+        }
+    }
+
+    /// 確認用：実際には立てにくい「黙る理由」を立てる（"quiet"・"asleep"・"chat"）。ふだんは空
+    var forcedHolds: Set<String> = []
 
     /// いま言ってよい場面か（黙る場面では言わず、あとの tick で言い直す。日が変われば言わない）
     var canSpeakNow: Bool {
         guard let app, app.scene != nil, !app.petHidden else { return false }
-        return !app.quiet.holding && !app.mo.sharing && !app.mo.concealed && !app.away.asleep && !app.chat.busy
+        let quiet = app.quiet.holding || forcedHolds.contains("quiet")
+        let asleep = app.away.asleep || forcedHolds.contains("asleep")
+        let talking = app.chat.busy || forcedHolds.contains("chat")
+        return !quiet && !app.mo.sharing && !app.mo.concealed && !asleep && !talking
     }
 
     /// 今日の記念日・誕生日を、まだ言っていなければ 1 つ言う

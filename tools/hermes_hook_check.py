@@ -1,6 +1,8 @@
-# 案 11 の確認：ビルドした実行ファイルの --hermes-hook に JSON を流し込む。
+# 案 11 の確認（補助。tools/test_hermes_hook.sh から呼ぶ。引数が要るので test_*.py の名前にはしない）：ビルドした実行ファイルの --hermes-hook に JSON を流し込む。
 # 必ず試験用の合図の通り道（DESKPET_SIGNAL_NAME=jp.ryo.deskpet.probe.<uuid>）と一時の保存先（DESKPET_SUPPORT_DIR）を付ける。
-# 使い方: python3 -I tools/test_hermes_hook.py <作業ツリー> <一時フォルダ>
+# 使い方: python3 -I tools/hermes_hook_check.py <作業ツリー> <一時フォルダ>
+# 監督の道具 tools/sigcheck（作業ツリーの 1 つ上の tools/）があれば同時に使う。無ければその 1 件だけ飛ばす
+# （本物の通り道に漏れていないことは、聞き役 tools/sig_listen.swift が本物の名前にも耳を当てて確かめる）
 import json, os, subprocess, sys, time, uuid, pathlib
 
 tree = pathlib.Path(sys.argv[1]); tmp = pathlib.Path(sys.argv[2]); tmp.mkdir(parents=True, exist_ok=True)
@@ -20,8 +22,16 @@ sub = subprocess.run(["swiftc", "-O", str(tree / "tools/sig_listen.swift"), "-o"
 assert sub.returncode == 0, sub.stderr
 listen = subprocess.Popen([str(tmp / "sig_listen"), name, "40"], stdout=subprocess.PIPE, text=True, bufsize=1)
 assert listen.stdout.readline().strip() == "ready"
-sigcheck = subprocess.Popen([str(tree.parent / "tools/sigcheck"), name], stdout=subprocess.PIPE, text=True)
-assert sigcheck.stdout.readline().strip() == "ready"
+sigcheck_exe = tree.parent / "tools/sigcheck"
+sigcheck = None
+if sigcheck_exe.exists():
+    sigcheck = subprocess.Popen([str(sigcheck_exe), name], stdout=subprocess.PIPE, text=True)
+    assert sigcheck.stdout.readline().strip() == "ready"
+
+def fp(s):                     # HermesHookLogic.fingerprint と同じ FNV-1a 32 ビット
+    h = 2166136261
+    for b in s.encode(): h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+    return "%08x" % h
 
 def run(payload, stdin_bytes=None, extra_env=None, timeout=5):
     data = stdin_bytes if stdin_bytes is not None else json.dumps(payload).encode()
@@ -97,18 +107,24 @@ check("i 8 本を同時に呼んでも全部 0 で、覚えは 8 件そろう", 
 seed({})
 run(doc("post_tool_call", sid="s", profile="henrietta")); run(doc("post_tool_call", sid="s", profile="umi"))
 run(doc("post_tool_call", sid="../../etc/x y", profile="a b"))
-check("j プロファイルごとに別・安全な名前", sorted(table()) == ["hermes:a_b:.._.._etc_x_y", "hermes:henrietta:s", "hermes:umi:s"], sorted(table()))
+check("j プロファイルごとに別・安全な名前", sorted(table()) == sorted([f"hermes:a_b-{fp('a b')}:.._.._etc_x_y-{fp('../../etc/x y')}", "hermes:henrietta:s", "hermes:umi:s"]), sorted(table()))
+run(doc("post_tool_call", sid="a b")); run(doc("post_tool_call", sid="a/b")); run(doc("post_tool_call", sid="a_b"))
+check("j a b・a/b・a_b は別のセッション（整形で同じにならない）", {"hermes:default:a_b", f"hermes:default:a_b-{fp('a b')}", f"hermes:default:a_b-{fp('a/b')}"} <= set(table()), sorted(table()))
 seed({"hermes:henrietta:s": {"first": now - 100, "last": now - 1}})
 run(doc("on_session_end", sid="s", profile="henrietta", extra=done_extra()))
 
 # 届いた合図を集計する
 time.sleep(4.2)
-sc = sigcheck.stdout.read()
-check("sigcheck: 試験用の通り道に届き、本物には届かない（got: probe）", "got: probe" in sc and "real" not in sc, sc)
+if sigcheck is not None:
+    sc = sigcheck.stdout.read()
+    check("sigcheck: 試験用の通り道に届き、本物には届かない（got: probe）", "got: probe" in sc and "real" not in sc, sc)
+else:
+    print("SKIP sigcheck（監督の道具が無い。聞き役の確認だけで進める）")
 listen.terminate()
 lines = [l.strip() for l in listen.stdout.read().splitlines() if l.strip() and l.strip() != "end"]
 print("   届いた合図:", len(lines), "件")
 for l in lines: print("   ", l)
+check("本物の通り道には、この試験の合図（hermes: のセッション）が 1 件も漏れていない", not any(l.startswith("REAL:") and "hermes:" in l for l in lines), [l for l in lines if l.startswith("REAL:")])
 def got(kind, session=None, text=None):
     return any(l.split("|", 2)[0] == kind and (session is None or l.split("|", 2)[1] == session) and (text is None or l.split("|", 2)[2] == text) for l in lines)
 check("a 作業中が届く（セッション名 hermes:default:sess_abc123）", got("work", SESSION, ""))
