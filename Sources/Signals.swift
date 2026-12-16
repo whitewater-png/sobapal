@@ -14,6 +14,7 @@ enum CLI {
     使い方: deskpet [オプション]
       --signal KIND [TEXT] [--session ID]   KIND = work / waiting / done / failed / idle / say
       --hook                                Claude Code のフック用（stdin の JSON を読む）
+      --hermes-hook                         Hermes のフック用（stdin の JSON を読む。docs/HERMES_HOOK.md）
       --run -- CMD ARGS...                  コマンドを実行して、終わりを知らせる
       --watch-pid PID [名前]                そのプロセスが終わるまで待って知らせる
       --watch-file PATH                     ファイルのサイズが安定したら知らせる（推定）
@@ -26,6 +27,7 @@ enum CLI {
         switch head {
         case "--signal": return signalCommand(rest)
         case "--hook": return hookCommand()
+        case "--hermes-hook": return hermesHookCommand()      // HermesHook.swift
         case "--run": return runCommand(rest)
         case "--watch-pid": return watchPid(rest)
         case "--watch-file": return watchFile(rest)
