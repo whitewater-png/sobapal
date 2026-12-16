@@ -104,8 +104,10 @@ final class QuietMode {
     func keep(_ text: String, hold: TimeInterval?, lock: Bool, valid: (() -> Bool)? = nil) {
         guard let app else { return }
         guard holding else { app.presentNotice(text, hold: hold, lock: lock, valid: valid); return }   // 預けた直後に終わった場合
-        pending = pending.filter { $0.valid?() ?? true }      // もう出さないと決まった分は、同じ文の新しい知らせの邪魔をしない（日またぎ・席を離れたあとの預け直し）
-        var texts = pending.map { $0.text }
+        // いま出せない分（「今日はもう言わない」の間など）は、同じ文を重ねる判定の材料から外すだけで、預かりからは消さない。
+        // あとで有効に戻れば（言わない設定を戻す・目の休憩をオンに戻す）、そのまま出る。永久に無効な分は、出す直前（flush）で捨てる（L2）
+        if pending.count >= 16 { pending = pending.filter { $0.valid?() ?? true } }      // 念のための上限（無効な分がたまり続けないように）
+        var texts = pending.filter { $0.valid?() ?? true }.map { $0.text }
         if QuietPure.add(&texts, text) { pending.append((text, hold, lock, valid)) }
         app.fx.marksChanged()
     }

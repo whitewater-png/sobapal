@@ -77,14 +77,22 @@ for row in rows {
 }
 
 // ---- P2・P6：許可・通信・機器・コマンドの主張が、ソースの実際と食い違わない（ソースにあれば、文書にも書く） ----
-let permLine = doc.components(separatedBy: "\n").first { $0.contains("の許可は、どの機能も求めません") } ?? ""
+// 許可を言い切る行は 2 か所（冒頭の箇条書きと、機器の節の頭）。両方を見る（L3）
+let docLines = doc.components(separatedBy: "\n")
+let permLines: [(label: String, text: String, needs: [(trigger: String, say: String, why: String)])] = [
+    ("冒頭", docLines.first { $0.contains("の許可は、どの機能も求めません") } ?? "", [
+        ("確認することがあります", "ダウンロード", "ダウンロードフォルダの確認（画面の説明にある）"),
+        ("EKEventStore", "カレンダー", "カレンダーの許可（元からの機能）")]),
+    ("機器の節", docLines.first { $0.contains("の許可は、どれも求めません") } ?? "", [
+        ("確認することがあります", "ダウンロード", "ダウンロードフォルダの確認（画面の説明にある）")]),
+]
 check("P2 「どれも macOS の許可は求めません」という言い切りが残っていない", !doc.contains("どれも macOS の許可は求めません"))
-check("P2 許可の行：入力・画面・カメラなどは求めない、と書いてある", permLine.contains("マイク・カメラ・画面収録・入力監視・アクセシビリティ"))
-for (trigger, say, why) in [
-    ("確認することがあります", "ダウンロード", "ダウンロードフォルダの確認（画面の説明にある）"),
-    ("EKEventStore", "カレンダー", "カレンダーの許可（元からの機能）"),
-] as [(String, String, String)] where sources.contains(trigger) {
-    check("P2 許可の行に「\(say)」の例外が書かれている（\(why)）", permLine.contains(say))
+for pl in permLines {
+    check("P2 許可の行（\(pl.label)）が見つかる", !pl.text.isEmpty)
+    check("P2 許可の行（\(pl.label)）：入力・画面・カメラなどは求めない、と書いてある", pl.text.contains("マイク・カメラ・画面収録・入力監視・アクセシビリティ"))
+    for n in pl.needs where sources.contains(n.trigger) {
+        check("P2 許可の行（\(pl.label)）に「\(n.say)」の例外が書かれている（\(n.why)）", pl.text.contains(n.say))
+    }
 }
 // 機器を読むもの（P6）：ソースにある読み取りは、機器の表に行がある
 for (trigger, say, why) in [
@@ -102,6 +110,11 @@ check("P6 「Deskpet がコマンドを実行する機能ではありません�
 let netFiles = ((try? FileManager.default.contentsOfDirectory(atPath: srcDir)) ?? []).filter { $0.hasSuffix(".swift") }
     .filter { (try? String(contentsOfFile: srcDir + "/" + $0, encoding: .utf8))?.contains("URLSession") == true }.sorted()
 check("ネットに出る道は Weather と AIClient だけ（\(netFiles)）。増えたら文書の「ネットに出るもの」も見直す", Set(netFiles).isSubset(of: ["Weather.swift", "AIClient.swift", "AIModels.swift"]))
+
+// ---- L5：案 14 の「出さない」条件が、実装（預かりの確かめ直し）と同じ数だけ書かれている ----
+let row14 = rows.first { $0.n == 14 }?.cells[1] ?? ""
+if sources.contains("idle > 600") { check("L5 案 14：席を離れる条件は「10 分以上席を離れて、作業の時間が 0 から数え直されたとき」（実装 idle > 600）", row14.contains("10 分以上席を離れて、作業の時間が 0 から数え直されたとき")) }
+check("L5 案 14：出さない条件 4 つ（今日は言わない・目の休憩を切る・日が変わる・席を離れる）が書かれている", ["今日はもう休憩を言わない」を選んだとき", "目の休憩を切ったとき", "日が変わったとき", "席を離れて"].allSatisfy { row14.contains($0) })
 
 // ---- P8：利用者向けの文に、内部の言い方を残さない（X5 で画面から消した「描く」と同じ） ----
 for w in ["タイマー", "コマにして", "判定用", "描くたび", "キャッシュ", "プロセス", "ダイジェスト"] {

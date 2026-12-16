@@ -248,8 +248,12 @@ final class MotionKit {
     }
     /// 隠れている間の知らせは捨てずに預かる
     func keep(_ text: String, hold: TimeInterval?, lock: Bool, valid: (() -> Bool)? = nil) {
-        kept = kept.filter { $0.valid?() ?? true }            // もう出さないと決まった分は場所を取らない
-        if kept.count >= 8 { overflow += 1; kept.removeFirst() }
+        // いま出せない分（「今日はもう言わない」の間など）は、あとで有効に戻れば出るので消さない（L2）。
+        // 上限（8 件）に来たときだけ、無効な分を先に 1 件外す（捨てた件数には数えない）。出す直前（flushKept）でも捨てる
+        if kept.count >= 8 {
+            if let i = kept.firstIndex(where: { !($0.valid?() ?? true) }) { kept.remove(at: i) }
+            else { overflow += 1; kept.removeFirst() }
+        }
         kept.append((text,hold,lock,valid))
     }
     private func flushKept() {

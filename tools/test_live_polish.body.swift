@@ -191,6 +191,105 @@
                 companion.nowProvider = { Date() }
             }
 
+            // ===== L1 別の道へ引き継ぐときも、出す直前に確かめ直す（Quiet → Motion、Motion → Quiet） =====
+            // L1-a（Quiet 1 件 → 隠れている間の預かり）：通話中に休憩を預かる → 終わる前に隠れる → 通話が終わる → 今日はもう言わない → 出てくる
+            step(0.3) { [self] in quiet.call.forced = true; quiet.refreshNow() }
+            stepWait(3, { [self] in quiet.holding }) { [self] ok in
+                fresh(); companion.breakCheck(idle: 0, elapsedMin: 60)
+                require(ok && quiet.pendingCount == 1, "L1-a: （前提）休憩が 1 件預かられた（\(state())）")
+                hidePet(minutes: 5)
+                require(mo.concealed, "L1-a: 隠れた")
+                quiet.call.forced = false; quiet.refreshNow()
+            }
+            stepWait(8, { [self] in !quiet.holding && quiet.pendingCount == 0 }) { [self] ok in
+                require(ok && mo.concealed && !bubble.showing, "L1-a: 通話が終わると、預かりは隠れている間の預かりへ回る（\(state())）")
+                toggleBreakMute()                                                    // 今日はもう休憩を言わない
+                revealPet()
+            }
+            stepWait(4, { [self] in bubble.showing }) { [self] ok in
+                let t = bubble.bubble.full
+                require(ok && !t.hasPrefix("お知らせが") && t.contains("言いません"), "L1-a LEAK: 別の道へ回った休憩が、「今日はもう言わない」のあとに出た：\(t)")
+                bubble.hide(); defaults.removeObject(forKey: App.breakMutedKey)
+            }
+            // L1-b（Quiet 2 件のまとめ → 隠れている間の預かり）：休憩と目の休憩の 2 件
+            step(0.3) { [self] in defaults.set(true, forKey: "eyeBreak"); quiet.call.forced = true; quiet.refreshNow() }
+            stepWait(3, { [self] in quiet.holding }) { [self] ok in
+                fresh(); companion.breakCheck(idle: 0, elapsedMin: 20); companion.breakCheck(idle: 0, elapsedMin: 60)
+                require(ok && quiet.pendingCount == 2, "L1-b: （前提）目の休憩と休憩が 2 件預かられた（\(state())）")
+                hidePet(minutes: 5)
+                quiet.call.forced = false; quiet.refreshNow()
+            }
+            stepWait(8, { [self] in !quiet.holding && quiet.pendingCount == 0 }) { [self] ok in
+                require(ok && mo.concealed && !bubble.showing, "L1-b: 通話が終わると、2 件のまとめが隠れている間の預かりへ回る（\(state())）")
+                toggleBreakMute()
+                revealPet()
+            }
+            stepWait(4, { [self] in bubble.showing }) { [self] ok in
+                let t = bubble.bubble.full
+                require(ok && !t.hasPrefix("お知らせが") && t.contains("言いません"), "L1-b LEAK: 2 件のまとめが、「今日はもう言わない」のあとに出た：\(t)")
+                bubble.hide(); defaults.removeObject(forKey: App.breakMutedKey); defaults.set(false, forKey: "eyeBreak")
+            }
+            // L1-c（隠れている間 → 出てきたとき通話中でまた Quiet へ）
+            step(0.3) { [self] in hidePet(minutes: 5); quiet.call.forced = true; quiet.refreshNow() }
+            stepWait(3, { [self] in quiet.holding }) { [self] ok in
+                fresh(); companion.breakCheck(idle: 0, elapsedMin: 60)
+                require(ok && mo.concealed, "L1-c: （前提）隠れていて、通話中")
+                revealPet()                                                          // 隠れている間の預かりが出る → 通話中なので、邪魔しない預かりへ
+                require(quiet.pendingCount == 1 && !bubble.showing, "L1-c: 出てきても通話中なので、また預かる（\(state())）")
+                toggleBreakMute()
+                quiet.call.forced = false; quiet.refreshNow()
+            }
+            stepWait(8, { [self] in !quiet.holding && quiet.pendingCount == 0 && bubble.showing }) { [self] ok in
+                let t = bubble.bubble.full
+                require(ok && !t.hasPrefix("お知らせが") && t.contains("言いません"), "L1-c LEAK: 出てきたあとにまた預かった休憩が、「今日はもう言わない」のあとに出た：\(t)")
+                bubble.hide(); defaults.removeObject(forKey: App.breakMutedKey)
+            }
+
+            // ===== L2 一時的に無効（ミュート中など）の分を、別の知らせが来ても外さない（解除すれば出る） =====
+            // L2-a（邪魔しないモード中）
+            step(0.3) { [self] in quiet.call.forced = true; quiet.refreshNow() }
+            stepWait(3, { [self] in quiet.holding }) { [self] ok in
+                fresh(); companion.breakCheck(idle: 0, elapsedMin: 60)
+                require(ok && quiet.pendingCount == 1, "L2-a: （前提）休憩が 1 件預かられた（\(state())）")
+                toggleBreakMute()                                                    // ミュート：休憩は一時的に無効（返事が 1 件）
+                speak("別の知らせ（試験）", hold: 5)                                    // 別の知らせが来る（預かりの先頭で古い分を整理する場所）
+                toggleBreakMute()                                                    // 解除：休憩はまた有効（返事がもう 1 件）
+                require(!breakMutedToday && quiet.pendingCount == 4, "L2-a: 解除すると、休憩・返事・別の知らせ・返事の 4 件（\(state())）")
+                quiet.call.forced = false; quiet.refreshNow()
+            }
+            stepWait(8, { [self] in !quiet.holding && quiet.pendingCount == 0 && bubble.showing }) { [self] ok in
+                require(ok && bubble.bubble.full.hasPrefix("お知らせが 4 件"), "L2-a: 終わったあと、休憩も含めて 4 件が出る（取りこぼさない）：\(bubble.bubble.full)")
+                bubble.hide()
+            }
+            // L2-b（隠れている間）
+            step(0.3) { [self] in
+                hidePet(minutes: 5)
+                fresh(); companion.breakCheck(idle: 0, elapsedMin: 60)
+                toggleBreakMute()
+                speak("別の知らせ（試験）", hold: 5)
+                toggleBreakMute()
+                revealPet()
+            }
+            stepWait(4, { [self] in bubble.showing }) { [self] ok in
+                require(ok && bubble.bubble.full.hasPrefix("お知らせが 4 件"), "L2-b: 出てきたとき、休憩も含めて 4 件が出る（取りこぼさない）：\(bubble.bubble.full)")
+                bubble.hide()
+            }
+            // L2-c（目の休憩：設定でオフ → 別の知らせ → オン）
+            step(0.3) { [self] in defaults.set(true, forKey: "eyeBreak"); quiet.call.forced = true; quiet.refreshNow() }
+            stepWait(3, { [self] in quiet.holding }) { [self] ok in
+                fresh(); companion.breakCheck(idle: 0, elapsedMin: 20)
+                require(ok && quiet.pendingCount == 1, "L2-c: （前提）目の休憩が 1 件預かられた（\(state())）")
+                defaults.set(false, forKey: "eyeBreak")
+                speak("別の知らせ（試験）", hold: 5)
+                defaults.set(true, forKey: "eyeBreak")
+                require(quiet.pendingCount == 2, "L2-c: 目の休憩をオンに戻すと、目の休憩・別の知らせの 2 件（\(state())）")
+                quiet.call.forced = false; quiet.refreshNow()
+            }
+            stepWait(8, { [self] in !quiet.holding && quiet.pendingCount == 0 && bubble.showing }) { [self] ok in
+                require(ok && bubble.bubble.full.hasPrefix("お知らせが 2 件"), "L2-c: 終わったあと、目の休憩も含めて 2 件が出る：\(bubble.bubble.full)")
+                bubble.hide(); defaults.set(false, forKey: "eyeBreak")
+            }
+
             step(0.2) { [self] in
                 print("OK live polish（\(String(format: "%.1f", Date().timeIntervalSince(started))) 秒）")
                 exit(0)
