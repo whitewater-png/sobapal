@@ -11,8 +11,24 @@ struct StatsDay: Codable, Equatable {
     var task = 0
     var auto = 0
     var workSec = 0
+    var keys = 0                  // 打鍵の回数（案 13）。1 日の合計だけ。古い記録には無い
 
-    var isEmpty: Bool { pomodoro == 0 && task == 0 && auto == 0 && workSec < 60 }
+    var isEmpty: Bool { pomodoro == 0 && task == 0 && auto == 0 && workSec < 60 && keys == 0 }
+
+    enum CodingKeys: String, CodingKey { case date, pomodoro, task, auto, workSec, keys }
+}
+
+extension StatsDay {
+    /// keys の無い古い記録も読める（足した項目は無ければ 0）
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        date = try c.decode(String.self, forKey: .date)
+        pomodoro = try c.decodeIfPresent(Int.self, forKey: .pomodoro) ?? 0
+        task = try c.decodeIfPresent(Int.self, forKey: .task) ?? 0
+        auto = try c.decodeIfPresent(Int.self, forKey: .auto) ?? 0
+        workSec = try c.decodeIfPresent(Int.self, forKey: .workSec) ?? 0
+        keys = max(0, try c.decodeIfPresent(Int.self, forKey: .keys) ?? 0)
+    }
 }
 
 enum StatsText {
@@ -33,6 +49,9 @@ enum StatsText {
         return "\(h)\(sp)時間\(sp)\(r)\(sp)分"
     }
 
+    /// 打鍵だけの日（ほかの記録が無い日）は、この回数以上のときだけまとめに入れる（数回の打鍵で 18 時に話しかけない）
+    static let typingOnlyMin = 500
+
     /// 夕方のまとめ。0 の項目は言わない。何も無ければ nil
     static func summary(_ d: StatsDay, tail: String) -> String? {
         var parts: [String] = []
@@ -40,6 +59,7 @@ enum StatsText {
         if let t = duration(d.workSec, spaced: true) { parts.append("作業 \(t)") }
         let done = d.task            // 自動見張りの完了も合図の done として task に数えられている（auto は内訳）
         if done > 0 { parts.append("できあがり \(done) 件") }
+        if d.keys > 0 && (!parts.isEmpty || d.keys >= typingOnlyMin) { parts.append("打鍵 \(KeyCountLogic.amount(d.keys))") }
         guard !parts.isEmpty else { return nil }
         return "今日は" + parts.joined(separator: "、") + "でした。" + tail
     }
@@ -51,7 +71,17 @@ enum StatsText {
         if let t = duration(d.workSec) { parts.append("作業 \(t)") }
         let done = d.task            // 自動見張りの完了も合図の done として task に数えられている（auto は内訳）
         if done > 0 { parts.append("完了 \(done)") }
+        if d.keys > 0 { parts.append("打鍵 \(KeyCountLogic.amount(d.keys))") }
         return parts.isEmpty ? nil : "今日：" + parts.joined(separator: "・")
+    }
+
+    /// 今日の記録の添字（無ければ作る）。直近 keep 日だけ残す
+    static func index(of key: String, in days: inout [StatsDay], keep: Int = 14) -> Int {
+        if let i = days.firstIndex(where: { $0.date == key }) { return i }
+        days.append(StatsDay(date: key))
+        days.sort { $0.date < $1.date }
+        if days.count > keep { days.removeFirst(days.count - keep) }
+        return days.firstIndex(where: { $0.date == key }) ?? days.count - 1
     }
 
     /// 保存した Data → 日々の記録。壊れていたら空。直近 keep 日だけ残す
@@ -68,11 +98,25 @@ final class DailyStats {
     private var timer: Timer?
     private var lastTick: Date?
     private let keyData = "stats", keySummaryDay = "statsSummaryDay"
+    private let keyCounter = KeyCounter()             // 案 13：打鍵の回数（KeyCount.swift）
+
+    /// 設定 keyCount（既定オン）。キーの中身は読まず、回数だけ数える
+    var keyCountOn: Bool { app?.defaults.object(forKey: "keyCount") as? Bool ?? true }
+    /// 設定 typingQuiet（既定オン）。たくさん打っている間はひとりごとを見送る（知らせは止めない）
+    var typingBusy: Bool {
+        guard keyCountOn, app?.defaults.object(forKey: "typingQuiet") as? Bool ?? true else { return false }
+        return keyCounter.busy()
+    }
+    /// 打鍵を数えているか確認用に今日の回数を返す
+    var keysToday: Int { days[todayIndex()].keys }
 
     init(app: App) {
         self.app = app
         days = StatsText.decode(app.defaults.data(forKey: keyData))
     }
+
+    /// 保存した記録を読み直す（確認用アプリが記録を先に書いたあとで使う）
+    func reload() { days = StatsText.decode(app?.defaults.data(forKey: keyData)) }
 
     private var summaryHour: Int {
         let h = app?.defaults.object(forKey: "statsSummaryHour") as? Int ?? 18
@@ -81,12 +125,7 @@ final class DailyStats {
 
     /// 今日の記録（無ければ作る）の添字
     private func todayIndex(_ now: Date = Date()) -> Int {
-        let k = StatsText.dayKey(now)
-        if let i = days.firstIndex(where: { $0.date == k }) { return i }
-        days.append(StatsDay(date: k))
-        days.sort { $0.date < $1.date }
-        if days.count > 14 { days.removeFirst(days.count - 14) }
-        return days.firstIndex(where: { $0.date == k }) ?? days.count - 1
+        StatsText.index(of: StatsText.dayKey(now), in: &days)
     }
 
     private func save() {
@@ -96,13 +135,14 @@ final class DailyStats {
     func start() {
         guard timer == nil, let app else { return }
         lastTick = Date()
+        if keyCountOn { keyCounter.sample() }        // 基準だけ覚える（最初の 1 分から数えられる）
         timer = app.every(60) { [weak self] in self?.tick() }
         if let s = ProcessInfo.processInfo.environment["DESKPET_STATS_SUMMARY_SEC"], let n = Double(s), n >= 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + n) { [weak self] in self?.speakSummary(force: true) }
         }
     }
 
-    private func tick() {
+    func tick() {                                     // 確認用アプリ（tools/test_live_bond.sh）からも呼ぶ
         guard let app else { return }
         let now = Date()
         let gap = lastTick.map { now.timeIntervalSince($0) } ?? 0
@@ -112,15 +152,24 @@ final class DailyStats {
             days[i].workSec += 60
             save()
         }
+        sampleKeys(into: i)
+        app.bond.tick()                               // 案 28：日付が変わったら +1、記念日・誕生日（BondBox）
         if Calendar.current.component(.hour, from: now) >= summaryHour,
            app.defaults.string(forKey: keySummaryDay) != days[i].date {
             speakSummary(force: false)
         }
     }
 
+    /// 案 13：1 分おきに打鍵の回数の差を今日に足す
+    private func sampleKeys(into i: Int) {
+        guard keyCountOn else { keyCounter.forget(); return }
+        let d = keyCounter.sample()
+        if d > 0 { days[i].keys += d; save() }
+    }
+
     private func speakSummary(force: Bool) {
         guard let app else { return }
-        let d = days[todayIndex()]
+        let d = shown(days[todayIndex()])
         let tail = app.line("stats_summary_tail", "おつかれさまです。")
         guard let text = StatsText.summary(d, tail: tail) else {
             if force { app.speak("今日はまだ記録がありません。", hold: 15) }   // 確認用の口だけ
@@ -133,12 +182,19 @@ final class DailyStats {
     func note(_ e: StatEvent) {
         let i = todayIndex()
         switch e {
-        case .pomodoroDone: days[i].pomodoro += 1
+        case .pomodoroDone: days[i].pomodoro += 1; app?.bond.add(.pomodoro)   // 案 28：ポモドーロをやり切った +3
         case .taskDone: days[i].task += 1
         case .autoWatchDone: days[i].auto += 1
         }
         save()
     }
 
-    var menuLine: String? { StatsText.menuLine(days[todayIndex()]) }
+    /// 打鍵を数えない設定のときは、残っている回数も出さない
+    private func shown(_ d: StatsDay) -> StatsDay {
+        var d = d
+        if !keyCountOn { d.keys = 0 }
+        return d
+    }
+
+    var menuLine: String? { StatsText.menuLine(shown(days[todayIndex()])) }
 }

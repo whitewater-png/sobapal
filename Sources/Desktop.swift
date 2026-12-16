@@ -83,6 +83,7 @@ extension App {
         // LANE-START: assist
         //
         // LANE-START: bond
+        bond.start()
         //
         // LANE-START: fx
         //
@@ -158,6 +159,7 @@ extension App {
         add("ここへおいで",#selector(summonFromMenu),play)
         //
         // LANE-MENU-PLAY: bond
+        add(bond.menuLine,nil,play).isEnabled = false
         //
         // LANE-MENU-PLAY: fx
         //
@@ -166,7 +168,6 @@ extension App {
         let infos:[String?] = [stats.menuLine,macWatch.statusLine,signals.statusText(),autoWatch.statusText,drop.statusText,quiet.statusText]
         for text in infos.compactMap({$0}) where !text.isEmpty { add(text,nil,jobs).isEnabled = false }
         autoWatch.fillJobs(jobs); drop.fillJobs(jobs)
-        if !petHidden {
         // LANE-MENU-JOBS: perf
         //
         // LANE-MENU-JOBS: guard
@@ -181,6 +182,7 @@ extension App {
         //
         // LANE-MENU-JOBS: touch
         //
+        if !petHidden {
             let h = group("しばらく隠れる",in:menu)
             for n in [5,30,60,0] { add(n == 0 ? "呼び戻すまで" : "\(n)分間",#selector(hideFromMenu(_:)),h).tag = n }
         }

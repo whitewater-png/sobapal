@@ -458,6 +458,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var launcher = LauncherBox(app: self)   // Launcher.swift 案17 よく使うもの
     //
     // LANE-PROPS: bond
+    lazy var bond = BondBox(app: self)             // BondBox.swift  一緒にいた日数となかよし度
     //
     // LANE-PROPS: fx
     //
@@ -658,9 +659,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let gap: () -> TimeInterval = { test ?? self.mo.chatGap(.random(in: 480...900)) }
         nextChat = Date().addingTimeInterval(gap())
         chatTimer = every(min(test ?? 30, 30)) { [weak self] in
-            guard let self, self.chatty, !self.view.dragging, Date() >= self.nextChat else { return }
+            guard let self, self.chatty, !self.view.dragging, Date() >= self.nextChat, !self.stats.typingBusy else { return }   // たくさん打っている間は見送る（案 13）
             self.nextChat = Date().addingTimeInterval(gap())
-            self.say(Lines.partOfDay(), "idle")
+            if !self.bond.murmur() { self.say(Lines.partOfDay(), "idle") }                                               // なかよしの台詞を混ぜる（案 28）
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             if self?.morning.greet(.launch) == true { return }       // 案 20：その日はじめてなら朝のひとこと（二重には言わない）

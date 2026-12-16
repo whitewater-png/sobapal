@@ -6,3 +6,4 @@
 # 借りた絵や生成途中の素材は入れない
 /work/
 /.venv/
+tools/__pycache__/

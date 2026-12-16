@@ -27,6 +27,7 @@ enum StudioPrefs {
         ("breakMinutes", .int(60, 30...120)), ("eyeBreak", .bool(false)),
         //
         // LANE-SPECS: bond
+        ("keyCount", .bool(true)), ("typingQuiet", .bool(true)),   // 案 13
         //
         // LANE-SPECS: fx
         //
@@ -431,6 +432,7 @@ struct CharacterPage: View {
             if m.manageCharacters != nil { Button("キャラと台詞の管理…") { m.manageCharacters?() } }
         }
         // LANE-STUDIO-CharacterPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
+        BondBirthdayCard(m: m)                                       // 案 28（StudioBond.swift）
     }
     @ViewBuilder func check(_ on: Bool) -> some View {
         Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundColor(on ? .accentColor : .secondary.opacity(0.5)).font(.system(size: 15))
@@ -520,6 +522,7 @@ struct WatchPage: View {
         // LANE-STUDIO-WatchPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
         GuardCard(m: m)
         BreakCareCard(m: m)
+        KeyCountCard(m: m)                                       // 案 13（StudioBond.swift）
     }
 }
 
