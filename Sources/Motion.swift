@@ -130,7 +130,7 @@ final class MotionKit {
     /// UserDefaults が（どこからでも）書き換えられていたら、次の 1 回だけ読み直す。描くたびの確認は Bool 1 つだけ
     func syncIfNeeded() { if prefsDirty { reloadPrefs() } }
     /// 省エネかどうかが変わったかもしれないとき（描く回数と絵のコマ数に反映する）
-    private func ecoChanged() { app?.updateRate() }
+    private func ecoChanged() { app?.updateRate(); app?.scene?.thin = eco }
 
     init(app: App) {
         self.app = app
@@ -200,6 +200,7 @@ final class MotionKit {
         }
         panel.level = flag("petTop", true) ? .floating : .normal
         scene.still = reduced
+        scene.thin = eco
         fade = CGFloat(opacity); panel.alphaValue = fade
         app.updateRate()
         applyVisibility()

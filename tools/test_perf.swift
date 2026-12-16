@@ -94,5 +94,70 @@ check(SheetCachePure.evictions(entries: es, keep: 8, protect: "k0") == ["k1", "k
 check(SheetCachePure.evictions(entries: es, keep: 0, protect: nil).count == 10, "keep 0 なら全部")
 check(SheetCachePure.maxFiles == 8, "最大 8 個")
 
+// ---- 案 5 クリック判定を縦横半分・1 画素 1 ビットに ----
+func opaqueOld(_ a: [UInt8], _ w: Int, _ h: Int, _ x: Int, _ y: Int) -> Bool { x >= 0 && y >= 0 && x < w && y < h && a[y * w + x] > 40 }
+// しきい値：40 は透明、41 は不透明（今までと同じ）
+check(!HitMask(alpha: [40, 0, 0, 0], width: 2, height: 2).hit(x: 0, y: 0) && HitMask(alpha: [41, 0, 0, 0], width: 2, height: 2).hit(x: 0, y: 0), "40 は透明・41 は不透明")
+// 2×2 のうち 1 画素でも不透明なら、その 4 画素とも当たり（OR）
+let m22 = HitMask(alpha: [0, 0, 0, 200], width: 2, height: 2)
+check((0..<2).allSatisfy { y in (0..<2).allSatisfy { x in m22.hit(x: x, y: y) } }, "2×2 のうち 1 画素でも不透明なら 4 画素とも当たり")
+check(!HitMask(alpha: [0, 0, 0, 0], width: 2, height: 2).hit(x: 1, y: 1), "全部透明なら当たらない")
+// 範囲の外
+check(!m22.hit(x: -1, y: 0) && !m22.hit(x: 0, y: -1) && !m22.hit(x: 2, y: 0) && !m22.hit(x: 0, y: 2) && !m22.hit(x: Int.max, y: 0), "範囲の外は当たらない")
+check(HitMask(alpha: [], width: 0, height: 0).byteCount == 0 && !HitMask(alpha: [], width: 0, height: 0).hit(x: 0, y: 0), "大きさ 0 でも落ちない")
+// 奇数の大きさ・端・64 ビットの境目：ランダムな絵で「2×2 の OR」と全部の点で一致
+var seed: UInt64 = 88172645463325252
+func rnd() -> UInt64 { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed }
+var orMismatch = 0, orChecked = 0
+for (w, h) in [(1, 1), (1, 7), (7, 1), (3, 3), (7, 5), (8, 8), (9, 9), (127, 129), (128, 128), (129, 127), (130, 66), (277, 300)] {
+    let a = (0..<(w * h)).map { _ in rnd() % 5 == 0 ? UInt8(truncatingIfNeeded: rnd()) : 0 }
+    let m = HitMask(alpha: a, width: w, height: h)
+    for y in 0..<h { for x in 0..<w {
+        var any = false
+        for yy in (y & ~1)...min((y & ~1) + 1, h - 1) { for xx in (x & ~1)...min((x & ~1) + 1, w - 1) { if a[yy * w + xx] > 40 { any = true } } }
+        orChecked += 1; if m.hit(x: x, y: y) != any { orMismatch += 1 }
+    } }
+    check(m.byteCount == ((w + 1) / 2 * ((h + 1) / 2) + 63) / 64 * 8, "持つバイト数 \(w)×\(h)")
+}
+check(orMismatch == 0, "ランダムな絵 12 通り・\(orChecked) 点で「2×2 の OR」と一致（不一致 \(orMismatch)）")
+// 古い判定との比較：円（輪郭がなめらかな絵）。当たりが増えるだけで減らず、違うのは輪郭の 1 画素以内だけ
+do {
+    let w = 300, h = 300
+    var a = [UInt8](repeating: 0, count: w * h)
+    for y in 0..<h { for x in 0..<w {
+        let d = (Double(x - 150) * Double(x - 150) + Double(y - 140) * Double(y - 140)).squareRoot()
+        a[y * w + x] = d < 100 ? 255 : d < 101.5 ? UInt8(max(0, min(255, (101.5 - d) * 170))) : 0      // 縁だけなだらかに薄くなる
+    } }
+    let m = HitMask(alpha: a, width: w, height: h)
+    var lost = 0, gained = 0, farMismatch = 0
+    for y in 0..<h { for x in 0..<w {
+        let o = opaqueOld(a, w, h, x, y), n = m.hit(x: x, y: y)
+        if o && !n { lost += 1 }
+        if !o && n { gained += 1 }
+        if o != n {
+            var near = false     // 3×3 の中に古い判定で反対の点がある＝輪郭の 1 画素以内
+            for dy in -1...1 { for dx in -1...1 { if opaqueOld(a, w, h, x + dx, y + dy) != o { near = true } } }
+            if !near { farMismatch += 1 }
+        }
+    } }
+    check(lost == 0, "古い判定で当たりだった点は、新しい判定でも全部当たり（取りこぼし \(lost)）")
+    check(farMismatch == 0, "輪郭の 1 画素より遠くで違う点は無い（\(farMismatch)）")
+    check(Double(gained) / Double(w * h) < 0.01, "広がった点は全体の 1% 未満（\(gained) / \(w * h)）")
+    // 輪郭に近い点（外へ 1.5 画素以内）以外では完全に一致
+    var farFromEdge = 0
+    for y in 0..<h { for x in 0..<w {
+        let d = (Double(x - 150) * Double(x - 150) + Double(y - 140) * Double(y - 140)).squareRoot()
+        if abs(d - 101) > 2.5 && opaqueOld(a, w, h, x, y) != m.hit(x: x, y: y) { farFromEdge += 1 }
+    } }
+    check(farFromEdge == 0, "輪郭から 2.5 画素より遠い所はすべて一致（\(farFromEdge)）")
+}
+// 大きさ：16 コマ・11 行の絵（4432×3300）
+do {
+    let w = 277 * 16, h = 300 * 11
+    let m = HitMask(alpha: [UInt8](repeating: 0, count: w * h), width: w, height: h)
+    print("INFO 4432×3300 の判定用 \(w * h / 1024) KB → \(m.byteCount / 1024) KB")
+    check(m.byteCount * 30 < w * h && m.byteCount < 500_000, "判定用の大きさ 14.6MB → 0.5MB 未満")
+}
+
 print(failed == 0 ? "OK test_perf \(total) 件" : "NG test_perf \(failed)/\(total) 件失敗")
 exit(failed == 0 ? 0 : 1)

@@ -218,6 +218,74 @@ checks = r'''
             } else { print("SKIP 環境変数を途中で変えても反映されないので、書き込めない保存先の確認は飛ばした") }
             setenv("DESKPET_CACHE_DIR", cacheRoot, 1)
 
+
+            // ---- 案 5 クリック判定を小さく／省エネ中は偶数列だけ ----
+            let sh = scene.sheet
+            let fullBytes = sh.width * sh.height
+            print("MASK クリック判定用 \(fullBytes / 1024) KB → \(sh.mask.byteCount / 1024) KB（\(sh.width)×\(sh.height)・\(sh.cols)×\(sh.rows) コマ）")
+            require(sh.mask.byteCount * 30 < fullBytes, "判定用が 1/30 未満")
+            // 古い方法（縮める前の alpha を 1 画素 1 バイトで持つ）を作り直して、同じ点で比べる
+            guard let osrc = CGImageSourceCreateWithURL(sheetURL as CFURL, nil), let oimg = CGImageSourceCreateImageAtIndex(osrc, 0, nil),
+                  let octx = CGContext(data: nil, width: sh.width, height: sh.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { print("FAIL 古い判定を作れない"); exit(1) }
+            octx.interpolationQuality = .high
+            octx.draw(oimg, in: CGRect(x: 0, y: 0, width: sh.width, height: sh.height))
+            let old = alphaMap(octx.makeImage()!)
+            let W = sh.width, H = sh.height
+            func edge(_ x: Int, _ y: Int, _ o: Bool) -> Bool {          // 3×3 の中に反対の判定の画素がある（輪郭の 1 画素以内）
+                for dy in -1...1 { for dx in -1...1 { let xx = x + dx, yy = y + dy
+                    if xx >= 0, yy >= 0, xx < W, yy < H, (old[yy * W + xx] > 40) != o { return true } } }
+                return false
+            }
+            var gen = SystemRandomNumberGenerator()
+            let N = 2_000_000
+            var used = 0, opaquePts = 0, mism = 0, lost = 0, far = 0, edgePts = 0
+            for _ in 0..<N {
+                let r = Int.random(in: 0..<sh.rows, using: &gen), c = Int.random(in: 0..<sh.cols, using: &gen)
+                let u = Double.random(in: 0..<1, using: &gen), v = Double.random(in: 0..<1, using: &gen)
+                let x = Int((Double(c) + u) * Double(W) / Double(sh.cols)), y = Int((Double(r) + v) * Double(H) / Double(sh.rows))
+                guard x < W, y < H else { continue }
+                used += 1
+                let o = old[y * W + x] > 40, n = sh.opaque(row: r, col: c, u: u, v: v)
+                if o { opaquePts += 1 }
+                let e = edge(x, y, o)
+                if e { edgePts += 1 }
+                if o != n { mism += 1; if o && !n { lost += 1 }; if !e { far += 1 } }
+            }
+            print(String(format: "HIT 同じ点 %d 個で比べた：不透明 %d 点・輪郭の 1 画素以内 %d 点。不一致 %d 点（全体の %.4f%%・輪郭付近の点の %.2f%%）。うち古い判定で当たりなのに新しいは外れ %d 点、輪郭から離れた不一致 %d 点",
+                         used, opaquePts, edgePts, mism, Double(mism) / Double(used) * 100, Double(mism) / Double(max(edgePts, 1)) * 100, lost, far))
+            require(lost == 0 && far == 0, "輪郭付近以外では全部一致（取りこぼしなし）")
+            // 足もとの高さは縮める前の値で計算している：古い alpha から同じ式で求めた値と同じ
+            let cH = H / sh.rows, cW = W / sh.cols
+            let oldFoot: [[CGFloat]] = (0..<sh.rows).map { r in (0..<sh.cols).map { c in
+                for k in 0..<cH { let y = (r + 1) * cH - 1 - k; let row = y * W + c * cW
+                    if (0..<cW).contains(where: { old[row + $0] > 40 }) { return CGFloat(k) / CGFloat(cH) } }
+                return 0 } }
+            require(oldFoot == sh.footGap, "足もとの高さ（footGap）は縮める前の値と同じ")
+            // 省エネ中は 16 コマの絵でも偶数列だけ（元のコマ・元の長さ）
+            model.set("petEco", true); model.set("petEcoBattery", true)
+            mo.onBattery = false
+            require(!scene.thin, "電源につながっていれば thin ではない")
+            let total = Motion.idle.frames.reduce(0, +)
+            let full = scene.steps(.idle)
+            mo.onBattery = true
+            require(scene.thin, "省エネになると thin")
+            let thin = scene.steps(.idle)
+            print("STEPS idle 通常 \(full.count) コマ（最短 \(full.map { $0.dur }.min()!) 秒）→ 省エネ \(thin.count) コマ \(thin.map { $0.col })")
+            require(abs(full.reduce(0) { $0 + $1.dur } - total) < 1e-9 && abs(thin.reduce(0) { $0 + $1.dur } - total) < 1e-9, "1 周の長さは変わらない")
+            if sh.cols == 16 {
+                require(full.count == 12 && thin.count == 6, "16 コマ：通常 12 ステップ → 省エネ 6 ステップ")
+                require(thin.map { $0.col } == [0, 2, 4, 6, 8, 10] && thin.map { $0.dur } == Motion.idle.frames, "偶数列だけ・元の長さ")
+                require(scene.steps(.right).map { $0.col } == [0, 2, 4, 6, 8, 10, 12, 14] && scene.steps(.right).count == Motion.right.frames.count, "歩きも偶数列だけ")
+            } else {
+                require(full.count == 6 && thin.count == 6 && thin.map { $0.col } == [0, 1, 2, 3, 4, 5], "8 コマの絵は省エネでも今まで通り")
+            }
+            mo.onBattery = false
+            require(!scene.thin && scene.steps(.idle).count == full.count, "電源に戻すと元のコマ数に戻る")
+            model.set("petEco", false); mo.onBattery = true
+            require(!scene.thin, "省エネ（自動）がオフなら thin にならない")
+            model.set("petEco", true); mo.onBattery = false
+
             // ---- 画像（設定の「表示」ページ。省エネの説明と新しいトグル）----
             model.page = .display
             let host = NSHostingView(rootView:StudioView(m:model))

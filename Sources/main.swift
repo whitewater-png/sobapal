@@ -14,7 +14,7 @@ struct Sheet {
     let cols: Int                                  // 8、またはコマ補間つきの 16（元のコマ c は 2c 列目、2c+1 列目はその次とのあいだ）
     let rows: Int                                  // 9 行、または視線つきの 11 行（10・11 行目は 16 方向を見る絵）
     let width: Int, height: Int
-    let alpha: [UInt8]                             // クリック判定用。y=0 が画像の上端
+    let mask: HitMask                              // クリック判定用（縦横半分・1 画素 1 ビット。HitMask.swift）。y=0 が画像の上端
     let frames: [[SKTexture]]                      // [行][コマ]。毎コマ作り直さないよう先に切り出す
     let footGap: [[CGFloat]]                       // [行][コマ] 足もと（絵のいちばん下）から枠の下端まで。枠の高さに対する割合
     let fromCache: Bool                            // 確認用：縮めた絵を、保存してあったものから読んだか
@@ -58,8 +58,8 @@ struct Sheet {
             if let key, let meta, let s = small { SheetCache.store(s, key: key, meta: meta) }
         }
         guard let small else { return nil }
-        let a = alphaMap(small)
-        alpha = a
+        let a = alphaMap(small)                    // 縮める前の判定（足もとの高さを求めるのに使い、このあと手放す）
+        mask = HitMask(alpha: a, width: width, height: height)
 
         let tex = SKTexture(cgImage: small)
         let w = 1.0 / Double(cols), h = 1.0 / Double(rows)
@@ -100,7 +100,7 @@ struct Sheet {
         let x = Int((Double(c) + u) * Double(width) / Double(cols))
         let y = Int((Double(r) + v) * Double(height) / Double(rows))
         guard x < width, y < height else { return false }
-        return alpha[y * width + x] > 40
+        return mask.hit(x: x, y: y)
     }
 }
 
@@ -166,6 +166,8 @@ final class PetScene: SKScene {
     var shadowOn = true { didSet { updateShadow() } }
     var onFrame: ((TimeInterval) -> Void)?
     var still = false                              // 動きを減らす（呼吸・つぶす演出を止める）
+    /// 省エネ中：16 コマの絵でも、偶数列だけ（元のコマを元の長さで）使う。絵は読み直さず、次の動きの再生から切り替わる
+    var thin = false
 
     init(sheet: Sheet, size: CGSize) {
         self.sheet = sheet
@@ -205,10 +207,10 @@ final class PetScene: SKScene {
     }
 
     /// 元のコマ番号と長さ → このシートの列と長さ（16 列なら、あいだのコマを半分ずつ挟む）
-    private func steps(_ m: Motion) -> [(col: Int, dur: Double)] {
+    func steps(_ m: Motion) -> [(col: Int, dur: Double)] {
         let f = m.frames
-        if sheet.cols == 16 { return f.enumerated().flatMap { [(2 * $0.offset, $0.element / 2), (2 * $0.offset + 1, $0.element / 2)] } }
-        return f.enumerated().map { ($0.offset, $0.element) }
+        if sheet.cols == 16 && !thin { return f.enumerated().flatMap { [(2 * $0.offset, $0.element / 2), (2 * $0.offset + 1, $0.element / 2)] } }
+        return f.enumerated().map { ($0.offset * (sheet.cols / 8), $0.element) }       // 16 列でも省エネ中は偶数列だけ
     }
 
     /// コマごとに長さが違うので animate(with:) ではなく「貼る→待つ」を並べる
