@@ -130,7 +130,7 @@ final class Companion: NSObject {
     weak var app: App?
     private var custom: CustomLines
     private var timer: Timer?
-    private var workStart = Date(), lastActive = Date(), breakState = BreakLogic.State()
+    private var workStart = Date(), lastActive = Date(), breakState = BreakLogic.State(), breakKept = BreakLogic.Kept()
     private var strokes: [Date] = []
     private var last: Date = .distantPast
     private var window: NSWindow?
@@ -214,14 +214,21 @@ final class Companion: NSObject {
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         let now = Date()
         if idle > 600 { workStart = now; breakState = BreakLogic.State() } else { lastActive = now }
-        let min = Int(now.timeIntervalSince(workStart) / 60)
+        breakCheck(idle: idle, elapsedMin: Int(now.timeIntervalSince(workStart) / 60))
+    }
+
+    /// 連続作業の分数に応じた声かけ（tick から。確認用に切り出してある）
+    func breakCheck(idle: Double, elapsedMin min: Int) {
         guard idle < 120, let app else { return }
         // 間隔・目の休憩は設定（案 14）。節目は言わなくても進める（あとでまとめて言わない）
         let r = BreakLogic.decide(elapsedMin: min, state: breakState, interval: app.breakMinutes, eye: app.eyeBreakOn)
         breakState = r.state
-        guard BreakLogic.shouldSpeak(mutedToday: app.breakMutedToday, quiet: app.quiet.holding, concealed: app.mo.concealed) else { return }
+        // 邪魔しないモード中・隠れている間は、捨てずに預かる（app.speak → quiet.keep / mo.keep）。終わったあと 1 回だけ出る（S1）
+        let g = BreakLogic.route(action: r.action, mutedToday: app.breakMutedToday, held: app.quiet.holding || app.mo.concealed, kept: breakKept)
+        breakKept = g.kept
+        guard g.route != .drop else { return }
         switch r.action {
-        case .rest: app.scene.play(.waving, loops: 1); say(pickLine("longwork"), hold: 8)
+        case .rest: if g.route == .now { app.scene.play(.waving, loops: 1) }; say(pickLine("longwork"), hold: 8)
         case .eye: say(app.line("eye_break", "20 秒だけ、遠くを見ませんか。"), hold: 8)
         case .none: break
         }

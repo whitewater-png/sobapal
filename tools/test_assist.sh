@@ -12,6 +12,10 @@ mkdir -p build/assist
   cat tools/test_assist.swift; } > build/assist/main.swift
 swiftc -O Sources/Lines.swift build/assist/main.swift -o build/assist/test_assist 2>&1 | head -40
 build/assist/test_assist
+# 配線の確認（S1）：Companion の声かけが、試験した預かりの判定（BreakLogic.route）を通り、邪魔しないモード中・隠れている間を held に渡していること
+grep -q 'BreakLogic.route(action: r.action' Sources/Companion.swift && grep -q 'held: app.quiet.holding || app.mo.concealed' Sources/Companion.swift \
+  && echo "OK 14 Companion は BreakLogic.route を通っている（邪魔しないモード中は預かる）" \
+  || { echo "NG 14 Companion が BreakLogic.route を通っていない"; exit 1; }
 # 配線の確認：Desktop.swift の PetKeys が、試験した判定の関数を通っていること（元の「ちょうど 3 つ」に戻っていないこと）
 grep -q 'SummonLogic.keysActive(registered: refs.count)' Sources/Desktop.swift && grep -q 'SummonLogic.summonReady(registered: refs.count)' Sources/Desktop.swift \
   && grep -q 'SummonLogic.mustRegister(index: i)' Sources/Desktop.swift && echo "OK 18 PetKeys は SummonLogic の判定を通っている" \

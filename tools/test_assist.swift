@@ -88,10 +88,34 @@ do {
     }
     check("14 既定 60 分は従来の longWorkMilestone と同じ回に言う（600 分で 10 回）", same && count == 10, "same=\(same) count=\(count)")
 }
-check("14 捨てる条件", BreakLogic.shouldSpeak(mutedToday: false, quiet: false, concealed: false)
-      && !BreakLogic.shouldSpeak(mutedToday: true, quiet: false, concealed: false)
-      && !BreakLogic.shouldSpeak(mutedToday: false, quiet: true, concealed: false)
-      && !BreakLogic.shouldSpeak(mutedToday: false, quiet: false, concealed: true))
+// S1：邪魔しないモード中・隠れている間は、捨てずに預かって、終わったあとに 1 回だけ出す
+do {
+    typealias L = BreakLogic
+    func r(_ a: L.Action, muted: Bool = false, held: Bool, kept: L.Kept = L.Kept()) -> (route: L.Route, kept: L.Kept) { L.route(action: a, mutedToday: muted, held: held, kept: kept) }
+    check("14 通常は今すぐ出す", r(.rest, held: false).route == .now && r(.eye, held: false).route == .now)
+    check("14 言うことが無いときは何もしない", r(.none, held: false).route == .drop && r(.none, held: true).route == .drop && r(.none, held: true).kept == L.Kept())
+    check("14 邪魔しないモード中は捨てずに預かる", r(.rest, held: true).route == .keep && r(.eye, held: true).route == .keep)
+    check("14 今日はもう言わない、のときは預からない（中でも外でも）", r(.rest, muted: true, held: true).route == .drop && r(.rest, muted: true, held: false).route == .drop
+          && r(.rest, muted: true, held: true).kept == L.Kept())
+    // 邪魔しないモード中に節目が 3 回来ても、預かるのは 1 回。終わったあと（held が false の見直し）で印が戻り、次の節目はまた言える
+    var k = L.Kept(), kept = 0, now = 0, drop = 0
+    for _ in 0..<3 { let x = r(.rest, held: true, kept: k); k = x.kept; if x.route == .keep { kept += 1 } else if x.route == .drop { drop += 1 } }
+    check("14 預かっている間に次の節目が来ても重ねない（3 回来て預かるのは 1 回）", kept == 1 && drop == 2, "kept=\(kept) drop=\(drop)")
+    let after = r(.none, held: false, kept: k); k = after.kept
+    check("14 終わったあとは印が戻る", k == L.Kept())
+    let next = r(.rest, held: false, kept: k); if next.route == .now { now += 1 }
+    check("14 終わったあとの次の節目は今すぐ出す", now == 1)
+    check("14 休憩と目の休憩は別々に 1 回ずつ預かる", { let a = r(.rest, held: true); let b = r(.eye, held: true, kept: a.kept); let c = r(.eye, held: true, kept: b.kept)
+        return a.route == .keep && b.route == .keep && c.route == .drop && b.kept.rest && b.kept.eye }())
+    // 一続きの流れ：60 分ごとの節目を 5 時間ぶん。121〜240 分目だけ邪魔しないモード（節目は 60・120・180・240・300）
+    var s = L.State(), kk = L.Kept(), said = 0, kept2 = 0, dropped = 0
+    for m in 1...300 {
+        let d = L.decide(elapsedMin: m, state: s, interval: 60, eye: false); s = d.state
+        let x = L.route(action: d.action, mutedToday: false, held: (121...240).contains(m), kept: kk); kk = x.kept
+        switch x.route { case .now: said += 1; case .keep: kept2 += 1; case .drop: if d.action != .none { dropped += 1 } }
+    }
+    check("14 長い通話（2 時間）をはさんでも休憩は消えない（今すぐ 3・預かる 1・重ねない 1）", said == 3 && kept2 == 1 && dropped == 1, "said=\(said) kept=\(kept2) dropped=\(dropped)")
+}
 
 
 // ---- 案 18 呼ぶと来る ----

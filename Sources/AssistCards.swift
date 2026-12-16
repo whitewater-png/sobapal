@@ -5,7 +5,7 @@ import SwiftUI
 struct BreakCareCard: View {
     @ObservedObject var m: StudioModel
     var body: some View {
-        Card("休憩の声かけ", footer: "続けて作業した時間がこれを超えるたびに、1 回だけ声をかけます。邪魔しないモード中は言いません。メニューから「今日はもう言わない」も選べます。") {
+        Card("休憩の声かけ", footer: "続けて作業した時間がこれを超えるたびに、1 回だけ声をかけます。邪魔しないモード中は、終わってからお知らせします。メニューの「今日はもう休憩を言わない」も選べます。") {
             Row(title: "休憩をすすめる間隔", detail: nil) {
                 HStack(spacing: 6) {
                     Text("\(m.int("breakMinutes")) 分").font(.system(size: 12).monospacedDigit()).foregroundColor(.secondary)

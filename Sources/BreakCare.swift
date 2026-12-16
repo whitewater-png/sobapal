@@ -30,8 +30,24 @@ enum BreakLogic {
         return (a, s)
     }
 
-    /// 言うか：今日はもう言わない・邪魔しないモード中・隠れている間は、預けずに捨てる（後でまとめて言わない）
-    static func shouldSpeak(mutedToday: Bool, quiet: Bool, concealed: Bool) -> Bool { !(mutedToday || quiet || concealed) }
+    /// 声かけの出し方。now＝今すぐ／keep＝邪魔しないモード中・隠れている間なので預かる（終わったあと 1 回だけ出る。元の quiet.keep の道）／drop＝出さない
+    enum Route: Equatable { case now, keep, drop }
+    /// 預かっている間に預けた種類の印（休憩・目の休憩それぞれ 1 回まで。次の節目が来ても重ねない）
+    struct Kept: Equatable { var rest = false, eye = false }
+
+    /// 節目が来たときの出し方。今日はもう言わないときは預からない。預かる状況（held）が終わった見直しで印を戻す
+    static func route(action: Action, mutedToday: Bool, held: Bool, kept: Kept) -> (route: Route, kept: Kept) {
+        var k = kept
+        if !held { k = Kept() }
+        guard action != .none, !mutedToday else { return (.drop, k) }
+        guard held else { return (.now, k) }
+        switch action {
+        case .rest: if k.rest { return (.drop, k) }; k.rest = true
+        case .eye: if k.eye { return (.drop, k) }; k.eye = true
+        case .none: break
+        }
+        return (.keep, k)
+    }
 
     // 今日はもう言わない：その日の日付を覚える。0 時を過ぎると日付が合わなくなって自然に戻る
     static func dayKey(_ d: Date, cal: Calendar = .current) -> String {
