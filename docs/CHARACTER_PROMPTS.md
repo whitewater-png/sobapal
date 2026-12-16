@@ -119,5 +119,6 @@ Action: {ACTION}
 - 出力は 8 列 × 2 行（1 行目＝照れ、2 行目＝びっくり）、1 コマ 384×416 の透過 WebP です。16 コマの本体のキャラでも、そのまま使えます。
 - できた `*.faces.webp`（または `.faces.png`）を、**キャラの絵と同じフォルダに、同じ名前で** `<名前>.faces.webp` として置きます
   （例: `sheet.webp` のとなりに `sheet.faces.webp`。`~/Library/Application Support/deskpet/characters/かおり.webp` のキャラなら `かおり.faces.webp`）。
+  いつものキャラ（`work/sheet.webp`）なら `work/sheet.faces.webp` に置いて `./build.sh` すると、`.app` の中に `sheet.faces.webp` として同梱されます。
   アプリを開き直すか、キャラを選び直すと読み込みます。形が合わない（8 か 16 列 × 2 行でない）・読めないファイルは、何も言わずに無視されます。
 - 試験：`.venv/bin/python tools/test_make_faces.py`（合成の絵で組み立てて、大きさ・足もとをたしかめます）。

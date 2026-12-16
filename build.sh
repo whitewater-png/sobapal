@@ -14,6 +14,11 @@ cp Resources/Info.plist "$APP/Contents/"
 cp assets/lines.json "$APP/Contents/Resources/"
 if [ -f "$SHEET" ]; then cp "$SHEET" "$APP/Contents/Resources/sheet.webp"
 else echo "注意: キャラの絵 $SHEET がありません（起動すると、絵が無いと表示されます）"; fi
+# 表情の絵（案 30）：キャラの絵のとなりに <名前>.faces.webp（または .png）があれば、.app の中の sheet.faces.* として同梱する
+for ext in webp png; do
+  FACES="${SHEET%.*}.faces.$ext"
+  if [ -f "$FACES" ]; then cp "$FACES" "$APP/Contents/Resources/sheet.faces.$ext"; echo "表情の絵を同梱: $FACES"; break; fi
+done
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 codesign --force --sign - "$APP"           # 自分の Mac で使うための簡易署名（配布用ではない）
 echo "OK $APP"
