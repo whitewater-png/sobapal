@@ -1,0 +1,139 @@
+import AppKit
+import Carbon.HIToolbox
+
+// Register only the three chosen chords. No keystroke monitoring or input permission.
+final class PetKeys {
+    private var refs = [EventHotKeyRef]()
+    private var handler: EventHandlerRef?
+    weak var owner: App?
+    var active: Bool { refs.count == 3 }
+    func stop() {
+        refs.forEach { UnregisterEventHotKey($0) }; refs.removeAll()
+        if let handler { RemoveEventHandler(handler) }; handler = nil
+    }
+    deinit { stop() }
+    func start(_ app: App) -> Bool {
+        stop(); owner = app
+        var kind = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        guard InstallEventHandler(GetApplicationEventTarget(), { _,event,context in
+            guard let event, let context else { return OSStatus(eventNotHandledErr) }
+            var key = EventHotKeyID()
+            guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &key) == noErr, key.signature == 0x44735074 else { return OSStatus(eventNotHandledErr) }
+            let id = key.id
+            let keys = Unmanaged<PetKeys>.fromOpaque(context).takeUnretainedValue()
+            DispatchQueue.main.async { [weak keys] in
+                guard let keys, keys.active, let app = keys.owner, NSApp.modalWindow == nil else { return }
+                switch id {
+                case 1: if app.petHidden { app.revealPet() } else { app.hidePet(minutes:0); app.inbox.record("キャラクターを隠しました。⌃⌥⌘P で戻せます。") }
+                case 2: app.askMemo()
+                case 3: app.openChat()
+                default: break
+                }
+            }
+            return noErr
+        }, 1, &kind, Unmanaged.passUnretained(self).toOpaque(), &handler) == noErr else { return false }
+        for (i,key) in [kVK_ANSI_P,kVK_ANSI_M,kVK_ANSI_J].enumerated() {
+            var ref: EventHotKeyRef?
+            guard RegisterEventHotKey(UInt32(key), UInt32(controlKey | optionKey | cmdKey), EventHotKeyID(signature:0x44735074,id:UInt32(i+1)), GetApplicationEventTarget(), 0, &ref) == noErr, let ref else { stop(); return false }
+            refs.append(ref)
+        }
+        return true
+    }
+}
+
+extension App {
+    static let initialPreferences: [String:Any] = [
+        "petScale":1.0,"petOpacity":1.0,"petEco":true,"petTop":true,"walkSpeed":1.0,"walkRate":1.0,"chatRate":1.0,
+        "bubbleSeconds":6.0,"bubbleFont":14.0,"workMinutes":25,"restMinutes":5,"petMood":0,"petName":"",
+        "petChime":false,"petPass":false,"petStill":false,"petFade":false,"petDodge":false,"petShareHide":false
+    ]
+    // Standard first-responder actions also work in the secure Keychain dialog.
+    func installEditingCommands() {
+        let menu = NSApp.mainMenu ?? NSMenu()
+        if menu.items.isEmpty { menu.addItem(withTitle:"Deskpet",action:nil,keyEquivalent:"").submenu = NSMenu(title:"Deskpet") }
+        guard !menu.items.contains(where:{$0.submenu?.items.contains(where:{$0.action == #selector(NSText.paste(_:))}) == true}) else { return }
+        let edit = NSMenu(title:"編集")
+        for (name,action,key) in [("カット",#selector(NSText.cut(_:)),"x"),("コピー",#selector(NSText.copy(_:)),"c"),("ペースト",#selector(NSText.paste(_:)),"v"),("すべてを選択",#selector(NSText.selectAll(_:)),"a")] {
+            edit.addItem(withTitle:name,action:action,keyEquivalent:key)
+        }
+        menu.addItem(withTitle:"編集",action:nil,keyEquivalent:"").submenu = edit
+        NSApp.mainMenu = menu
+    }
+    func startDesktop() {
+        installEditingCommands()
+        onStroke = { [weak self] in self?.companion.stroke() }
+        onPress = { [weak self] in self?.companion.press() }
+        NotificationCenter.default.addObserver(self,selector:#selector(preferencesChanged),name:Notification.Name("DeskpetPreferences"),object:nil)
+        studio.hidePet = { [weak self] n in self?.hidePet(minutes:n) }
+        studio.revealPet = { [weak self] in self?.revealPet() }
+        studio.petHidden = { [weak self] in self?.petHidden ?? false }
+        studio.moveToScreen = { [weak self] screen in self?.movePet(to:screen) }
+        studio.manageCharacters = { [weak self] in self?.companion.manage() }
+        companion.start()
+        if defaults.bool(forKey:"deskpetHotKeys"), !petKeys.start(self) { defaults.set(false, forKey:"deskpetHotKeys"); inbox.record("ショートカットが他のアプリと重複しています。") }
+        if !defaults.bool(forKey:"deskpetWelcomed"), ProcessInfo.processInfo.environment["DESKPET_TEST_MENU"] != "1" {
+            DispatchQueue.main.asyncAfter(deadline:.now()+1) { [weak self] in
+                guard let self, !self.quiet.holding, !self.petHidden, NSApp.modalWindow == nil else { return }
+                self.showGuide()
+            }
+        }
+    }
+    @objc func preferencesChanged() { quiet.refreshSharingIfChanged(); refreshAppearance() }
+    @objc func showStudio() { studio.show() }
+    @objc func showGuide() {
+        let a = NSAlert(); a.messageText = "Deskpet へようこそ"
+        a.informativeText = "クリックでごあいさつ、ダブルクリックで会話。ドラッグで好きな場所へ。\n\n右クリックかメニューバーの足あとから、メモや集中タイマーを使えます。ファイルを渡すと、サイズの変化を見守ります。\n\n隠れたときは足あとから呼び戻せます。設定で大きさや性格を選んでみてください。"
+        if let image = companion.preview { a.icon = image }
+        a.addButton(withTitle:"はじめる"); a.addButton(withTitle:"設定を開く")
+        NSApp.activate(ignoringOtherApps:true)
+        let choice = a.runModal(); defaults.set(true, forKey:"deskpetWelcomed")
+        if choice == .alertSecondButtonReturn { showStudio() }
+    }
+    @objc func switchKeys() {
+        if petKeys.active { petKeys.stop() }
+        else if !petKeys.start(self) {
+            let a = NSAlert(); a.messageText = "ショートカットを登録できませんでした"; a.informativeText = "ほかのアプリとの重複を確認してください。"; a.runModal()
+        }
+        defaults.set(petKeys.active, forKey:"deskpetHotKeys")
+    }
+    @objc func hideFromMenu(_ sender:NSMenuItem) { hidePet(minutes:sender.tag) }
+    @objc func bringBack() { revealPet() }
+    @objc func togglePass() { defaults.set(!defaults.bool(forKey:"petPass"),forKey:"petPass"); preferencesChanged() }
+    @objc func managePets() { companion.manage() }
+    func desktopMenu(_ menu:NSMenu) {
+        @discardableResult func add(_ title:String,_ action:Selector?,_ m:NSMenu,_ key:String = "") -> NSMenuItem {
+            let row = m.addItem(withTitle:title,action:action,keyEquivalent:key); row.target = self; return row
+        }
+        func group(_ title:String, in parent:NSMenu) -> NSMenu {
+            let sub = NSMenu(title:title); add(title,nil,parent).submenu = sub; return sub
+        }
+        if petHidden { add("キャラクターを呼び戻す",#selector(bringBack),menu) }
+        if defaults.bool(forKey:"petPass") { add("クリック透過を解除",#selector(togglePass),menu) }
+        add("話しかける…",#selector(openChat),menu)
+        add("メモを預ける…",#selector(askMemo),menu); memos.fillMenu(menu)
+        add("メモをキープする…",#selector(askKeep),menu); keeps.fillMenu(menu)
+        add(pomodoro.menuTitle,#selector(togglePomodoro),menu)
+        if pomodoro.running { add(pomodoro.pauseMenuTitle,#selector(pauseTimer),menu) }
+        inbox.fillMenu(menu)
+        menu.addItem(.separator())
+        let play = group("ふれあい",in:menu)
+        add("手を振って",#selector(wave),play); add("何か話して",#selector(talk),play)
+        shelf.fillMenu(play); add("キャラクターと台詞を管理…",#selector(managePets),play)
+        let jobs = group("作業と今日の記録",in:menu)
+        let infos:[String?] = [stats.menuLine,macWatch.statusLine,signals.statusText(),autoWatch.statusText,drop.statusText,quiet.statusText]
+        for text in infos.compactMap({$0}) where !text.isEmpty { add(text,nil,jobs).isEnabled = false }
+        autoWatch.fillJobs(jobs); drop.fillJobs(jobs)
+        if !petHidden {
+            let h = group("しばらく隠れる",in:menu)
+            for n in [5,30,60,0] { add(n == 0 ? "呼び戻すまで" : "\(n)分間",#selector(hideFromMenu(_:)),h).tag = n }
+        }
+        menu.addItem(.separator())
+        mo.fillMenu(menu)
+        add("設定…",#selector(showStudio),menu,",")
+        let help = group("使い方とショートカット",in:menu)
+        add("はじめての Deskpet…",#selector(showGuide),help)
+        add("全アプリでショートカットを使う",#selector(switchKeys),help).state = petKeys.active ? .on : .off
+        for text in ["⌃⌥⌘P   表示／非表示","⌃⌥⌘M   メモ","⌃⌥⌘J   会話"] { add(text,nil,help).isEnabled = false }
+        add("Deskpet を終了",#selector(NSApplication.terminate(_:)),menu,"q").target = NSApp
+    }
+}

@@ -9,7 +9,7 @@ APP=build/deskpet.app
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -O Sources/*.swift -o "$APP/Contents/MacOS/deskpet"
+swiftc -O -target arm64-apple-macos13.0 Sources/*.swift -o "$APP/Contents/MacOS/deskpet"
 cp Resources/Info.plist "$APP/Contents/"
 cp assets/lines.json "$APP/Contents/Resources/"
 if [ -f "$SHEET" ]; then cp "$SHEET" "$APP/Contents/Resources/sheet.webp"

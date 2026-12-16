@@ -21,6 +21,22 @@ enum CharacterNames {
         return Array(ok.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.prefix(maxFiles))
     }
 
+    /// シートの先頭コマの範囲（左上原点）。8/16 列 × 9/11 行、1 倍か 2 倍。形が違えば nil
+    static func firstCell(width: Int, height: Int) -> CGRect? {
+        for c in [8, 16] {
+            let s = Double(width) / (192.0 * Double(c))
+            let n = Double(height) / (208.0 * s)
+            if (s == 1 || s == 2) && (n == 9 || n == 11) { return CGRect(x: 0, y: 0, width: 192 * s, height: 208 * s) }
+        }
+        return nil
+    }
+
+    /// 取り込むときの保存名（フォルダ部分を除く）。webp/png 以外や危険な名前は nil
+    static func importName(_ path: String) -> String? {
+        let n = (path as NSString).lastPathComponent
+        return list([n]).first
+    }
+
     /// メニューに出す名前（拡張子なし）
     static func title(_ file: String) -> String { (file as NSString).deletingPathExtension }
 }
@@ -57,6 +73,53 @@ final class CharacterShelf: NSObject {
         CharacterNames.list((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
     }
 
+    // MARK: Companion から使う
+    var chosenName: String? { chosen }
+    func fileNames() -> [String] { files() }
+
+    /// 今使っている絵（いつもの＝.app の中）
+    func currentURL() -> URL? { startURL() ?? Bundle.main.url(forResource: "sheet", withExtension: "webp") }
+
+    /// 名前（"" ＝ いつもの）の絵の URL。読めないなら nil
+    func url(for name: String) -> URL? {
+        if name.isEmpty { return Bundle.main.url(forResource: "sheet", withExtension: "webp") }
+        guard CharacterNames.isSafe(name) else { return nil }
+        let u = folder.appendingPathComponent(name)
+        return usable(u) ? u : nil
+    }
+
+    /// 実シートの先頭コマ（待機の絵）を切り出す。読めなければ nil
+    func previewImage(for name: String, height: CGFloat = 160) -> NSImage? {
+        guard let u = url(for: name), let src = CGImageSourceCreateWithURL(u as CFURL, nil),
+              let img = CGImageSourceCreateImageAtIndex(src, 0, nil),
+              let r = CharacterNames.firstCell(width: img.width, height: img.height),
+              let cut = img.cropping(to: r) else { return nil }
+        return NSImage(cgImage: cut, size: NSSize(width: height * 192 / 208, height: height))
+    }
+
+    /// 絵を選ぶ（"" ＝ いつもの）。成功で true
+    @discardableResult
+    func select(_ name: String) -> Bool {
+        guard let app, let url = url(for: name), app.reloadSheet(url) else { return false }
+        if name.isEmpty { app.defaults.removeObject(forKey: key) } else { app.defaults.set(name, forKey: key) }
+        return true
+    }
+
+    /// 好きな絵ファイルを characters フォルダへコピーして使えるようにする。形が読めないものは断る。戻り値は保存名
+    func importFile(_ src: URL) -> String? {
+        guard let name = CharacterNames.importName(src.path),
+              let v = try? src.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+              v.isRegularFile == true, let s = v.fileSize, s <= CharacterNames.maxBytes,
+              let isrc = CGImageSourceCreateWithURL(src as CFURL, nil),
+              let img = CGImageSourceCreateImageAtIndex(isrc, 0, nil),
+              CharacterNames.firstCell(width: img.width, height: img.height) != nil else { return nil }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let dst = folder.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: dst.path) { return nil }      // 既存は上書きしない
+        guard (try? FileManager.default.copyItem(at: src, to: dst)) != nil else { return nil }
+        return name
+    }
+
     func fillMenu(_ menu: NSMenu) {
         let sub = NSMenu()
         let cur = chosen
@@ -81,17 +144,8 @@ final class CharacterShelf: NSObject {
 
     @objc private func pick(_ sender: NSMenuItem) {
         guard let app, let name = sender.representedObject as? String else { return }
-        let url: URL
-        if name.isEmpty {
-            guard let u = Bundle.main.url(forResource: "sheet", withExtension: "webp") else { return warn() }
-            url = u
-        } else {
-            guard CharacterNames.isSafe(name) else { return warn() }
-            url = folder.appendingPathComponent(name)
-            guard usable(url) else { return warn() }
-        }
-        guard app.reloadSheet(url) else { return warn() }
-        if name.isEmpty { app.defaults.removeObject(forKey: key) } else { app.defaults.set(name, forKey: key) }
+        guard name.isEmpty || CharacterNames.isSafe(name) else { return warn() }
+        guard select(name) else { return warn() }
         app.scene.play(.jumping, loops: 1)
         app.speak(app.line("character_changed", "着替えました。"))
     }

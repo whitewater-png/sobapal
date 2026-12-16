@@ -31,6 +31,7 @@ final class BubbleView: NSView {
     /// 文字に合わせた大きさを返し、中身を並べ直す。typing なら 1 文字ずつ見せる（大きさと折り返しは最初から全文で決める）
     func layout(_ text: String, typing: Bool = false) -> CGSize {
         typer?.invalidate(); typer = nil
+        label.font = .systemFont(ofSize: min(22, max(12, UserDefaults.standard.double(forKey:"bubbleFont"))))
         full = text
         label.stringValue = text
         let fit = label.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: Self.maxWidth, height: 400))
@@ -124,22 +125,23 @@ final class BubblePanel: NSPanel {
     }
     override var canBecomeKey: Bool { false }
 
-    /// hold: 出しておく秒数。省略時は文字数から決める（最長 9 秒）
+    /// hold: 出しておく秒数。省略時は設定に従う
     func say(_ text: String, near pet: NSRect, hold: TimeInterval? = nil, lock: Bool = false) {
         if locked && !lock { return }
         generation += 1
         var text = text
         if locked, lock, let old = lockedText, old != text { text = text + "\n" + old }   // 前の知らせ（メモなど）を消さない
         hideWork?.cancel()
+        let still = UserDefaults.standard.bool(forKey:"petStill") || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let fresh = !isVisible || alphaValue < 0.5
-        setContentSize(bubble.layout(text, typing: true))
+        setContentSize(bubble.layout(text, typing: !still))
         bubble.needsDisplay = true
         follow(pet, force: true)
         if !isVisible { alphaValue = 0 }
         orderFrontRegardless()
-        if fresh { bubble.pop() }
+        if fresh && !still { bubble.pop() }
         NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = 1 }
-        let shown = hold ?? min(9, 3 + Double(text.count) * 0.12)
+        let shown = hold ?? min(20, max(3 + Double(text.count) * 0.12, UserDefaults.standard.double(forKey:"bubbleSeconds")))
         lockedUntil = lock ? Date().addingTimeInterval(shown) : .distantPast
         lockedText = lock ? text : nil
         let work = DispatchWorkItem { [weak self] in self?.hide() }

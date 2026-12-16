@@ -61,7 +61,7 @@ enum AWRule {
     /// 実行ファイル名（と python の引数）→ (表示名, アプリ型か)。対象外は nil
     static func match(base: String, args: [String]?, extra: [String]) -> (name: String, isApp: Bool)? {
         let low = base.lowercased()
-        if defaultApps.contains(low) { return (base, true) }
+        if defaultApps.contains(low) || low.range(of: #"^adobe (premiere pro|media encoder)( [0-9]{4})?$"#, options: .regularExpression) != nil { return (base, true) }
         if defaultProcs.contains(low) { return (base, false) }
         if extra.contains(where: { $0.lowercased() == low }) { return (base, false) }
         if low.hasPrefix("python"), let a = args {
@@ -182,7 +182,7 @@ enum ProcReader {
 }
 // PURE-END
 
-final class AutoWatch {
+final class AutoWatch: NSObject {
     weak var app: App?
 
     private struct Track {
@@ -223,7 +223,20 @@ final class AutoWatch {
         timer = app?.every(5) { [weak self] in self?.tick() }
     }
 
+    private var ignored = Set<String>()
+    func fillJobs(_ menu: NSMenu) {
+        for (key,t) in tracks.sorted(by: { $0.key < $1.key }) where t.st.started {
+            let row = menu.addItem(withTitle: "このプロセスの見張りを解除：\(t.name) (\(key.split(separator:":")[0]))", action:#selector(stopJob(_:)),keyEquivalent:"")
+            row.representedObject = key; row.target = self
+        }
+    }
+    @objc private func stopJob(_ row:NSMenuItem) {
+        guard let key = row.representedObject as? String, tracks[key]?.st.started == true else { return }
+        ignored.insert(key); tracks[key] = nil
+        app?.signals.inject("idle",session:"auto:\(key.split(separator:":")[0])")
+    }
     private func clearAll() {
+        ignored.removeAll()
         for (key, t) in tracks where t.st.started { app?.signals.inject("idle", session: "auto:\(key.split(separator: ":")[0])") }
         tracks.removeAll()
         app?.updateRest()
@@ -249,6 +262,7 @@ final class AutoWatch {
         for s in seen {
             let key = "\(s.pid):\(Int(s.start))"
             present.insert(key)
+            if ignored.contains(key) { continue }
             var t = tracks[key] ?? Track(name: Lines.clean(s.name, limit: 30), isApp: s.isApp, start: s.start)
             t.missed = 0
             t.hist.append((now, s.cpu))
@@ -266,6 +280,7 @@ final class AutoWatch {
             }
             tracks[key] = t
         }
+        ignored.formIntersection(present)
         // 見えなくなったもの
         for (key, var t) in tracks where !present.contains(key) {
             let ev = AWRule.step(&t.st, isApp: t.isApp, now: now, age: now - t.start, usage: nil, gone: true)
@@ -291,7 +306,8 @@ final class AutoWatch {
         let end = t.isApp ? (t.st.lowSince ?? now) : now
         let begin = t.st.startedAt ?? t.start
         let min = Swift.max(1, Int(((end - begin) / 60).rounded()))
-        app.signals.inject("done", text: "\(t.name) が終わりました（\(min) 分）。", session: "auto:\(pid)")
+        app.signals.inject("idle", session: "auto:\(pid)")
+        app.speak("\(t.name) の処理が落ち着いたようです（約\(min) 分）。結果を確認してください。")
         app.stats.note(.autoWatchDone)
     }
 }

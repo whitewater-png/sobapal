@@ -2,6 +2,7 @@
 import AppKit
 
 // MARK: 時間計算（純粋）
+// PURE-BEGIN
 enum PomoPhase: Equatable { case work, rest }
 
 struct PomoPlan: Equatable {
@@ -9,6 +10,15 @@ struct PomoPlan: Equatable {
     var rest: TimeInterval
 
     static let standard = PomoPlan(work: 25 * 60, rest: 5 * 60)
+
+    static let workRange = 1...90, restRange = 1...30
+
+    /// 設定（分）から。未設定・範囲外は既定値／範囲内に丸める
+    static func from(workMinutes: Int?, restMinutes: Int?) -> PomoPlan {
+        let w = min(max(workMinutes ?? 25, workRange.lowerBound), workRange.upperBound)
+        let r = min(max(restMinutes ?? 5, restRange.lowerBound), restRange.upperBound)
+        return PomoPlan(work: TimeInterval(w * 60), rest: TimeInterval(r * 60))
+    }
 
     /// 環境変数 DESKPET_POMO_SEC（確認用）。作業=その秒数、休憩=その 1/5（最小 1 秒）
     static func from(env: String?) -> PomoPlan {
@@ -24,10 +34,21 @@ struct PomoPlan: Equatable {
 struct PomoState: Equatable {
     var phase: PomoPhase
     var end: Date
+    /// 一時停止中は残り秒数（end は無効）。nil なら動いている
+    var paused: TimeInterval? = nil
+
+    func pausing(at now: Date) -> PomoState {
+        guard paused == nil else { return self }
+        var s = self; s.paused = remaining(at: now); return s
+    }
+    func resuming(at now: Date) -> PomoState {
+        guard let r = paused else { return self }
+        return PomoState(phase: phase, end: now.addingTimeInterval(r), paused: nil)
+    }
 
     /// now まで進めた状態と、段が変わったか。期限を大きく過ぎていたら段を飛ばして今に合う段から再開（変化は 1 回分）
     func advanced(to now: Date, plan: PomoPlan) -> (state: PomoState, changed: Bool) {
-        guard now >= end else { return (self, false) }
+        guard paused == nil, now >= end else { return (self, false) }
         let next: PomoPhase = phase == .work ? .rest : .work
         let nextEnd = end.addingTimeInterval(plan.duration(next))
         if now < nextEnd { return (PomoState(phase: next, end: nextEnd), true) }
@@ -43,7 +64,7 @@ struct PomoState: Equatable {
         return (PomoState(phase: cur, end: curEnd), cur != phase)
     }
 
-    func remaining(at now: Date) -> TimeInterval { max(0, end.timeIntervalSince(now)) }
+    func remaining(at now: Date) -> TimeInterval { paused ?? max(0, end.timeIntervalSince(now)) }
 }
 
 enum PomoText {
@@ -53,29 +74,32 @@ enum PomoText {
         return String(format: "%d:%02d", s / 60, s % 60)
     }
     /// メニューバー用。休憩中は「休 4:10」
-    static func bar(phase: PomoPhase, remaining: TimeInterval) -> String {
-        phase == .rest ? "休 " + clock(remaining) : clock(remaining)
+    static func bar(phase: PomoPhase, remaining: TimeInterval, paused: Bool = false) -> String {
+        (paused ? "⏸ " : "") + (phase == .rest ? "休 " + clock(remaining) : clock(remaining))
     }
     static func minutes(_ remaining: TimeInterval) -> Int { max(0, Int((remaining / 60).rounded(.up))) }
 
-    static func menuTitle(running: Bool, phase: PomoPhase, remaining: TimeInterval, plan: PomoPlan, custom: Bool) -> String {
+    static func pauseTitle(paused: Bool) -> String { paused ? "ポモドーロを再開する" : "ポモドーロを一時停止する" }
+
+    static func menuTitle(running: Bool, phase: PomoPhase, remaining: TimeInterval, plan: PomoPlan, custom: Bool, paused: Bool = false) -> String {
         if !running {
             return custom ? "ポモドーロを始める（\(Int(plan.work)) 秒）" : "ポモドーロを始める（\(Int(plan.work) / 60) 分）"
         }
-        let name = phase == .work ? "作業" : "休憩"
+        let name = (phase == .work ? "作業" : "休憩") + (paused ? "・停止中" : "")
         if custom { return "ポモドーロを止める（\(name) 残り \(Int(remaining.rounded(.up))) 秒）" }
         return "ポモドーロを止める（\(name) 残り \(minutes(remaining)) 分）"
     }
 }
 
+// PURE-END
+
 // MARK: 本体
 final class Pomodoro {
     weak var app: App?
-    let plan: PomoPlan
-    private let custom: Bool
+    private(set) var plan: PomoPlan
+    private var custom: Bool
     private var state: PomoState?
     private var timer: Timer?
-    private var savedImage: NSImage?
 
     init(app: App) {
         self.app = app
@@ -84,23 +108,50 @@ final class Pomodoro {
         custom = env != nil && plan != .standard
     }
 
+    /// 環境変数（確認用）が無ければ、設定の workMinutes / restMinutes を読む。動いている最中は変えない
+    private func refreshPlan() {
+        guard ProcessInfo.processInfo.environment["DESKPET_POMO_SEC"] == nil, let d = app?.defaults else { return }
+        plan = PomoPlan.from(workMinutes: d.object(forKey: "workMinutes") as? Int,
+                             restMinutes: d.object(forKey: "restMinutes") as? Int)
+        custom = false
+    }
+
+    var paused: Bool { state?.paused != nil }
+
+    var pauseMenuTitle: String { PomoText.pauseTitle(paused: paused) }
+
+    /// 一時停止 ⇄ 再開（動いていなければ何もしない）
+    func togglePause() {
+        guard let st = state else { return }
+        let now = Date()
+        state = st.paused == nil ? st.pausing(at: now) : st.resuming(at: now)
+        renderBar()
+    }
+
     var running: Bool { state != nil }
-    var isFocus: Bool { state?.phase == .work }
+    var isFocus: Bool { state?.phase == .work && state?.paused == nil }
 
     var menuTitle: String {
         let now = Date()
         return PomoText.menuTitle(running: running, phase: state?.phase ?? .work,
-                                  remaining: state?.remaining(at: now) ?? 0, plan: plan, custom: custom)
+                                  remaining: state?.remaining(at: now) ?? 0, plan: running ? plan : upcomingPlan, custom: custom, paused: paused)
+    }
+
+    private var upcomingPlan: PomoPlan {
+        guard ProcessInfo.processInfo.environment["DESKPET_POMO_SEC"] == nil, let d = app?.defaults else { return plan }
+        return PomoPlan.from(workMinutes: d.object(forKey: "workMinutes") as? Int,
+                             restMinutes: d.object(forKey: "restMinutes") as? Int)
     }
 
     func start() {}
 
     func begin() {
         guard let app, state == nil else { return }
+        refreshPlan()
         state = PomoState(phase: .work, end: Date().addingTimeInterval(plan.work))
         timer?.invalidate()
         timer = app.every(1) { [weak self] in self?.tick() }
-        app.speak(app.line("pomo_start", "はじめましょう。25 分、隣で一緒にがんばりますね。"))
+        app.speak(app.line("pomo_start", "はじめましょう。25 分、隣で一緒にがんばりますね。").replacingOccurrences(of:"25 分",with:"\(Int(plan.work) / 60) 分"))
         app.updateRest()
         renderBar()
     }
@@ -116,14 +167,14 @@ final class Pomodoro {
     }
 
     private func tick() {
-        guard let app, let st = state else { return }
+        guard let app, let st = state, st.paused == nil else { return }
         let (next, changed) = st.advanced(to: Date(), plan: plan)
         state = next
         if changed {
             if next.phase == .rest {
                 app.stats.note(.pomodoroDone)
                 if !app.view.dragging { app.scene.play(.waving, loops: 3) }
-                app.speak(app.line("pomo_break", "おつかれさまです。5 分休みましょう。"), hold: 12)
+                app.speak(app.line("pomo_break", "おつかれさまです。5 分休みましょう。").replacingOccurrences(of:"5 分",with:"\(max(1,Int(plan.rest) / 60)) 分"), hold: 12)
             } else {
                 if !app.view.dragging { app.scene.play(.jumping, loops: 1) }
                 app.speak(app.line("pomo_back", "休憩おしまいです。また始めましょう。"))
@@ -136,9 +187,8 @@ final class Pomodoro {
     // MARK: メニューバー
     private func renderBar() {
         guard let st = state, let button = app?.item?.button else { return }
-        if savedImage == nil { savedImage = button.image }
         app?.item.length = NSStatusItem.variableLength
-        let text = PomoText.bar(phase: st.phase, remaining: st.remaining(at: Date()))
+        let text = PomoText.bar(phase: st.phase, remaining: st.remaining(at: Date()), paused: st.paused != nil)
         button.imagePosition = .imageLeading
         button.attributedTitle = NSAttributedString(string: " " + text, attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)])
@@ -150,7 +200,5 @@ final class Pomodoro {
         item.button?.attributedTitle = NSAttributedString(string: "")
         item.button?.title = ""
         item.button?.imagePosition = .imageOnly
-        if let img = savedImage { item.button?.image = img }
-        savedImage = nil
     }
 }

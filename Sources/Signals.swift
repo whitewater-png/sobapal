@@ -13,7 +13,7 @@ enum CLI {
       --hook                                Claude Code のフック用（stdin の JSON を読む）
       --run -- CMD ARGS...                  コマンドを実行して、終わりを知らせる
       --watch-pid PID [名前]                そのプロセスが終わるまで待って知らせる
-      --watch-file PATH                     ファイルができあがるまで待って知らせる
+      --watch-file PATH                     ファイルのサイズが安定したら知らせる（推定）
       --help-signal                         この説明
     """
 
@@ -180,13 +180,14 @@ enum CLI {
         while true {
             let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? UInt64) ?? nil
             if let size = size {
-                same = (size == last) ? same + 1 : 0
+                same = (size > 0 && size == last) ? same + 1 : 0
                 last = size
                 if same >= 3 { break }
             } else { last = nil; same = 0 }
             Thread.sleep(forTimeInterval: 2)
         }
-        send("done", "\(name) ができました。", session: session)
+        send("idle", session: session)
+        send("say", "\(name) のサイズが安定しました（完成は未確認）。", session: session)
         return 0
     }
 }

@@ -1,5 +1,7 @@
 // ファイルをキャラに落とす：できあがるまで見張る／設定した動作を実行する／Finder で表示する
 import AppKit
+import AVFoundation
+import UniformTypeIdentifiers
 
 // MARK: 判定（純粋）
 // PURE-BEGIN
@@ -46,7 +48,7 @@ struct FinishJudge {
     /// size = nil はファイルが無い（落とした直後は必ずあるので、無ければ消えたと見なす）
     mutating func feed(_ size: UInt64?) -> Result {
         guard let s = size else { return .vanished }
-        same = (s == last) ? same + 1 : 0
+        same = (s > 0 && s == last) ? same + 1 : 0
         last = s
         return same >= 3 ? .finished : .waiting
     }
@@ -93,6 +95,7 @@ final class DropBox {
     weak var app: App?
 
     private final class Watch {
+        var url: URL?
         var judge = FinishJudge()
         var timer: Timer?
         var ticks = 0
@@ -153,12 +156,13 @@ final class DropBox {
         head.isEnabled = false
         menu.addItem(head)
 
-        add(menu, "できあがるまで見張る") { [weak self] in files.forEach { self?.startWatch($0) } }
+        add(menu, "サイズが落ち着いたら知らせる（推定）") { [weak self] in files.forEach { self?.startWatch($0) } }
 
         // 動作は 1 件だけ落としたときに出す（$1 に渡すのは 1 つだけなので）
         if !multi {
             let folder = isFolder(first)
             let ext = first.pathExtension
+            if !folder { add(menu, "ファイル情報を見る") { [weak self] in self?.inspect(first) } }
             for a in loadActions() where a.matches(ext: ext, isFolder: folder) {
                 add(menu, Lines.clean(a.name, limit: 40)) { [weak self] in self?.run(a, on: first) }
             }
@@ -191,9 +195,52 @@ final class DropBox {
         if keep.count > 64 { keep.removeFirst(keep.count - 64) }
         let item = NSMenuItem(title: title, action: #selector(Action.fire), keyEquivalent: "")
         item.target = a
+        item.representedObject = a
         menu.addItem(item)
     }
 
+    private var recent: [URL] = []
+    func rememberExport(_ url: URL) {
+        recent.removeAll { $0 == url }; recent.insert(url, at: 0)
+        recent = Array(recent.prefix(6))
+    }
+    func fillJobs(_ menu: NSMenu) {
+        for (id,w) in watches.sorted(by: { $0.value.name < $1.value.name }) {
+            add(menu, "見張りを解除：" + w.name) { [weak self, weak w] in
+                guard let self, let w, self.watches[id] === w else { return }
+                self.endWatch(id); self.app?.signals.inject("idle", session: w.session)
+            }
+        }
+        for file in recent {
+            let row = menu.addItem(withTitle: "サイズ安定：" + Lines.clean(file.lastPathComponent, limit: 32), action: nil, keyEquivalent: "")
+            let sub = NSMenu(); row.submenu = sub
+            add(sub, "Finder で表示") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+            add(sub, "ファイル情報を見る") { [weak self] in self?.inspect(file) }
+            if let type = UTType(filenameExtension: file.pathExtension), type.conforms(to: .movie) {
+                add(sub, "QuickTime Player で開く") {
+                    guard let player = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.apple.QuickTimePlayerX") else { NSSound.beep(); return }
+                    NSWorkspace.shared.open([file], withApplicationAt: player, configuration: .init(), completionHandler: nil)
+                }
+            }
+        }
+    }
+    private func inspect(_ file: URL) {
+        Task { @MainActor [weak self] in
+            let info = try? file.resourceValues(forKeys:[.fileSizeKey,.volumeAvailableCapacityKey])
+            var fields = [String]()
+            if let size = info?.fileSize { fields.append(ByteCountFormatter.string(fromByteCount:Int64(size), countStyle:.file)) }
+            if let free = info?.volumeAvailableCapacity { fields.append("空き " + ByteCountFormatter.string(fromByteCount:Int64(free), countStyle:.file)) }
+            if UTType(filenameExtension:file.pathExtension)?.conforms(to:.movie) == true {
+                let asset = AVURLAsset(url:file)
+                if let seconds = try? await asset.load(.duration).seconds, seconds.isFinite { fields.append(String(format:"%.1f 秒",seconds)) }
+                if let track = try? await asset.loadTracks(withMediaType:.video).first, let size = try? await track.load(.naturalSize), let transform = try? await track.load(.preferredTransform) {
+                    let frame = size.applying(transform)
+                    fields.append(String(format:"%.0f × %.0f",abs(frame.width),abs(frame.height)))
+                }
+            }
+            self?.app?.speak(fields.isEmpty ? "情報を読み取れませんでした。" : fields.joined(separator:" ・ "),hold:12)
+        }
+    }
     // MARK: 見張り
     private func sizeOf(_ url: URL) -> UInt64? {
         let fm = FileManager.default
@@ -215,7 +262,12 @@ final class DropBox {
     private func startWatch(_ url: URL) {
         guard let app = app else { return }
         let name = Lines.clean(url.lastPathComponent, limit: 40)
-        let w = Watch(name: name, session: "drop:\(name)")
+        guard !watches.values.contains(where: { $0.url == url }) else { app.speak("すでに見張っています。"); return }
+        let w = Watch(name: name, session: "drop:" + UUID().uuidString)
+        w.url = url
+        if let free = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, free < 10_000_000_000 {
+            app.speak("この保存先の空き容量は10 GB未満です。")
+        }
         let id = ObjectIdentifier(w)
         watches[id] = w
         app.signals.inject("work", session: w.session)
@@ -233,7 +285,9 @@ final class DropBox {
                         if w.ticks % 150 == 0 { self.app?.signals.inject("work", session: w.session) }   // 5 分おき
                     case .finished:
                         self.endWatch(id)
-                        self.app?.signals.inject("done", text: "\(w.name) ができました。", session: w.session)
+                        self.rememberExport(url)
+                        self.app?.signals.inject("idle", session: w.session)
+                        self.app?.speak("\(w.name) のサイズが安定しました。書き出し結果を確認してください。")
                     case .vanished:
                         self.endWatch(id)
                         self.app?.signals.inject("failed", text: "\(w.name) が見つからなくなりました。", session: w.session)

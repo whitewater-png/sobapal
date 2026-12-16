@@ -5,6 +5,8 @@ struct Memo: Codable, Equatable {
     var id: String
     var text: String
     var due: Date
+    /// 知らせた時刻（nil＝まだ）。知らせたあとも完了するまで残し、再通知・日時変更ができる
+    var fired: Date? = nil
 }
 
 // PURE-BEGIN 純粋な部分（テストはここだけを切り出して確かめる）
@@ -33,7 +35,7 @@ enum MemoLogic {
             if m.text.isEmpty || m.id.isEmpty || !seen.insert(m.id).inserted { broken = true; continue }
             out.append(m)
         }
-        return (Array(sorted(out).prefix(maxCount)), broken)
+        return (sorted(out), broken)
     }
 
     static func encode(_ memos: [Memo]) -> Data? { try? encoder().encode(memos) }
@@ -45,7 +47,32 @@ enum MemoLogic {
 
     /// 期限を過ぎたメモのうち、いちばん古い 1 件
     static func nextDue(_ memos: [Memo], now: Date) -> Memo? {
-        sorted(memos).first { $0.due <= now }
+        sorted(memos).first { $0.fired == nil && $0.due <= now }
+    }
+
+    /// 時間ボタン（秒）。知らせ済み・期限切れは「いまから」、まだ先のメモは「いまの期限から」ずらす
+    static let presets: [(title: String, seconds: TimeInterval)] =
+        [("5 分後", 300), ("10 分後", 600), ("30 分後", 1800), ("1 時間後", 3600), ("3 時間後", 10800), ("1 日後", 86400)]
+
+    static func postponed(_ m: Memo, by seconds: TimeInterval, now: Date) -> Memo {
+        var x = m
+        let base = (m.fired != nil || m.due <= now) ? now : m.due
+        x.due = base.addingTimeInterval(seconds); x.fired = nil
+        return x
+    }
+
+    /// 日時を直接変える（過去は選べない）
+    static func rescheduled(_ m: Memo, to due: Date, now: Date) -> Memo {
+        var x = m; x.due = clampDue(due, now: now); x.fired = nil; return x
+    }
+
+    static func markFired(_ m: Memo, now: Date) -> Memo { var x = m; x.fired = now; return x }
+
+    /// 完了＝その 1 件を消す
+    static func completed(_ memos: [Memo], id: String) -> [Memo] { memos.filter { $0.id != id } }
+
+    static func replacing(_ memos: [Memo], with m: Memo) -> [Memo] {
+        sorted(memos.map { $0.id == m.id ? m : $0 })
     }
 
     /// 期限から 2 分以上過ぎている（アプリが止まっていた間の分）
@@ -63,7 +90,7 @@ enum MemoLogic {
     static func menuTitle(_ m: Memo, locale: Locale = Locale(identifier: "ja_JP"), tz: TimeZone = .current) -> String {
         let f = DateFormatter()
         f.locale = locale; f.timeZone = tz; f.dateFormat = "M/d HH:mm"
-        return f.string(from: m.due) + "  " + String(m.text.prefix(20))
+        return (m.fired != nil ? "✓ " : "") + f.string(from: m.due) + "  " + String(m.text.prefix(20))
     }
 
     static func submenuTitle(count: Int) -> String { "預かっているメモ（\(count)）" }
@@ -71,6 +98,12 @@ enum MemoLogic {
 // PURE-END
 
 final class MemoBox: NSObject {
+    @objc private func quickDate(_ sender:NSButton) {
+        guard let picker = sender.superview?.subviews.compactMap({ $0 as? NSDatePicker }).first else { return }
+        let now = Date()
+        if sender.tag == 0, let tomorrow = Calendar.current.date(byAdding:.day,value:1,to:now), let morning = Calendar.current.date(bySettingHour:9,minute:0,second:0,of:tomorrow) { picker.dateValue = morning }
+        else { picker.dateValue = now.addingTimeInterval(Double(sender.tag)) }
+    }
     weak var app: App?
     private var timer: Timer?
     private var memos: [Memo] = []
@@ -103,8 +136,8 @@ final class MemoBox: NSObject {
     func ask() {
         guard let app else { return }
         load()
-        guard MemoLogic.canAdd(count: memos.count) else {
-            app.speak("メモがいっぱいです。古いものを消してくださいね。")
+        guard MemoLogic.canAdd(count: memos.filter { $0.fired == nil }.count) else {
+            app.speak("通知待ちが100件です。完了したメモを整理してくださいね。")
             return
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -122,7 +155,14 @@ final class MemoBox: NSObject {
         let now = Date()
         picker.minDate = now
         picker.dateValue = now.addingTimeInterval(30 * 60)
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 62))
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 96))
+        field.frame = NSRect(x:0,y:70,width:320,height:24)
+        picker.frame = NSRect(x:0,y:36,width:320,height:28)
+        for (i,p) in [("5分",300),("10分",600),("30分",1800),("1時間",3600),("明朝9時",0)].enumerated() {
+            let button = NSButton(title:p.0,target:self,action:#selector(quickDate(_:)))
+            button.frame = NSRect(x:i*61,y:1,width:i == 4 ? 76 : 61,height:28); button.tag = p.1; button.bezelStyle = .rounded; button.controlSize = .small
+            box.addSubview(button)
+        }
         box.addSubview(field); box.addSubview(picker)
         alert.accessoryView = box
         alert.window.initialFirstResponder = field
@@ -131,7 +171,7 @@ final class MemoBox: NSObject {
         let text = Lines.clean(field.stringValue, limit: MemoLogic.textLimit)
         guard !text.isEmpty else { return }
         load()                                           // ダイアログの間に変わっていても追従
-        guard MemoLogic.canAdd(count: memos.count) else { return }
+        guard MemoLogic.canAdd(count: memos.filter { $0.fired == nil }.count) else { return }
         memos.append(Memo(id: UUID().uuidString, text: text, due: MemoLogic.clampDue(picker.dateValue, now: Date())))
         memos = MemoLogic.sorted(memos)
         save()
@@ -150,7 +190,7 @@ final class MemoBox: NSObject {
         load()
         let now = Date()
         guard let m = MemoLogic.nextDue(memos, now: now) else { return }   // 1 回に 1 件。残りは次の回
-        memos.removeAll { $0.id == m.id }
+        memos = MemoLogic.replacing(memos, with: MemoLogic.markFired(m, now: now))   // 完了までは残す
         save()
         if !app.view.dragging { app.scene.play(.waving, loops: 3) }
         app.speak(MemoLogic.message(m, now: now), hold: 30, lock: true)
@@ -162,14 +202,68 @@ final class MemoBox: NSObject {
         guard !memos.isEmpty else { return }
         let sub = NSMenu()
         for m in memos {
-            let item = NSMenuItem(title: MemoLogic.menuTitle(m), action: #selector(confirmDelete(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = m.id
+            let item = NSMenuItem(title: MemoLogic.menuTitle(m), action: nil, keyEquivalent: "")
+            let ops = NSMenu()
+            for (i, p) in MemoLogic.presets.enumerated() {
+                let t = m.fired != nil || m.due <= Date() ? "\(p.title)に再通知" : "\(p.title)ずらす"
+                ops.addItem(op(t, #selector(postpone(_:)), m.id, i))
+            }
+            ops.addItem(.separator())
+            ops.addItem(op("日時を変更…", #selector(reschedule(_:)), m.id, 0))
+            ops.addItem(op("完了", #selector(complete(_:)), m.id, 0))
+            ops.addItem(op("消す…", #selector(confirmDelete(_:)), m.id, 0))
+            item.submenu = ops
             sub.addItem(item)
         }
         let top = NSMenuItem(title: MemoLogic.submenuTitle(count: memos.count), action: nil, keyEquivalent: "")
         top.submenu = sub
         menu.addItem(top)
+    }
+
+    private func op(_ title: String, _ sel: Selector, _ id: String, _ index: Int) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+        item.target = self; item.representedObject = id; item.tag = index
+        return item
+    }
+
+    private func update(_ id: String, _ f: (Memo) -> Memo) {
+        load()
+        guard let m = memos.first(where: { $0.id == id }) else { return }
+        memos = MemoLogic.replacing(memos, with: f(m))
+        save()
+    }
+
+    @objc private func postpone(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, MemoLogic.presets.indices.contains(sender.tag) else { return }
+        let sec = MemoLogic.presets[sender.tag].seconds
+        update(id) { MemoLogic.postponed($0, by: sec, now: Date()) }
+    }
+
+    @objc private func complete(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        load(); memos = MemoLogic.completed(memos, id: id); save()
+    }
+
+    @objc private func reschedule(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        load()
+        guard let m = memos.first(where: { $0.id == id }) else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "日時を変更"
+        alert.informativeText = m.text
+        alert.addButton(withTitle: "変更する")
+        alert.addButton(withTitle: "やめる")
+        let picker = NSDatePicker(frame: NSRect(x: 0, y: 0, width: 300, height: 28))
+        picker.datePickerStyle = .textFieldAndStepper
+        picker.datePickerElements = [.yearMonthDay, .hourMinute]
+        let now = Date()
+        picker.minDate = now
+        picker.dateValue = max(m.due, now.addingTimeInterval(600))
+        alert.accessoryView = picker
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let due = picker.dateValue
+        update(id) { MemoLogic.rescheduled($0, to: due, now: Date()) }
     }
 
     @objc private func confirmDelete(_ sender: NSMenuItem) {
@@ -184,7 +278,7 @@ final class MemoBox: NSObject {
         alert.addButton(withTitle: "やめる")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         load()
-        memos.removeAll { $0.id == id }
+        memos = MemoLogic.completed(memos, id: id)
         save()
     }
 }

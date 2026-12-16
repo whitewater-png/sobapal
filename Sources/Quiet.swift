@@ -80,7 +80,7 @@ final class QuietMode {
     // MARK: 預かる・まとめて出す
     func keep(_ text: String, hold: TimeInterval?, lock: Bool) {
         guard let app else { return }
-        guard holding else { app.speak(text, hold: hold, lock: lock); return }   // 預けた直後に終わった場合
+        guard holding else { app.presentNotice(text, hold: hold, lock: lock); return }   // 預けた直後に終わった場合
         var texts = pending.map { $0.text }
         if QuietPure.add(&texts, text) { pending.append((text, hold, lock)) }
     }
@@ -113,18 +113,24 @@ final class QuietMode {
         guard let app, !holding, !pending.isEmpty else { return }
         let items = pending; pending = []
         if items.count == 1 {
-            app.speak(items[0].text, hold: items[0].hold, lock: items[0].lock)
+            app.presentNotice(items[0].text, hold: items[0].hold, lock: items[0].lock)
             return
         }
         let lines = items.map { Lines.clean($0.text, limit: 40) }.filter { !$0.isEmpty }
         let longest = items.compactMap { $0.hold }.max() ?? 0
         let hold = min(24, max(longest, 8 + Double(items.count) * 1.5))
-        app.speak(QuietPure.combine(lines), hold: hold, lock: items.contains { $0.lock })
+        app.presentNotice(QuietPure.combine(lines), hold: hold, lock: items.contains { $0.lock })
     }
 
     // MARK: 判定（4 秒おき）
+    private var lastShareSetting = false
+    func refreshSharingIfChanged() {
+        let on = app?.defaults.bool(forKey:"petShareHide") == true
+        if lastShareSetting != on { lastShareSetting = on; refresh() }
+    }
     private func refresh() {
-        guard enabled else { reason = nil; update(); return }
+        let shareHide = app?.defaults.object(forKey: "petShareHide") as? Bool ?? false
+        guard enabled || shareHide else { reason = nil; update(); app?.mo.sharing = false; return }
         guard !busy, let app else { return }
         // 画面まわりはメインで読む（軽い）
         let fullscreen = fullScreenFront(app)
@@ -136,8 +142,10 @@ final class QuietMode {
                 guard let self else { return }
                 self.busy = false
                 // 優先：画面共有 > 集中モード > 全画面
-                self.reason = sharing ? "画面共有" : focus ? "集中モード" : fullscreen ? "全画面" : nil
+                let r = sharing ? "画面共有" : focus ? "集中モード" : fullscreen ? "全画面" : nil
+                self.reason = self.enabled ? r : nil
                 self.update()
+                app.mo.sharing = sharing           // 画面共有時の非表示（邪魔しないモードを切っていても判定する）
             }
         }
     }
