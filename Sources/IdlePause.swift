@@ -1,0 +1,209 @@
+// 止まっている間は描かない（案 2）。待機中に「見た目が変わるときだけ」描く。
+// ・隠し設定 petIdlePause（Bool。設定画面には出さない）。false なら今まで通り毎回描く（戻し道）
+// ・待機のコマ送りを SKAction ではなく「次に替わる時刻」で自前に進める（描かない間も、次に替わる時刻が分かるように）
+// ・呼吸の揺れは 1 画素ずつの段階に丸め、段が変わる時刻だけ描く
+// ・クリック透過・目で追う・頭なで・重なりフェード・回避は、描画ではなくマウスの動き（許可の要らない NSEvent の監視）と
+//   短いタイマー（マウスがキャラの近くにいる間だけ）で動かす。キー入力の監視は使わない
+// ・止めないとき：動いている間（tween）・ドラッグ中・窓に乗っている間・なめらか表示・吹き出しが出ている間・眠っている間・
+//   体を動かす演出の最中・フェード中・目で追う動きの最中・マウスがキャラの近くで動いている間
+// ・取りこぼしの保険：止まっていても 1 秒に 1 回は必ず描く。予備のタイマーも止まりすぎを見張る
+import AppKit
+
+// PURE-BEGIN
+enum IdlePure {
+    static let heartbeat = 1.0                       // 止まっていても、最大この秒数ごとに 1 回は描く
+    static let jitterRange = 0.35                    // コマの長さのゆらぎ（SKAction.wait(forDuration:withRange:) と同じ ±17.5%）
+
+    /// コマの長さ d に、0〜1 の乱数 u でゆらぎを付ける
+    static func jittered(_ d: Double, unit u: Double) -> Double { d * (1 + jitterRange * (min(max(u, 0), 1) - 0.5)) }
+
+    /// 時刻 now までにコマを進める。durs は 1 周の各コマの長さ、rnd は 0..<1 の乱数。
+    /// 返すのは「いまのコマの番号」「次に替わる時刻」「進んだか」。長く止まっていたら追いつかず、いまから数え直す
+    static func advance(index: Int, next: Double, now: Double, durs: [Double], rnd: () -> Double) -> (index: Int, next: Double, advanced: Bool) {
+        guard !durs.isEmpty, now >= next else { return (index, next, false) }
+        var i = index, n = next, steps = 0
+        while now >= n && steps < 32 { i = (i + 1) % durs.count; n += jittered(durs[i], unit: rnd()); steps += 1 }
+        if now >= n { n = now + durs[i] }
+        return (i, n, true)
+    }
+
+    /// 呼吸の段（縦の伸び縮みを、画面の 1 画素ずつに丸めた値）。heightPx はキャラの高さ（画素）
+    static func breathLevel(t: Double, amp: Double, period: Double, heightPx: Double) -> Int {
+        guard amp > 0, period > 0, heightPx > 0 else { return 0 }
+        return Int((amp * heightPx * sin(t * 2 * .pi / period)).rounded())
+    }
+    /// t より後で、呼吸の段が変わる最初の時刻（5ms 刻みで探す）。1 周のあいだ変わらなければ nil
+    static func breathNextChange(after t: Double, amp: Double, period: Double, heightPx: Double) -> Double? {
+        let l0 = breathLevel(t: t, amp: amp, period: period, heightPx: heightPx)
+        var s = t + 0.005
+        let end = t + max(period, 0) + 0.02
+        while s < end {
+            if breathLevel(t: s, amp: amp, period: period, heightPx: heightPx) != l0 { return s }
+            s += 0.005
+        }
+        return nil
+    }
+
+    /// 次に描く時刻。コマが替わる時刻・呼吸の段が変わる時刻・最後に描いてから heartbeat 秒後のうち、いちばん早いもの（いま以前なら now）
+    static func nextDraw(now: Double, calmNext: Double?, breathNext: Double?, lastDraw: Double, heartbeat: Double = IdlePure.heartbeat) -> Double {
+        var n = lastDraw + heartbeat
+        if let c = calmNext { n = min(n, c) }
+        if let b = breathNext { n = min(n, b) }
+        return max(n, now)
+    }
+
+    /// 描き続ける理由（どれか 1 つでもあれば止めない）
+    struct Busy: Equatable {
+        var tweens = false          // 歩く・跳ぶ・落ちるなどの動き
+        var dragging = false, pressed = false
+        var hooks = false           // 窓に乗っている間の毎フレーム追従
+        var overlay = false         // なめらか表示
+        var bubble = false          // 吹き出しが出ている間
+        var sleeping = false        // 眠っている間（z が浮かぶ）
+        var actions = false         // 体をつぶす・前の絵を重ねる・回数つきの動き
+        var fading = false          // 重なりフェードの最中
+        var easing = false          // 目で追う（9 行の絵のかたむけ）の最中
+        var pointer = false         // マウスがキャラの近くで動いている間
+        var any: Bool { tweens || dragging || pressed || hooks || overlay || bubble || sleeping || actions || fading || easing || pointer }
+    }
+    /// 止めてよいか。設定がオフなら止めない（今まで通り毎回描く）
+    static func mayPause(enabled: Bool, busy: Busy) -> Bool { enabled && !busy.any }
+}
+// PURE-END
+
+final class IdleGovernor {
+    weak var app: App?
+    init(app: App) { self.app = app }
+
+    private(set) var enabled = false
+    private(set) var paused = false
+    private(set) var pauseCount = 0, wakeCount = 0       // 確認用：止めた回数・起こした回数
+    private var token = 0                                // 起こされたら、止める予約を取り消すための番号
+    private var wakeTimer: Timer?
+    private var wakeAt = 0.0
+    private var lastDraw = CACurrentMediaTime()
+    private var holdUntil = 0.0                          // この時刻まではマウスの動きに合わせて描き続ける
+    private var monitors: [Any] = []
+    private var nearTimer: Timer?
+    private var lastPointer = 0.0, lastPointerTick = CACurrentMediaTime()
+
+    // MARK: 設定（隠し設定 petIdlePause。MotionKit.refresh から）
+    func configure(enabled on: Bool) {
+        guard on != enabled else { return }
+        enabled = on
+        if let scene = app?.scene {
+            scene.timeDriven = on; scene.quantizeBreath = on
+            scene.adoptDriving()                          // いまの待機ループを、新しい進め方で作り直す
+        }
+        if on { startMonitors() } else { stopMonitors(); wake() }
+    }
+
+    // MARK: 起こす・止める
+    /// 見た目が変わるかもしれないとき（絵が替わる・動き出す・設定が変わるなど）に呼ぶ。動いている間は何もしないのと同じ
+    func wake() {
+        token &+= 1
+        wakeTimer?.invalidate(); wakeTimer = nil
+        guard paused else { return }
+        paused = false; wakeCount += 1
+        app?.view?.isPaused = false
+    }
+
+    /// 1 回描き終わるたびに呼ばれる（PetScene.update の最後）。止めてよければ、次に描く時刻まで止める
+    func frameEnd() {
+        let now = CACurrentMediaTime()
+        lastDraw = now
+        guard enabled, let app, let scene = app.scene, app.view != nil else { return }
+        let state = busy(now)
+        guard IdlePure.mayPause(enabled: enabled, busy: state) else { wakeTimer?.invalidate(); wakeTimer = nil; return }
+        let next = IdlePure.nextDraw(now: now, calmNext: scene.calmDeadline, breathNext: scene.breathNextChange(now: now), lastDraw: now)
+        schedule(at: next, now: now)
+        let mine = token
+        // 描き終わったあとで止める（いまの 1 回を描かせてから）。そのあいだに起こされたら取り消す
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in self?.pauseNow(token: mine) }
+    }
+
+    private func pauseNow(token t: Int) {
+        guard enabled, t == token, !paused, let view = app?.view else { return }
+        paused = true; pauseCount += 1
+        view.isPaused = true
+    }
+
+    private func schedule(at next: Double, now: Double) {
+        wakeTimer?.invalidate()
+        wakeAt = next
+        let timer = Timer(fire: Date(timeIntervalSinceNow: max(0, next - now)), interval: 0, repeats: false) { [weak self] _ in self?.wake() }
+        timer.tolerance = 0.005
+        RunLoop.main.add(timer, forMode: .common)
+        wakeTimer = timer
+    }
+
+    /// 止めている間の見張り（予備のタイマーから 0.1 秒おき）。起こす時刻をだいぶ過ぎても止まったままなら、強制的に起こす
+    func watchdog() {
+        guard paused, CACurrentMediaTime() > wakeAt + 0.5 else { return }
+        wake()
+    }
+
+    /// いま描き続ける理由（確認用）
+    func busyNow() -> IdlePure.Busy { busy(CACurrentMediaTime()) }
+    private func busy(_ now: Double) -> IdlePure.Busy {
+        guard let app, let scene = app.scene, let view = app.view else { return IdlePure.Busy(tweens: true) }
+        return IdlePure.Busy(tweens: app.hasTweens, dragging: view.dragging, pressed: view.pressed, hooks: app.hasFrameHooks,
+                             overlay: app.overlay, bubble: app.bubble.isVisible, sleeping: scene.sleeping, actions: scene.hasActiveActions,
+                             fading: app.mo.fading, easing: scene.gazeEasing, pointer: now < holdUntil)
+    }
+
+    // MARK: マウス（描画と切り離した判定）
+    private func startMonitors() {
+        guard monitors.isEmpty else { return }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in self?.pointerEvent() }) { monitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] e in self?.pointerEvent(); return e }) { monitors.append(l) }
+    }
+    private func stopMonitors() {
+        for m in monitors { NSEvent.removeMonitor(m) }
+        monitors = []
+        nearTimer?.invalidate(); nearTimer = nil
+    }
+
+    /// マウスが動いた。止まっているときは、描画の代わりにここで判定を進める（60 回/秒まで）
+    func pointerEvent() {
+        let now = CACurrentMediaTime()
+        guard enabled, now - lastPointer >= 0.016 else { return }
+        lastPointer = now
+        pointerStep(now)
+    }
+
+    func pointerStep(_ now: Double = CACurrentMediaTime()) {
+        guard enabled, let app, app.scene != nil, app.panel != nil else { return }
+        let dt = min(0.1, now - lastPointerTick); lastPointerTick = now
+        let m = NSEvent.mouseLocation, f = app.petFrame
+        // 目で追う：マウスが目で追う範囲の中で動いているあいだは、描いて追いかける。止まったら 0.4 秒後に止める
+        if app.gazeOn, f.insetBy(dx: -520, dy: -520).contains(m) { holdUntil = now + 0.4; wake() }
+        if paused { app.pointerTick(dt) }                 // 動いているときは、描くたびの処理（frame）が同じことをする
+        // キャラの近くでは、イベントが来なくても追えるよう短いタイマーで見る（透明な所と体のあいだの出入りなど）
+        if f.insetBy(dx: -30, dy: -30).contains(m), nearTimer == nil {
+            let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.nearTick() }
+            t.tolerance = 0.01
+            RunLoop.main.add(t, forMode: .common)
+            nearTimer = t
+        }
+    }
+
+    private func nearTick() {
+        guard enabled, let app else { nearTimer?.invalidate(); nearTimer = nil; return }
+        if !app.petFrame.insetBy(dx: -30, dy: -30).contains(NSEvent.mouseLocation), app.view?.pressed != true {
+            nearTimer?.invalidate(); nearTimer = nil; return
+        }
+        pointerStep()
+    }
+}
+
+extension App {
+    /// 描かなくても、マウスの動きで進める判定（クリック透過・目で追う・頭なで・重なりフェード・回避）
+    func pointerTick(_ dt: TimeInterval) {
+        guard panel != nil, scene != nil, view != nil else { return }
+        mo.syncIfNeeded()
+        mo.tick(dt); gazeTick(dt); hitTest()
+        if view.pressed || view.dragging { idle.wake() }       // 押された・つかまれたら、描いて動きに付き合う
+    }
+}

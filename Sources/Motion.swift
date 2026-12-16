@@ -40,7 +40,10 @@ enum MotionPure {
     }
 
     // 省電力（自動）と「動きを減らす」
-    static func ecoActive(setting: Bool, lowPower: Bool, thermalHigh: Bool) -> Bool { setting && (lowPower || thermalHigh) }
+    /// 省エネにするか。setting は「省エネ（自動）」、batterySetting は「電池のときも省エネ」（既定は電池を見ない＝今まで通り）
+    static func ecoActive(setting: Bool, lowPower: Bool, thermalHigh: Bool, onBattery: Bool = false, batterySetting: Bool = false) -> Bool {
+        setting && (lowPower || thermalHigh || (batterySetting && onBattery))
+    }
     static func fps(active: Bool, eco: Bool) -> Int { active ? (eco ? 30 : 60) : (eco ? 15 : 20) }
     static func reduced(still: Bool, system: Bool) -> Bool { still || system }
 
@@ -87,9 +90,8 @@ enum MotionPure {
 
 final class MotionKit {
     weak var app: App?
-    init(app: App) { self.app = app }
-
     private(set) var hidden = false
+    private(set) var fading = false                                                       // 重なりフェードの最中（描き続ける）
     private var hideTimer: Timer?
     private var stroke = MotionPure.StrokeDetector()
     private var fade: CGFloat = 1
@@ -99,20 +101,82 @@ final class MotionKit {
     private var appliedScale = 1.0
 
     private var d: UserDefaults { app?.defaults ?? .standard }
+
+    // MARK: 設定と環境の値（描くたびには読み直さない）
+    // 設定は起動時・DeskpetPreferences 通知（refresh）・UserDefaults の変更通知のとき、
+    // 低電力モード・温度・視差効果・電源は、それぞれのシステム通知のときだけ読み直して値で持つ。
+    private struct Cached {
+        var eco = true, ecoBattery = true, still = false, pass = false, fade = false, dodge = false, gaze = true, idlePause = false
+        var opacity = 1.0
+    }
+    private var cached = Cached()
+    private var lowPower = false, thermalHigh = false, systemReduce = false
+    /// 電池で動いているか（PowerWatch が変化を知らせる）。電池の無い Mac は常に false
+    var onBattery = false { didSet { if onBattery != oldValue { ecoChanged() } } }
+    private var prefsDirty = false
+    private var observers: [NSObjectProtocol] = []
+    private var power: PowerWatch?
+
+    private func reloadPrefs() {
+        prefsDirty = false
+        cached = Cached(eco: flag("petEco", true), ecoBattery: flag("petEcoBattery", true), still: flag("petStill", false),
+                        pass: flag("petPass", false), fade: flag("petFade", false), dodge: flag("petDodge", false),
+                        gaze: flag("gaze", true), idlePause: flag("petIdlePause", false),
+                        opacity: num("petOpacity", 1, MotionPure.opacityRange))
+    }
+    private func reloadSystem() {
+        lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        thermalHigh = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        systemReduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+    /// UserDefaults が（どこからでも）書き換えられていたら、次の 1 回だけ読み直す。描くたびの確認は Bool 1 つだけ
+    func syncIfNeeded() { if prefsDirty { reloadPrefs() } }
+    /// 省エネかどうかが変わったかもしれないとき（描く回数と絵のコマ数に反映する）
+    private func ecoChanged() { app?.updateRate(); app?.scene?.thin = eco }
+
+    init(app: App) {
+        self.app = app
+        reloadPrefs(); reloadSystem()
+        let nc = NotificationCenter.default, ws = NSWorkspace.shared.notificationCenter
+        observers = [
+            nc.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+                self?.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled; self?.ecoChanged()
+            },
+            nc.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.reloadSystem(); self?.ecoChanged()
+            },
+            ws.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.systemReduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                self.app?.scene?.still = self.reduced
+            },
+            nc.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.prefsDirty = true },
+        ]
+        let w = PowerWatch()
+        onBattery = w.onBattery
+        w.onChange = { [weak self] b in self?.onBattery = b }
+        w.start()
+        power = w
+    }
+    deinit { for o in observers { NotificationCenter.default.removeObserver(o); NSWorkspace.shared.notificationCenter.removeObserver(o) } }
+
     private func num(_ key: String, _ def: Double, _ r: ClosedRange<Double>) -> Double {
         MotionPure.clamp(d.object(forKey: key) as? Double ?? def, r, def: def)
     }
     private func flag(_ key: String, _ def: Bool) -> Bool { d.object(forKey: key) as? Bool ?? def }
 
     var scale: Double { num("petScale", 1, MotionPure.scaleRange) }
-    var opacity: Double { num("petOpacity", 1, MotionPure.opacityRange) }
+    var opacity: Double { cached.opacity }
     var mood: Int { d.object(forKey: "petMood") as? Int ?? 0 }
-    var pass: Bool { flag("petPass", false) }
+    var pass: Bool { cached.pass }
+    /// マウスを目で追う（App.gazeOn の本体。書くと値も更新する）
+    var gazeOn: Bool { get { syncIfNeeded(); return cached.gaze } }
+    func setGaze(_ v: Bool) { d.set(v, forKey: "gaze"); cached.gaze = v }
     var shareHide: Bool { flag("petShareHide", false) }
-    var reduced: Bool { MotionPure.reduced(still: flag("petStill", false), system: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) }
+    var reduced: Bool { MotionPure.reduced(still: cached.still, system: systemReduce) }
     var eco: Bool {
-        MotionPure.ecoActive(setting: flag("petEco", true), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                             thermalHigh: ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue)
+        MotionPure.ecoActive(setting: cached.eco, lowPower: lowPower, thermalHigh: thermalHigh,
+                             onBattery: onBattery, batterySetting: cached.ecoBattery)
     }
     var strollChanceEvery4s: Double { MotionPure.strollChance(rate: num("walkRate", 1, MotionPure.walkRateRange), mood: mood, tick: 4) }
     func chatGap(_ base: Double) -> Double { MotionPure.chatGap(base: base, rate: num("chatRate", 1, MotionPure.chatRateRange), mood: mood) }
@@ -125,6 +189,7 @@ final class MotionKit {
     // MARK: 設定の反映
     func refresh() {
         guard let app, let panel = app.panel, let scene = app.scene else { return }
+        reloadPrefs(); reloadSystem()                // 設定の変更通知はここへ来る。読み直すのはここと起動時だけ
         // 大きさ（足もとの中央を動かさずに変える）
         let k = scale
         if abs(k - appliedScale) > 0.001 {
@@ -137,6 +202,9 @@ final class MotionKit {
         }
         panel.level = flag("petTop", true) ? .floating : .normal
         scene.still = reduced
+        scene.thin = eco
+        app.idle.configure(enabled: cached.idlePause)       // 止まっている間は描かない（隠し設定 petIdlePause）
+        app.idle.wake()
         fade = CGFloat(opacity); panel.alphaValue = fade
         app.updateRate()
         applyVisibility()
@@ -162,6 +230,7 @@ final class MotionKit {
     func applyVisibility() {
         guard let app, let panel = app.panel else { return }
         let vis = MotionPure.visible(hidden: hidden, shareHide: shareHide, sharing: sharing)
+        app.idle.wake()
         if vis && !panel.isVisible {
             panel.orderFrontRegardless()
             flushKept()
@@ -193,11 +262,13 @@ final class MotionKit {
         let f = app.petFrame, m = NSEvent.mouseLocation
         let down = NSEvent.pressedMouseButtons != 0
         let over = f.contains(m) && !view.dragging && !view.pressed
-        let target = CGFloat(MotionPure.fadeTarget(opacity: opacity, fade: flag("petFade", false), over: over))
+        let target = CGFloat(MotionPure.fadeTarget(opacity: cached.opacity, fade: cached.fade, over: over))
         if abs(target - fade) > 0.004 {
             fade += (target - fade) * CGFloat(1 - pow(0.8, dt * 30))
             panel.alphaValue = fade
         } else if panel.alphaValue != target { fade = target; panel.alphaValue = target }
+        fading = abs(target - fade) > 0.004
+        if fading { app.idle.wake() }
 
         // 頭なで：頭（上 4 割）の、絵のある所の上でマウスを左右に動かす
         let k = CGFloat(app.petSize.height / petHeight)
@@ -210,7 +281,7 @@ final class MotionKit {
         }
 
         // 回避：マウスが近づいたら離れる（動きを減らす設定・眠っている間・つかまれている間はしない）
-        if flag("petDodge", false), !reduced, !down, !hidden, Date() >= dodgeAt, !app.strolling, !scene.sleeping,
+        if cached.dodge, !reduced, !down, !hidden, Date() >= dodgeAt, !app.strolling, !scene.sleeping,
            !app.perch.inFlight, scene.motion == .idle, scene.rest == .idle {
             let c = CGPoint(x: f.midX, y: f.midY)
             if hypot(m.x - c.x, m.y - c.y) < max(60, f.width * 0.55), let s = app.petScreen?.visibleFrame {

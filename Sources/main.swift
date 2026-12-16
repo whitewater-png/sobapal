@@ -14,19 +14,21 @@ struct Sheet {
     let cols: Int                                  // 8、またはコマ補間つきの 16（元のコマ c は 2c 列目、2c+1 列目はその次とのあいだ）
     let rows: Int                                  // 9 行、または視線つきの 11 行（10・11 行目は 16 方向を見る絵）
     let width: Int, height: Int
-    let alpha: [UInt8]                             // クリック判定用。y=0 が画像の上端
+    let mask: HitMask                              // クリック判定用（縦横半分・1 画素 1 ビット。HitMask.swift）。y=0 が画像の上端
     let frames: [[SKTexture]]                      // [行][コマ]。毎コマ作り直さないよう先に切り出す
     let footGap: [[CGFloat]]                       // [行][コマ] 足もと（絵のいちばん下）から枠の下端まで。枠の高さに対する割合
+    let fromCache: Bool                            // 確認用：縮めた絵を、保存してあったものから読んだか
 
-    /// 表示する大きさまで縮めて持つ（2 倍シートを原寸で持つと数十 MB になる）
+    /// 表示する大きさまで縮めて持つ（2 倍シートを原寸で持つと数十 MB になる）。
+    /// 縮めた絵は cache/sheets に保存しておき、次からはそれを読む（SheetCache.swift。合わなければ元の絵から作り直す）
     init?(url: URL, pointHeight: CGFloat, backingScale: CGFloat) {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
-        // 大きさを先に確かめる（信頼できないファイルで巨大な確保や行のずれを起こさない）
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        // 大きさを先に確かめる（信頼できないファイルで巨大な確保や行のずれを起こさない。絵はまだ読まない）
+        guard let (iw, ih) = Self.pixelSize(src) else { return nil }
         var shape: (cols: Int, rows: Int)?
         for c in [8, 16] {
-            let s = Double(img.width) / (Self.cellW * Double(c))
-            let n = Double(img.height) / (Self.cellH * s)
+            let s = Double(iw) / (Self.cellW * Double(c))
+            let n = Double(ih) / (Self.cellH * s)
             if (s == 1 || s == 2) && (n == 9 || n == 11) { shape = (c, Int(n)); break }
         }
         guard let shape else { return nil }
@@ -35,14 +37,29 @@ struct Sheet {
         let cellH = Int((pointHeight * backingScale).rounded())
         let cellW = Int((Double(cellH) * Self.cellW / Self.cellH).rounded())
         width = cellW * cols; height = cellH * rows
-        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.interpolationQuality = .high
-        ctx.draw(img, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let small = ctx.makeImage() else { return nil }
-        let a = alphaMap(small)
-        alpha = a
+        // 保存してあれば（検算が合えば）それを使う。元のファイルの情報が取れなければ保存は使わない
+        var key: String?, meta: SheetMeta?
+        if let o = SheetCache.source(of: url) {
+            key = SheetCachePure.key(path: o.path, size: o.size, mtimeMs: o.mtimeMs, cellH: cellH)
+            meta = SheetMeta(version: SheetCachePure.version, cols: cols, rows: rows, width: width, height: height,
+                             cellW: cellW, cellH: cellH, srcPath: o.path, srcSize: o.size, srcMtimeMs: o.mtimeMs)
+        }
+        var small: CGImage?
+        if let key, let meta { small = SheetCache.load(key: key, expect: meta) }
+        fromCache = small != nil
+        if small == nil {
+            guard let img = CGImageSourceCreateImageAtIndex(src, 0, nil), img.width == iw, img.height == ih,
+                  let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            ctx.interpolationQuality = .high
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: width, height: height))
+            small = ctx.makeImage()
+            if let key, let meta, let s = small { SheetCache.store(s, key: key, meta: meta) }
+        }
+        guard let small else { return nil }
+        let a = alphaMap(small)                    // 縮める前の判定（足もとの高さを求めるのに使い、このあと手放す）
+        mask = HitMask(alpha: a, width: width, height: height)
 
         let tex = SKTexture(cgImage: small)
         let w = 1.0 / Double(cols), h = 1.0 / Double(rows)
@@ -68,13 +85,22 @@ struct Sheet {
         }
     }
 
+    /// 絵の大きさ（px）。絵そのものは読まない。取れなければ読んで確かめる
+    private static func pixelSize(_ src: CGImageSource) -> (Int, Int)? {
+        if let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+           let w = (p[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue, let h = (p[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+           w > 0, h > 0 { return (w, h) }
+        guard let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        return (img.width, img.height)
+    }
+
     /// そのコマのその位置が不透明か（u, v は 0〜1、左上原点）
     func opaque(row r: Int, col c: Int, u: Double, v: Double) -> Bool {
         guard (0..<1).contains(u), (0..<1).contains(v) else { return false }
         let x = Int((Double(c) + u) * Double(width) / Double(cols))
         let y = Int((Double(r) + v) * Double(height) / Double(rows))
         guard x < width, y < height else { return false }
-        return alpha[y * width + x] > 40
+        return mask.hit(x: x, y: y)
     }
 }
 
@@ -140,6 +166,19 @@ final class PetScene: SKScene {
     var shadowOn = true { didSet { updateShadow() } }
     var onFrame: ((TimeInterval) -> Void)?
     var still = false                              // 動きを減らす（呼吸・つぶす演出を止める）
+    // 描かない間も次に描く時刻が分かるようにするための部品（IdlePause.swift。petIdlePause がオンのときだけ使う）
+    var timeDriven = false                         // 待機などのループを SKAction でなく時刻で進める
+    var quantizeBreath = false                     // 呼吸を 1 画素ずつの段階に丸める
+    var onWake: (() -> Void)?                      // 見た目が変わりうるときに呼ぶ（止まっている描画を起こす）
+    var onFrameEnd: (() -> Void)?                  // 1 回描いた最後に呼ぶ（止めてよいか決める）
+    var gazeEasing = false                         // 目で追う（9 行の絵のかたむけ）の最中
+    private(set) var manualCalm = false
+    private var calmSteps: [(col: Int, dur: Double)] = [], calmDurs: [Double] = [], calmIndex = 0, calmNext = 0.0
+    var calmDeadline: Double? { manualCalm && !sleeping ? calmNext : nil }
+    /// 体をつぶす・前の絵を重ねる・z が浮かぶ・回数つきの動きなど、SKAction が動いている最中か
+    var hasActiveActions: Bool { oneShot || (animator.hasActions() && !manualCalm) || body.hasActions() || ghost.hasActions() || zzz.hasActions() }
+    /// 省エネ中：16 コマの絵でも、偶数列だけ（元のコマを元の長さで）使う。絵は読み直さず、次の動きの再生から切り替わる
+    var thin = false
 
     init(sheet: Sheet, size: CGSize) {
         self.sheet = sheet
@@ -179,10 +218,10 @@ final class PetScene: SKScene {
     }
 
     /// 元のコマ番号と長さ → このシートの列と長さ（16 列なら、あいだのコマを半分ずつ挟む）
-    private func steps(_ m: Motion) -> [(col: Int, dur: Double)] {
+    func steps(_ m: Motion) -> [(col: Int, dur: Double)] {
         let f = m.frames
-        if sheet.cols == 16 { return f.enumerated().flatMap { [(2 * $0.offset, $0.element / 2), (2 * $0.offset + 1, $0.element / 2)] } }
-        return f.enumerated().map { ($0.offset, $0.element) }
+        if sheet.cols == 16 && !thin { return f.enumerated().flatMap { [(2 * $0.offset, $0.element / 2), (2 * $0.offset + 1, $0.element / 2)] } }
+        return f.enumerated().map { ($0.offset * (sheet.cols / 8), $0.element) }       // 16 列でも省エネ中は偶数列だけ
     }
 
     /// コマごとに長さが違うので animate(with:) ではなく「貼る→待つ」を並べる
@@ -199,9 +238,19 @@ final class PetScene: SKScene {
         oneShot = loops > 0
         animator.removeAction(forKey: "anim")
         manualWalk = m.walking && loops == 0
-        if manualWalk { walkPhase = 0; walkLast = nil; show(m, steps(m)[0].col); if changed { squash() }; return }
+        manualCalm = false
+        if manualWalk { walkPhase = 0; walkLast = nil; show(m, steps(m)[0].col); if changed { squash() }; onWake?(); return }
         // 常態の動きはコマの長さを少しゆらす（同じループの繰り返しに見えないように）
         let jitter = m.calm && loops == 0
+        if jitter && timeDriven {                  // 時刻で進める（次に替わる時刻が分かるので、描かない間も待てる）
+            manualCalm = true
+            calmSteps = steps(m); calmDurs = calmSteps.map { $0.dur }; calmIndex = 0
+            show(m, calmSteps[0].col)
+            calmNext = CACurrentMediaTime() + IdlePure.jittered(calmSteps[0].dur, unit: .random(in: 0..<1))
+            if changed { squash() }
+            onWake?()
+            return
+        }
         let seq = steps(m).flatMap { (c, d) -> [SKAction] in
             [.run { [weak self] in self?.show(m, c) },
              jitter ? .wait(forDuration: d, withRange: d * 0.35) : .wait(forDuration: d)]
@@ -218,6 +267,13 @@ final class PetScene: SKScene {
         }
         animator.run(action, withKey: "anim")
         if changed { squash() }
+        onWake?()
+    }
+
+    /// 進め方（SKAction か時刻か）が変わったとき、いまの待機ループを新しい進め方で作り直す
+    func adoptDriving() {
+        guard !sleeping, !oneShot, !manualWalk, motion.calm, timeDriven != manualCalm else { return }
+        play(motion)
     }
 
     private func show(_ m: Motion, _ c: Int) {
@@ -227,6 +283,7 @@ final class PetScene: SKScene {
         } else { shown = (m.row, c) }
         body.texture = sheet.frames[shown.row][shown.col]
         updateShadow()
+        onWake?()
     }
 
     /// 戻り先の動きを変える。いま戻り先を見せているときだけ、すぐ切り替える（手を振っている途中などは邪魔しない）
@@ -242,6 +299,8 @@ final class PetScene: SKScene {
         guard on != sleeping else { return }
         sleeping = on
         zzz.removeAllActions()
+        manualCalm = false
+        onWake?()
         if on {
             animator.removeAction(forKey: "anim")
             let blink = min(3, Motion.idle.frames.count - 1) * (sheet.cols / 8)
@@ -263,6 +322,7 @@ final class PetScene: SKScene {
 
     func squash(_ k: CGFloat = 0.07) {
         guard !still else { return }
+        onWake?()
         body.run(.sequence([
             .group([.scaleX(to: 1 + k, duration: 0.08), .scaleY(to: 1 - k * 1.2, duration: 0.08)]),
             .group([.scaleX(to: 1 - k * 0.5, duration: 0.12), .scaleY(to: 1 + k * 0.6, duration: 0.12)]),
@@ -279,11 +339,25 @@ final class PetScene: SKScene {
         shadow.position = CGPoint(x: 0, y: base + 2 - max(0, airHeight))
         shadow.setScale(0.55 + 0.45 * k)
         shadow.alpha = shadowOn ? 0.17 * k : 0
+        onWake?()
+    }
+
+    /// 呼吸の振れ幅・周期・キャラの高さ（画素）。update と、次に段が変わる時刻の計算で同じ値を使う
+    private var breathAmp: CGFloat { still ? 0 : sleeping ? 0.018 : (motion.calm ? 0.007 : 0) }
+    private var breathPeriod: Double { sleeping ? 4.6 : 3.4 }
+    private var breathHeightPx: Double { Double(petSize.height * pet.xScale) * Double(view?.window?.backingScaleFactor ?? 2) }
+    /// 呼吸の段が次に変わる時刻（段に丸めていないときは nil）
+    func breathNextChange(now: Double) -> Double? {
+        quantizeBreath ? IdlePure.breathNextChange(after: now, amp: Double(breathAmp), period: breathPeriod, heightPx: breathHeightPx) : nil
     }
 
     /// 呼吸（常態のときだけ縦にごくわずか伸び縮み）。毎フレーム SKView から呼ばれる
     override func update(_ t: TimeInterval) {
         onFrame?(t)
+        if manualCalm && !sleeping {
+            let r = IdlePure.advance(index: calmIndex, next: calmNext, now: CACurrentMediaTime(), durs: calmDurs, rnd: { .random(in: 0..<1) })
+            if r.advanced { calmIndex = r.index; calmNext = r.next; show(motion, calmSteps[calmIndex].col) }
+        }
         if manualWalk {
             let dt = min(0.1, t - (walkLast ?? t)); walkLast = t
             let st = steps(motion), cycle = st.reduce(0) { $0 + $1.dur }
@@ -292,9 +366,16 @@ final class PetScene: SKScene {
             for s in st { acc += s.dur; if walkPhase < acc { c = s.col; break } }
             if c != col { show(motion, c) }
         }
-        let amp: CGFloat = still ? 0 : sleeping ? 0.018 : (motion.calm ? 0.007 : 0)
-        let period = sleeping ? 4.6 : 3.4
-        pet.yScale = pet.xScale * (1 + amp * CGFloat(sin(t * 2 * .pi / period)))
+        let amp = breathAmp
+        let period = breathPeriod
+        let hp = breathHeightPx
+        if quantizeBreath, hp > 0 {                // 1 画素ずつの段。段が変わる時刻だけ見た目が変わる
+            let lv = IdlePure.breathLevel(t: CACurrentMediaTime(), amp: Double(amp), period: period, heightPx: hp)
+            pet.yScale = pet.xScale * (1 + CGFloat(Double(lv) / hp))
+        } else {
+            pet.yScale = pet.xScale * (1 + amp * CGFloat(sin(t * 2 * .pi / period)))
+        }
+        onFrameEnd?()
     }
 
     /// キャラの左下を原点にした点が、いま表示中の絵の上か（つぶす演出の数 % のずれは無視）
@@ -445,6 +526,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var mo = MotionKit(app: self)             // Motion.swift   大きさ・透明度・隠す・回避・頭なで など
     // ==== 30 案の追加。各レーンは自分の印の直後にだけ行を足す ====
     // LANE-PROPS: perf
+    lazy var idle = IdleGovernor(app: self)        // IdlePause.swift 止まっている間は描かない（petIdlePause）
     //
     // LANE-PROPS: guard
     lazy var awake = AwakeBox(app: self)           // Awake.swift    見張り中は Mac を眠らせない
@@ -469,8 +551,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var gazeFar = true, gazeNoticeAt = Date.distantPast
 
     var gazeOn: Bool {
-        get { defaults.object(forKey: "gaze") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "gaze") }
+        get { mo.gazeOn }                          // 値で持っている（描くたびに設定を読まない）
+        set { mo.setGaze(newValue) }
     }
     var chatty: Bool {
         get { defaults.object(forKey: "chatty") as? Bool ?? true }
@@ -504,7 +586,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func movePet(to o: CGPoint) {
         guard let panel else { return }
-        if !overlay { if panel.frame.origin != o { panel.setFrameOrigin(o) }; return }
+        if !overlay { if panel.frame.origin != o { panel.setFrameOrigin(o); idle.wake() }; return }
         petOriginStore = o
         // 画面をまたいだら、覆う画面を移す
         let c = CGPoint(x: o.x + petSize.width / 2, y: o.y + petSize.height / 2)
@@ -524,6 +606,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 窓の形を今のモードに合わせる（切り替えのときと起動時）
     func applyStage(origin o: CGPoint) {
         petOriginStore = o
+        idle.wake()
         if overlay {
             let c = CGPoint(x: o.x + petSize.width / 2, y: o.y + petSize.height / 2)
             let s = NSScreen.screens.first { $0.frame.contains(c) } ?? petScreen ?? NSScreen.screens.first
@@ -537,13 +620,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: 毎フレームの動き（画面の描き換えに合わせて進める）
     func animate(_ key: String, duration: Double, step: @escaping (Double) -> Void, done: (() -> Void)? = nil) {
+        idle.wake()
         tweens[key] = Tween(t0: nil, dur: max(0.001, duration), step: step, done: done)
         updateRate()
     }
     func cancelAnimation(_ key: String) { tweens[key] = nil; updateRate() }
     func isAnimating(_ key: String) -> Bool { tweens[key] != nil }
+    var hasTweens: Bool { !tweens.isEmpty }
+    var hasFrameHooks: Bool { !frameHooks.isEmpty }
     /// 毎フレーム呼ぶ処理を登録・解除（nil で解除）
-    func onEachFrame(_ key: String, _ f: ((TimeInterval) -> Void)?) { frameHooks[key] = f }
+    func onEachFrame(_ key: String, _ f: ((TimeInterval) -> Void)?) { frameHooks[key] = f; idle.wake() }
 
     /// 動いている間だけ 60fps、止まっているときは 30fps（電池のため）
     func updateRate() {
@@ -558,6 +644,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         backupTimer = every(0.1) { [weak self] in
             guard let self, let last = self.lastFrameTime else { return }
             guard CACurrentMediaTime() - last > 0.25 else { return }
+            if self.idle.paused { self.idle.watchdog(); return }      // 描かずに待っている最中（起こす時刻を過ぎても止まったままなら起こす）
             if self.tweens.isEmpty && self.frameHooks.isEmpty && self.view?.pressed != true,
                (self.mo.concealed || CGDisplayIsAsleep(CGMainDisplayID()) != 0) { return }
             self.frame(CACurrentMediaTime())
@@ -569,6 +656,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let t = CACurrentMediaTime()
         let dt = min(0.1, t - (lastFrameTime ?? t)); lastFrameTime = t
         frameCount += 1
+        mo.syncIfNeeded()                          // どこかで設定が書かれていたら 1 回だけ読み直す
         for f in Array(frameHooks.values) { f(t) }
         for k in Array(tweens.keys) {
             guard var tw = tweens[k] else { continue }
@@ -587,13 +675,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// 透明な所はクリックを下のアプリへ通す。強い権限は不要（マウス位置を読むだけ）
-    private func hitTest() {
+    func hitTest(at mouse: CGPoint? = nil) {
         guard let p = panel, let view else { return }
         // このキャラを押している間は切り替えない（途中で通すと mouseUp が届かず、つかんだままになる）
         view.releaseIfUp()
         if view.dragging || view.pressed { return }
         if mo.pass { if !p.ignoresMouseEvents { p.ignoresMouseEvents = true }; return }   // クリック透過
-        let m = NSEvent.mouseLocation, f = petFrame
+        let m = mouse ?? NSEvent.mouseLocation, f = petFrame          // mouse は確認用（マウス位置を与えて試す）
         let k = petSize.height / petHeight
         let inside = f.contains(m) && scene.hits(CGPoint(x: (m.x - f.minX) / k, y: (m.y - f.minY) / k))
         if p.ignoresMouseEvents == inside { p.ignoresMouseEvents = !inside }
@@ -625,6 +713,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.preferredFramesPerSecond = 30               // 動いている間だけ 60（updateRate）
         scene = PetScene(sheet: sheet, size: petSize)
         scene.onFrame = { [weak self] t in self?.frame(t) }
+        scene.onFrameEnd = { [weak self] in self?.idle.frameEnd() }
+        scene.onWake = { [weak self] in self?.idle.wake() }
         lastFrameTime = CACurrentMediaTime()
         startBackupClock()
         view.presentScene(scene)
@@ -809,7 +899,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let target: CGFloat = near ? -max(-1, min(1, dx / 300)) * 0.07 : 0   // 最大 4 度ほど
             let cur = scene.body.zRotation
             let k = CGFloat(1 - pow(0.82, dt * 30))             // フレームの速さが変わっても同じ追い方
-            if abs(target - cur) > 0.0005 { scene.body.zRotation = cur + (target - cur) * k }
+            if abs(target - cur) > 0.0005 { scene.body.zRotation = cur + (target - cur) * k; scene.gazeEasing = true; scene.onWake?() } else { scene.gazeEasing = false }
         }
         // 遠くから近づいてきたら、気づいて小さく弾む
         if dist > 400 { gazeFar = true }
@@ -821,6 +911,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// メニューを開いている間（.eventTracking）も止まらないよう .common に載せる
     func every(_ sec: TimeInterval, _ f: @escaping () -> Void) -> Timer {
         let t = Timer(timeInterval: sec, repeats: true) { _ in f() }
+        t.tolerance = max(0.02, sec * 0.1)         // Mac がほかのタイマーとまとめて起こせるように、少しのずれを許す
         RunLoop.main.add(t, forMode: .common)
         return t
     }
