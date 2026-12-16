@@ -129,7 +129,7 @@ final class Companion: NSObject {
     weak var app: App?
     private var custom: CustomLines
     private var timer: Timer?
-    private var workStart = Date(), lastActive = Date(), notified = 0
+    private var workStart = Date(), lastActive = Date(), breakState = BreakLogic.State()
     private var strokes: [Date] = []
     private var last: Date = .distantPast
     private var window: NSWindow?
@@ -160,7 +160,7 @@ final class Companion: NSObject {
 
     func start() {
         timer?.invalidate()
-        workStart = Date(); lastActive = Date(); notified = 0
+        workStart = Date(); lastActive = Date(); breakState = BreakLogic.State()
         let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common); timer = t
     }
@@ -209,12 +209,17 @@ final class Companion: NSObject {
     private func tick() {
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         let now = Date()
-        if idle > 600 { workStart = now; notified = 0 } else { lastActive = now }
+        if idle > 600 { workStart = now; breakState = BreakLogic.State() } else { lastActive = now }
         let min = Int(now.timeIntervalSince(workStart) / 60)
-        if let n = CompanionLogic.longWorkMilestone(elapsedMin: min, notified: notified), idle < 120 {
-            notified = n
-            app?.scene.play(.waving, loops: 1)
-            say(pickLine("longwork"), hold: 8)
+        guard idle < 120, let app else { return }
+        // 間隔・目の休憩は設定（案 14）。節目は言わなくても進める（あとでまとめて言わない）
+        let r = BreakLogic.decide(elapsedMin: min, state: breakState, interval: app.breakMinutes, eye: app.eyeBreakOn)
+        breakState = r.state
+        guard BreakLogic.shouldSpeak(mutedToday: app.breakMutedToday, quiet: app.quiet.holding, concealed: app.mo.concealed) else { return }
+        switch r.action {
+        case .rest: app.scene.play(.waving, loops: 1); say(pickLine("longwork"), hold: 8)
+        case .eye: say(app.line("eye_break", "20 秒だけ、遠くを見ませんか。"), hold: 8)
+        case .none: break
         }
     }
 

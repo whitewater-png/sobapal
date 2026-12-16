@@ -165,6 +165,7 @@ extension App {
         // LANE-MENU-JOBS: guard
         //
         // LANE-MENU-JOBS: assist
+            let breakItem = add("今日はもう休憩を言わない",#selector(toggleBreakMute),jobs); breakItem.state = breakMutedToday ? .on : .off
         //
         // LANE-MENU-JOBS: bond
         //
