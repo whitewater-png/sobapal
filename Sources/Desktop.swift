@@ -71,6 +71,18 @@ extension App {
         studio.manageCharacters = { [weak self] in self?.companion.manage() }
         companion.start()
         if defaults.bool(forKey:"deskpetHotKeys"), !petKeys.start(self) { defaults.set(false, forKey:"deskpetHotKeys"); inbox.record("ショートカットが他のアプリと重複しています。") }
+        // LANE-START: perf
+        //
+        // LANE-START: guard
+        //
+        // LANE-START: assist
+        //
+        // LANE-START: bond
+        //
+        // LANE-START: fx
+        //
+        // LANE-START: touch
+        //
         if !defaults.bool(forKey:"deskpetWelcomed"), ProcessInfo.processInfo.environment["DESKPET_TEST_MENU"] != "1" {
             DispatchQueue.main.asyncAfter(deadline:.now()+1) { [weak self] in
                 guard let self, !self.quiet.holding, !self.petHidden, NSApp.modalWindow == nil else { return }
@@ -116,14 +128,50 @@ extension App {
         if pomodoro.running { add(pomodoro.pauseMenuTitle,#selector(pauseTimer),menu) }
         inbox.fillMenu(menu)
         menu.addItem(.separator())
+        // LANE-MENU-TOP: perf
+        //
+        // LANE-MENU-TOP: guard
+        //
+        // LANE-MENU-TOP: assist
+        //
+        // LANE-MENU-TOP: bond
+        //
+        // LANE-MENU-TOP: fx
+        //
+        // LANE-MENU-TOP: touch
+        //
         let play = group("ふれあい",in:menu)
         add("手を振って",#selector(wave),play); add("何か話して",#selector(talk),play)
         shelf.fillMenu(play); add("キャラクターと台詞を管理…",#selector(managePets),play)
         let jobs = group("作業と今日の記録",in:menu)
+        // LANE-MENU-PLAY: perf
+        //
+        // LANE-MENU-PLAY: guard
+        //
+        // LANE-MENU-PLAY: assist
+        //
+        // LANE-MENU-PLAY: bond
+        //
+        // LANE-MENU-PLAY: fx
+        //
+        // LANE-MENU-PLAY: touch
+        //
         let infos:[String?] = [stats.menuLine,macWatch.statusLine,signals.statusText(),autoWatch.statusText,drop.statusText,quiet.statusText]
         for text in infos.compactMap({$0}) where !text.isEmpty { add(text,nil,jobs).isEnabled = false }
         autoWatch.fillJobs(jobs); drop.fillJobs(jobs)
         if !petHidden {
+        // LANE-MENU-JOBS: perf
+        //
+        // LANE-MENU-JOBS: guard
+        //
+        // LANE-MENU-JOBS: assist
+        //
+        // LANE-MENU-JOBS: bond
+        //
+        // LANE-MENU-JOBS: fx
+        //
+        // LANE-MENU-JOBS: touch
+        //
             let h = group("しばらく隠れる",in:menu)
             for n in [5,30,60,0] { add(n == 0 ? "呼び戻すまで" : "\(n)分間",#selector(hideFromMenu(_:)),h).tag = n }
         }

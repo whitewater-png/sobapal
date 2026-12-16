@@ -443,6 +443,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var calendar = CalendarWatch(app: self)   // CalendarWatch.swift 次の予定
     lazy var shelf = CharacterShelf(app: self)     // Characters.swift キャラの切り替え
     lazy var mo = MotionKit(app: self)             // Motion.swift   大きさ・透明度・隠す・回避・頭なで など
+    // ==== 30 案の追加。各レーンは自分の印の直後にだけ行を足す ====
+    // LANE-PROPS: perf
+    //
+    // LANE-PROPS: guard
+    //
+    // LANE-PROPS: assist
+    //
+    // LANE-PROPS: bond
+    //
+    // LANE-PROPS: fx
+    //
+    // LANE-PROPS: touch
+    //
     var onStroke: (() -> Void)?                    // 頭なで・長押し（親が起動後にセット）
     var onPress: (() -> Void)?
     var gazeFar = true, gazeNoticeAt = Date.distantPast

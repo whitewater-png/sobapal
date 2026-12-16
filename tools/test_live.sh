@@ -59,5 +59,7 @@ PY
 mkdir -p build
 files=(); for f in Sources/*.swift; do [[ "$f" == Sources/main.swift ]] || files+=("$f"); done
 swiftc -target arm64-apple-macos13.0 "${files[@]}" "$T/main.swift" -o "$B/MacOS/deskpet"
+mkdir -p "$T/support" "$T/cache"
+export DESKPET_SUPPORT_DIR="$T/support" DESKPET_CACHE_DIR="$T/cache"
 codesign --force --sign - "$T/Probe.app"
 "$B/MacOS/deskpet"

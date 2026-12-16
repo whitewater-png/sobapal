@@ -18,6 +18,18 @@ enum StudioPrefs {
         ("petName", .string("")), ("petMood", .int(0, 0...5)),
         ("workMinutes", .int(25, 1...90)), ("restMinutes", .int(5, 1...30)), ("petChime", .bool(false)),
     ]
+        // LANE-SPECS: perf
+        //
+        // LANE-SPECS: guard
+        //
+        // LANE-SPECS: assist
+        //
+        // LANE-SPECS: bond
+        //
+        // LANE-SPECS: fx
+        //
+        // LANE-SPECS: touch
+        //
     static let moodNames = ["いつも通り", "おっとり", "元気", "甘えん坊", "しっかり者", "無口"]
     static let nameLimit = 20
     static let notification = Notification.Name("DeskpetPreferences")
@@ -86,6 +98,18 @@ enum StudioFlags {
         StudioFlag(id: "quiet", title: "邪魔しないモード", detail: "画面共有・全画面・集中モード中は黙ります", key: "quiet", fallback: true, get: { $0.quiet.enabled }, toggle: { $0.toggleQuiet() }),
         StudioFlag(id: "away", title: "離席したら眠る", detail: "戻ると「おかえり」と言います", key: "away", fallback: true, get: { $0.away.enabled }, toggle: { $0.toggleAway() }),
         StudioFlag(id: "calendar", title: "次の予定を知らせる", detail: "カレンダーへのアクセスを求めます", key: "calendar", fallback: false, get: { $0.calendar.enabled }, toggle: { $0.toggleCalendar() }),
+        // LANE-FLAGS: perf
+        //
+        // LANE-FLAGS: guard
+        //
+        // LANE-FLAGS: assist
+        //
+        // LANE-FLAGS: bond
+        //
+        // LANE-FLAGS: fx
+        //
+        // LANE-FLAGS: touch
+        //
     ]
     static func find(_ id: String) -> StudioFlag { all.first { $0.id == id }! }
 }
@@ -403,6 +427,7 @@ struct CharacterPage: View {
             Button("キャラのフォルダを開く…") { m.openCharacterFolder() }
             if m.manageCharacters != nil { Button("キャラと台詞の管理…") { m.manageCharacters?() } }
         }
+        // LANE-STUDIO-CharacterPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
     }
     @ViewBuilder func check(_ on: Bool) -> some View {
         Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundColor(on ? .accentColor : .secondary.opacity(0.5)).font(.system(size: 15))
@@ -429,6 +454,7 @@ struct MotionPage: View {
             SliderRow(m: m, key: "bubbleSeconds", title: "表示する長さ", detail: "長い文は自動で延長します", range: 3...20, step: 1) { "\(Int($0)) 秒" }
             SliderRow(m: m, key: "bubbleFont", title: "文字の大きさ", detail: nil, range: 12...22, step: 1, format: { "\(Int($0)) pt" }, last: true)
         }
+        // LANE-STUDIO-MotionPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
     }
 }
 
@@ -469,6 +495,7 @@ struct DisplayPage: View {
                 }
             }
         }
+        // LANE-STUDIO-DisplayPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
     }
 }
 
@@ -487,6 +514,7 @@ struct WatchPage: View {
             StepRow(m: m, key: "workMinutes", title: "作業", detail: nil, range: 1...90)
             StepRow(m: m, key: "restMinutes", title: "休憩", detail: nil, range: 1...30, last: true)
         }
+        // LANE-STUDIO-WatchPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
     }
 }
 
@@ -504,6 +532,7 @@ struct GeneralPage: View {
                 Button("リセット…") { m.confirmReset() }
             }
         }
+        // LANE-STUDIO-GeneralPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
     }
 }
 
