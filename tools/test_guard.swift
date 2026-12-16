@@ -63,4 +63,68 @@ check("間引き: 30 秒より延びない", bo.interval == 30)
 check("間引き: 見つかったら 5 秒に戻る", bo.feed(found: true) == 5)
 check("間引き: 戻ったあとは数え直し", bo.feed(found: false) == 5)
 
+// ===== 案 8 見張り中は Mac を眠らせない =====
+let uuid = UUID().uuidString
+check("見張り判定: ファイルを落とした見張り drop:<UUID>", AwakePure.isRequested(session: "drop:" + uuid))
+check("見張り判定: --run", AwakePure.isRequested(session: "run-12345"))
+check("見張り判定: --watch-pid", AwakePure.isRequested(session: "pid-77"))
+check("見張り判定: --watch-file", AwakePure.isRequested(session: "file-9001"))
+check("見張り判定: ドロップの動作の実行 drop:名前:回数 は対象外", !AwakePure.isRequested(session: "drop:縮小コピー:3"))
+check("見張り判定: UUID 風でない drop: は対象外", !AwakePure.isRequested(session: "drop:abc") && !AwakePure.isRequested(session: "drop:"))
+check("見張り判定: 自動見張り auto: は対象外", !AwakePure.isRequested(session: "auto:4242"))
+check("見張り判定: Claude Code cc- は対象外", !AwakePure.isRequested(session: "cc-3f2a"))
+check("見張り判定: 既定の cli は対象外", !AwakePure.isRequested(session: "cli") && !AwakePure.isRequested(session: "?"))
+check("見張り判定: 数字でない run-xx は対象外", !AwakePure.isRequested(session: "run-") && !AwakePure.isRequested(session: "run-12a"))
+check("見張り判定: UUID の後ろに足した drop: は対象外", !AwakePure.isRequested(session: "drop:" + uuid + ":1"))
+
+typealias AB = AwakePure.Battery
+var aw = AwakePure.State()
+func aStep(_ n: Int, _ now: Double, _ b: AB? = nil, enabled: Bool = true) -> AwakePure.Event {
+    AwakePure.step(&aw, enabled: enabled, requested: n, now: now, battery: b)
+}
+check("眠らせない: 見張りが無ければ何もしない", aStep(0, 0) == .none && !aw.held)
+check("眠らせない: 見張りができたら持つ", aStep(1, 10) == .acquire && aw.held)
+check("眠らせない: 続いている間は何もしない", aStep(2, 20) == .none && aw.held)
+check("眠らせない: 見張りが無くなったら放す", aStep(0, 30) == .release && !aw.held)
+check("眠らせない: 放した後は何もしない", aStep(0, 40) == .none)
+aw = AwakePure.State()
+_ = aStep(1, 0)
+check("眠らせない: 3 時間の手前では放さない", aStep(1, 3 * 3600 - 1) == .none && aw.held)
+check("眠らせない: 3 時間たったら必ず放す", aStep(1, 3 * 3600) == .releaseLimit && !aw.held)
+check("眠らせない: 3 時間で放した後は、同じ見張りの間は持ち直さない", aStep(1, 3 * 3600 + 5) == .none && !aw.held && aStep(1, 4 * 3600) == .none)
+check("眠らせない: 見張りが全部無くなれば、次の見張りでまた持てる", aStep(0, 4 * 3600 + 10) == .none && aStep(1, 4 * 3600 + 20) == .acquire && aw.held)
+aw = AwakePure.State()
+check("眠らせない: 設定オフなら持たない", aStep(3, 0, enabled: false) == .none && !aw.held)
+_ = aStep(1, 1)
+check("眠らせない: 持っている間に設定オフにしたら放す", aStep(1, 5, enabled: false) == .release && !aw.held)
+aw = AwakePure.State()
+check("電池: 電池駆動で 20% 以上なら持つ", aStep(1, 0, AB(percent: 20, onBattery: true)) == .acquire)
+check("電池: 電池駆動で 20% 未満になったら放す", aStep(1, 10, AB(percent: 19, onBattery: true)) == .releaseBattery && !aw.held)
+check("電池: 20% 未満のあいだは持ち直さない", aStep(1, 20, AB(percent: 18, onBattery: true)) == .none && !aw.held)
+check("電池: 充電器をつなげば持ち直す", aStep(1, 30, AB(percent: 18, onBattery: false)) == .acquire && aw.held)
+aw = AwakePure.State()
+check("電池: 始めから 10% 未満の電池駆動なら持たない", aStep(1, 0, AB(percent: 9, onBattery: true)) == .none && !aw.held)
+check("電池: 電源につないでいれば 5% でも持つ", aStep(1, 5, AB(percent: 5, onBattery: false)) == .acquire)
+aw = AwakePure.State()
+check("電池: 電池の無い Mac（nil）でも持つ", aStep(1, 0, nil) == .acquire)
+
+// ===== 案 9 見張り中も空き容量を見る =====
+var fs = FreeSpaceGuard()
+check("空き: 取れなければ何もしない", !fs.feed(free: nil))
+check("空き: 5 GB 以上なら言わない", !fs.feed(free: 6_000_000_000) && !fs.feed(free: 5_000_000_000))
+check("空き: 5 GB を切ったら 1 回だけ言う", fs.feed(free: 4_999_999_999) && !fs.feed(free: 4_000_000_000) && !fs.feed(free: 1_000))
+check("空き: 戻って、また切っても言わない（1 回だけ）", !fs.feed(free: 9_000_000_000) && !fs.feed(free: 3_000_000_000))
+var fs2 = FreeSpaceGuard(startFree: 4_000_000_000)
+check("空き: 開始時にすでに 5 GB 未満なら、開始時の注意だけ（続けて言わない）", !fs2.feed(free: 3_900_000_000))
+var fs3 = FreeSpaceGuard(startFree: 8_000_000_000)
+check("空き: 開始時 5〜10 GB なら、あとで切ったときに言う", fs3.feed(free: 4_000_000_000))
+var fs4 = FreeSpaceGuard(startFree: nil)
+check("空き: 開始時に取れなくても、あとで切れば言う", fs4.feed(free: 1_000_000_000))
+check("空き: しきい値は 5 GB", FreeSpaceGuard.threshold == 5_000_000_000)
+
+// ===== 設定キーの既定値（Studio の正本と一致） =====
+func bool(_ k: String) -> Bool? { StudioPrefs.defaultValues[k] as? Bool }
+check("既定: quietCall は true", bool("quietCall") == true)
+check("既定: awakeWhileWatching は true", bool("awakeWhileWatching") == true)
+
 print("ok=\(ok) ng=\(ng)"); exit(ng == 0 ? 0 : 1)

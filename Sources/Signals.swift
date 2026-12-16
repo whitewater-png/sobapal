@@ -208,9 +208,11 @@ final class SignalCenter {
         get { (app?.defaults.object(forKey: "signals") as? Bool) ?? true }
         set {
             app?.defaults.set(newValue, forKey: "signals")
-            if !newValue { sessions.removeAll() }
+            if !newValue { sessions.removeAll(); app?.awake.reevaluate() }
         }
     }
+    /// 自分で頼んだ見張り（--run・--watch-pid・--watch-file・ファイルを落とした見張り）で作業中のものの数（案 8）
+    var requestedWatchCount: Int { sessions.reduce(0) { $0 + ($1.value.state == "work" && AwakePure.isRequested(session: $1.key) ? 1 : 0) } }
     var hasWork: Bool { enabled && sessions.values.contains { $0.state == "work" } }
     var hasWaiting: Bool { enabled && sessions.values.contains { $0.state == "waiting" } }
 
@@ -267,6 +269,7 @@ final class SignalCenter {
             if !text.isEmpty { app.speak(text) }
         }
         app.updateRest()
+        app.awake.reevaluate()
     }
 
     private func sweep() {
@@ -274,7 +277,7 @@ final class SignalCenter {
         let before = sessions.count
         sessions = sessions.filter { $0.value.seen > limit }
         lastDone = lastDone.filter { $0.value > limit }
-        if sessions.count != before { app?.updateRest() }
+        if sessions.count != before { app?.updateRest(); app?.awake.reevaluate() }
     }
 
     func statusText() -> String? {

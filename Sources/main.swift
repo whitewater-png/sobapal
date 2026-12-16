@@ -447,6 +447,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // LANE-PROPS: perf
     //
     // LANE-PROPS: guard
+    lazy var awake = AwakeBox(app: self)           // Awake.swift    見張り中は Mac を眠らせない
     //
     // LANE-PROPS: assist
     //

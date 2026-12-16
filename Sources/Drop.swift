@@ -100,6 +100,7 @@ final class DropBox {
         var timer: Timer?
         var ticks = 0
         var busy = false
+        var space = FreeSpaceGuard()          // 保存先の空きが 5 GB を切ったら 1 回だけ知らせる（案 9）
         let name: String, session: String
         init(name: String, session: String) { self.name = name; self.session = session }
     }
@@ -268,6 +269,7 @@ final class DropBox {
         if let free = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, free < 10_000_000_000 {
             app.speak("この保存先の空き容量は10 GB未満です。")
         }
+        w.space = FreeSpaceGuard(startFree: DiskGuard.free(url))
         let id = ObjectIdentifier(w)
         watches[id] = w
         app.signals.inject("work", session: w.session)
@@ -276,10 +278,12 @@ final class DropBox {
             w.busy = true
             DispatchQueue.global(qos: .utility).async { [weak self, weak w] in
                 let size = self?.sizeOf(url)
+                let free = DiskGuard.free(url)
                 DispatchQueue.main.async { [weak self, weak w] in
                     guard let self = self, let w = w, self.watches[id] != nil else { return }
                     w.busy = false
                     w.ticks += 1
+                    if w.space.feed(free: free) { self.app?.speak(self.app?.line("disk_low5", "保存先の空きが 5 GB を切りました。") ?? "") }
                     switch w.judge.feed(size) {
                     case .waiting:
                         if w.ticks % 150 == 0 { self.app?.signals.inject("work", session: w.session) }   // 5 分おき

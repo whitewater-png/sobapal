@@ -20,7 +20,7 @@ enum StudioPrefs {
         // LANE-SPECS: perf
         //
         // LANE-SPECS: guard
-        ("quietCall", .bool(true)),
+        ("quietCall", .bool(true)), ("awakeWhileWatching", .bool(true)),
         //
         // LANE-SPECS: assist
         //

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/wkg
 { echo "import Foundation; import CoreGraphics"
-  for f in Quiet Call AutoWatch Awake DiskGuard Net Charger Downloads; do
+  for f in Studio Quiet Call AutoWatch Awake DiskGuard Net Charger Downloads; do
     [ -f Sources/$f.swift ] && awk '/PURE-BEGIN/{p=1;next}/PURE-END/{p=0}p' Sources/$f.swift
   done
   cat tools/test_guard.swift; } > build/wkg/main.swift

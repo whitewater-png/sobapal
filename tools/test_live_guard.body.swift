@@ -41,6 +41,57 @@
             autoWatch.apply([], now: t0 + 25)
             autoWatch.enabled = false
 
+            // ===== 案 8 見張り中は Mac を眠らせない =====
+            func assertions() -> String {
+                let pr = Process(); pr.executableURL = URL(fileURLWithPath: "/usr/bin/pmset"); pr.arguments = ["-g", "assertions"]
+                let pipe = Pipe(); pr.standardOutput = pipe
+                do { try pr.run() } catch { return "" }
+                let data = pipe.fileHandleForReading.readDataToEndOfFile(); pr.waitUntilExit()
+                return String(decoding: data, as: UTF8.self)
+            }
+            let pid = ProcessInfo.processInfo.processIdentifier
+            func mine(_ out: String) -> Bool {
+                out.split(separator: "\n").contains { $0.contains("pid \(pid)(") && $0.contains("PreventUserIdleSystemSleep") && $0.contains("named: \"\(AwakeBox.assertionName)\"") }
+            }
+            func menuHas(_ title: String) -> Bool {
+                func find(_ m: NSMenu) -> Bool { m.items.contains { $0.title == title || ($0.submenu.map(find) ?? false) } }
+                return find(makeMenu())
+            }
+            awake.batteryProvider = { nil }
+            require(!mine(assertions()), "guard8: 見張りが無いときは assertion を持たない")
+            let wid = "drop:" + UUID().uuidString
+            signals.inject("work", session: "auto:4242"); signals.inject("work", session: "cc-test-1"); signals.inject("work", session: "drop:縮小:1")
+            require(!awake.holding && !mine(assertions()), "guard8: 自動見張り・Claude Code・ドロップの動作では持たない")
+            signals.inject("work", session: wid)
+            require(awake.holding && awake.statusText != nil, "guard8: 見張りを 1 つ作ると持つ")
+            require(mine(assertions()), "guard8: pmset -g assertions に確認用アプリの pid の行（PreventUserIdleSystemSleep・deskpet: watching）が出る")
+            require(menuHas("スリープを止めています（見張り中）"), "guard8: 「作業と今日の記録」に 1 行出る")
+            signals.inject("work", session: "run-99999")
+            require(awake.acquireCount == 1, "guard8: 見張りが増えても assertion は 1 つのまま")
+            signals.inject("idle", session: wid)
+            require(awake.holding, "guard8: 見張りが残っているあいだは持ち続ける")
+            signals.inject("idle", session: "run-99999")
+            require(!awake.holding && !mine(assertions()), "guard8: 見張りを消すと放す（pmset の行も消える）")
+            require(!menuHas("スリープを止めています（見張り中）"), "guard8: 放すとメニューの行も消える")
+            defaults.set(false, forKey: "awakeWhileWatching")
+            signals.inject("work", session: "pid-4321")
+            require(!awake.holding && !mine(assertions()), "guard8: 設定 awakeWhileWatching をオフにすると持たない")
+            defaults.set(true, forKey: "awakeWhileWatching"); awake.reevaluate()
+            require(awake.holding && mine(assertions()), "guard8: オンに戻すと（見張りが残っていれば）持つ")
+            let unread0 = inbox.unread
+            awake.reevaluate(now: Date().addingTimeInterval(3 * 3600 + 5))
+            require(!awake.holding && !mine(assertions()) && inbox.unread == unread0 + 1, "guard8: 3 時間たったら放して、知らせる")
+            awake.reevaluate(now: Date().addingTimeInterval(3 * 3600 + 10))
+            require(!awake.holding, "guard8: 3 時間で放した後は、同じ見張りのあいだ持ち直さない")
+            signals.inject("idle", session: "pid-4321"); signals.inject("work", session: "pid-4322")
+            require(awake.holding, "guard8: 見張りが全部なくなったあとの新しい見張りではまた持つ")
+            awake.batteryProvider = { AwakePure.Battery(percent: 12, onBattery: true) }
+            awake.reevaluate()
+            require(!awake.holding && !mine(assertions()), "guard8: 電池駆動で 20% 未満なら放す")
+            signals.inject("idle", session: "pid-4322")
+            awake.batteryProvider = { nil }
+            require(!awake.holding && !mine(assertions()), "guard8: 後始末（assertion は残っていない）")
+
             // 設定画面（「お知らせ」のカード）を画像にする
             let model = studio.model
             let host = NSHostingView(rootView: StudioView(m: model))
