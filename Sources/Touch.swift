@@ -7,6 +7,7 @@ extension App {
     /// 起動時の配線（確認用アプリでも startDesktop から呼ばれる）。main.swift が決めた動きに、足すだけにする
     func touchStart() {
         view.onDropText = { [weak self] t in self?.away.touched(); self?.textDrop.handle(t) }     // 案 16
+        view.onDropTextTooLarge = { [weak self] in self?.away.touched(); self?.textDrop.rejectTooLarge() }
         view.onPointer = { [weak self] in self?.idle.pointerEvent() }                             // 体の上のマウスの動き（perf-1）
         view.updateTrackingAreas()                                                                // 窓に入る前でも、ここで入れておく（何度呼んでも 1 つ）
         let move = view.onMove

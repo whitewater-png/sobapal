@@ -15,6 +15,8 @@ check("16 500 字ちょうどは足せる", isKeep(TextDropLogic.judge(String(re
 check("16 501 字は切らずに長すぎる", TextDropLogic.judge(String(repeating: "あ", count: 501), existing: 0) == .tooLong)
 check("16 1 万字も長すぎる（切って足したりしない）", TextDropLogic.judge(String(repeating: "x", count: 10_000), existing: 0) == .tooLong)
 check("16 巨大な文字（200KB 超）は読まずに長すぎる", TextDropLogic.judge(String(repeating: "x", count: 300_000), existing: 0) == .tooLong)
+check("16 データの大きさ：200,000 バイトちょうどまでは読む・1 バイトでも超えれば読まずに断る", !TextDropLogic.dataTooLarge(bytes: 0) && !TextDropLogic.dataTooLarge(bytes: TextDropLogic.maxBytes) && TextDropLogic.dataTooLarge(bytes: TextDropLogic.maxBytes + 1))
+check("16 データの大きさの上限は judge（文字列の utf8 の大きさ）と同じ線", TextDropLogic.judge(String(repeating: "x", count: TextDropLogic.maxBytes + 1), existing: 0) == .tooLong && TextDropLogic.dataTooLarge(bytes: String(repeating: "x", count: TextDropLogic.maxBytes + 1).utf8.count))
 check("16 6 個のときは足せる", isKeep(TextDropLogic.judge("a", existing: 6)) == "a")
 check("16 7 個いっぱいなら断る", TextDropLogic.judge("a", existing: 7) == .full)
 check("16 いっぱいで長すぎるときは長すぎる（文のほうを先に言う）", TextDropLogic.judge(String(repeating: "あ", count: 501), existing: 7) == .tooLong)

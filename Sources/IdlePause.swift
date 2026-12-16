@@ -161,9 +161,13 @@ final class IdleGovernor {
     private func startMonitors() {
         guard monitors.isEmpty else { return }
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
-        if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in self?.pointerEvent() }) { monitors.append(g) }
-        if let l = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] e in self?.pointerEvent(); return e }) { monitors.append(l) }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: globalHandler) { monitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: mask, handler: localHandler) { monitors.append(l) }
     }
+    /// 監視のハンドラ（登録する本体）。名前をつけて、確認用に外から呼べるようにしてある。
+    /// global は他アプリ宛てのイベント（試験では作れないので、ハンドラをそのまま呼ぶ）、local は自分の窓宛て（NSApp.sendEvent で届く）
+    private(set) lazy var globalHandler: (NSEvent) -> Void = { [weak self] _ in self?.pointerEvent() }
+    private(set) lazy var localHandler: (NSEvent) -> NSEvent? = { [weak self] e in self?.pointerEvent(); return e }
     private func stopMonitors() {
         for m in monitors { NSEvent.removeMonitor(m) }
         monitors = []

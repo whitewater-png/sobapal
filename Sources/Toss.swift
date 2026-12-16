@@ -122,6 +122,7 @@ final class TossBox {
     // MARK: ドラッグ中
     func begin() {
         samples = []; angle = 0; lastFrame = nil; tossing = false
+        app?.cancelAnimation("toss-settle")                  // 放して戻している最中にまたつかんだら、戻す動きを止める（傾きを 2 か所が書いて震えないように）
         guard let app, enabled, !app.mo.reduced, !app.mo.eco else { return }       // 揺れは「じっとしている」・省エネのときは出さない
         app.onEachFrame(Self.hookKey) { [weak self] t in self?.frame(t) }
     }
