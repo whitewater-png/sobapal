@@ -1,5 +1,8 @@
             setvbuf(stdout, nil, _IOLBF, 0)                                   // 1 行ずつ出す（途中で落ちても、どこまで進んだか残る）
             let started = Date()
+            // 窓がほかの窓に隠れていると、確認用アプリは App Nap で眠って、タイマーが大きく遅れる（0.03 秒のタイマーが 0.35 秒に 3 回など）。確認のあいだだけ眠らせない
+            let napGuard = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "deskpet fx live check")
+            Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in _ = napGuard }              // napGuard を確認が終わるまで持ち続ける
             let tag = ProcessInfo.processInfo.environment["FX_TAG"] ?? ""     // 16 コマの絵のときの画像名の後ろ
             require(panel.isVisible && scene.sheet.cols >= 8, "loaded（\(scene.sheet.cols) 列 × \(scene.sheet.rows) 行）")
             idleTimer?.invalidate(); chatTimer?.invalidate(); stopStroll()      // 勝手に歩き出したり話したりしない（確認を乱さない）
@@ -8,6 +11,11 @@
 
             // ---- 画像と画素の道具 ----
             func snap() -> CGImage? { view.texture(from: scene)?.cgImage() }
+            /// 画素の数で見る確認の基準は、画面の倍率 2 倍のとき。1 倍の画面（外付けのモニターなど）では面積が 1/4 になるので、その分だけ基準を下げる
+            let areaK: Double = { guard let s = snap() else { return 1 }; let k = Double(s.width) / Double(petSize.width) / 2; return min(1, k * k) }()
+            /// 窓がほかの窓に隠れていないか。隠れていると SpriteKit の描画が来ず（予備のタイマーで約 4 回/秒）、描画に頼る確認は進まない。そのときは「飛ばした」と出す
+            func windowVisible() -> Bool { panel.occlusionState.contains(.visible) }
+            func px(_ n: Int) -> Int { max(1, Int((Double(n) * areaK).rounded())) }
             func pixels(_ img: CGImage) -> [UInt8] {
                 var a = [UInt8](repeating: 0, count: img.width * img.height * 4)
                 a.withUnsafeMutableBytes { b in

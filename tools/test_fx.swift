@@ -153,6 +153,10 @@ check("27 底の高さ + 縁の上端 = 頭のてっぺん − 下げ幅（頭�
       abs(SeasonLogic.hatBase(headY: 121, hatH: 30, height: 150, margin: 1, sink: SeasonLogic.hatSink, maxLower: 8) + SeasonLogic.hatBrimTop * SeasonLogic.hatScale - (121 - SeasonLogic.hatBrimDrop)) < 1e-9)
 check("27 窓の上に収まらないコマでも、縁は髪のてっぺんより上に出ない（下げるだけ）",
       SeasonLogic.hatBase(headY: 147, hatH: 30, height: 150, margin: 1, sink: SeasonLogic.hatSink, maxLower: 8) + SeasonLogic.hatBrimTop * SeasonLogic.hatScale <= 147 - SeasonLogic.hatBrimDrop + 1e-9)
+// しめ飾りは、窓の上に収まらないコマ（頭が窓のてっぺんに近い＝跳ぶ）では紙垂を出さない（下げて収めると、紙垂が前髪にかかるため）
+check("27 収まるコマ：頭のてっぺん 121・窓の高さ 150・輪の中心を 7 下げ・上まで 25 → 121 − 7 + 25 = 139 ≤ 149 で収まる", SeasonLogic.fitsAbove(headY: 121, hatH: 25, height: 150, margin: 1, sink: 7))
+check("27 収まらないコマ（跳ぶ）：頭のてっぺん 140 → 140 − 7 + 25 = 158 > 149 で収まらない", !SeasonLogic.fitsAbove(headY: 140, hatH: 25, height: 150, margin: 1, sink: 7))
+check("27 ちょうど収まる境目（149）は収まる・0.5 上は収まらない", SeasonLogic.fitsAbove(headY: 131, hatH: 25, height: 150, margin: 1, sink: 7) && !SeasonLogic.fitsAbove(headY: 131.5, hatH: 25, height: 150, margin: 1, sink: 7))
 // 動かない小物（帽子・しめ飾り）は、じっとしている・省エネでも出す。動く桜の花びら（mayShow）は出さない
 check("27 動かない小物：ふつう・じっとしている・省エネでも出す（mayShowStatic は reduced・eco を見ない）", FxPure.mayShowStatic(enabled: true, concealed: false))
 check("27 動かない小物：設定オフ・隠れている間は出さない", !FxPure.mayShowStatic(enabled: false, concealed: false) && !FxPure.mayShowStatic(enabled: true, concealed: true))

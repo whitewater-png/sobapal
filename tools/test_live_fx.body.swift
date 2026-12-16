@@ -12,7 +12,7 @@
             var heartPink = 0
             step(0.42) { [self] in
                 if let s = snap() { heartShots.append(s); heartPink = max(heartPink, count(s, pink)) }
-                require(heartPink - basePink >= 25, "fx21: 画像にハートが写っている（桃色の画素 \(heartPink)、飾りなしでは \(basePink)）")
+                require(!windowVisible() || heartPink - basePink >= px(25), "fx21: 画像にハートが写っている（桃色の画素 \(heartPink)、飾りなしでは \(basePink)）")
             }
             step(0.3) { [self] in if let s = snap() { heartShots.append(s); heartPink = max(heartPink, count(s, pink)) } }
             step(1.4) { [self] in
@@ -22,8 +22,10 @@
                 save(heartShots, "hearts")
             }
             var pauses0 = 0
-            step(0.3) { [self] in
+            step(0.1) { [self] in bubble.hide() }                                  // 起動のあいさつが遅れて出ている（16 コマの絵など）ことがあるので、ここでも消しておく
+            step(0.6) { [self] in
                 print("LIVE 描き続ける理由", idle.busyNow(), "enabled", idle.enabled, "止めた回数", idle.pauseCount)
+                if bubble.isVisible { print("LIVE 出ている吹き出し：", bubble.bubble.full, "showing", bubble.showing) }
                 require(idle.enabled && !idle.busyNow().any, "fx21: 飾りが消えたあとは、描き続ける理由が何も残っていない（止まれる状態）")
                 pauses0 = idle.pauseCount
             }
@@ -72,7 +74,7 @@
             var confColor = 0
             step(0.35) { [self] in
                 if let s = snap() { confShots.append(s); confColor = max(confColor, count(s, colorful)) }
-                require(confColor >= 40, "fx26: 画像に紙吹雪が写っている（色のついた画素 \(confColor)）")
+                require(!windowVisible() || confColor >= px(40), "fx26: 画像に紙吹雪が写っている（色のついた画素 \(confColor)）")
             }
             step(0.4) { [self] in if let s = snap() { confShots.append(s) } }
             step(1.2) { [self] in
@@ -142,7 +144,7 @@
                     markShots.append(s)
                     let orange = count(s) { r, g, b in r > 220 && g > 80 && g < 130 && b < 100 }
                     let blue = count(s) { r, g, b in b > 230 && g > 160 && r < 140 }
-                    require(orange >= 30 && blue >= 10, "fx22: 画像に「！」（橙 \(orange) 画素）と汗（水色 \(blue) 画素）が写っている")
+                    require(orange >= px(30) && blue >= px(10), "fx22: 画像に「！」（橙 \(orange) 画素）と汗（水色 \(blue) 画素）が写っている")
                 }
                 require(!hasFrameHooks, "fx22: 出し終えたマークは止まった絵（frame hook を使わない。粒 \(fx.activeCount)・音楽 \(music.swaying)・perch \(perch.inFlight)）")
                 save(markShots, "marks")
@@ -221,7 +223,7 @@
             step(0.3) { [self] in
                 if let s = snap() {
                     let n = count(s, red)
-                    require(n - hatBase >= 100, "fx27: 画像に赤い帽子が写っている（赤い画素 \(n)、帽子なしでは \(hatBase)）")
+                    require(n - hatBase >= px(100), "fx27: 画像に赤い帽子が写っている（赤い画素 \(n)、帽子なしでは \(hatBase)）")
                 }
                 // 帽子の画像：待機・右へ歩き・左へ歩き・手を振る・跳ぶ（8 コマの絵でも 16 コマの絵でも同じ位置のコマ）
                 for (r, c) in shotCells { if let s = cellShot(r, c) { seasonShots.append(s) } }
@@ -242,9 +244,9 @@
                 if let s = cellShot(0, 0) {
                     let nRed = count(s, red), nGold = count(s, gold), nGreen = count(s, green)
                     print("LIVE しめ飾りの画素：赤 \(nRed)（基準 \(hatBase)）・金 \(nGold)（基準 \(goldBase)）・緑 \(nGreen)（基準 \(greenBase)）")
-                    require(nRed - hatBase >= 50, "fx27: 画像にしめ飾りの紅白の縄・水引（赤）が写っている（\(nRed - hatBase) 画素）")
-                    require(nGold - goldBase >= 4, "fx27: 画像に金の結び目が写っている（\(nGold - goldBase) 画素）")
-                    require(nGreen - greenBase >= 12, "fx27: 画像に松（緑）が写っている（\(nGreen - greenBase) 画素）")
+                    require(nRed - hatBase >= px(50), "fx27: 画像にしめ飾りの紅白の縄・水引（赤）が写っている（\(nRed - hatBase) 画素）")
+                    require(nGold - goldBase >= px(4), "fx27: 画像に金の結び目が写っている（\(nGold - goldBase) 画素）")
+                    require(nGreen - greenBase >= px(12), "fx27: 画像に松（緑）が写っている（\(nGreen - greenBase) 画素）")
                 }
                 // 全コマで、しめ飾りが髪の右上・大きさは頭の 1/4 ほど（幅 約 24・高さ 約 32）・窓の中
                 var bad: [String] = [], clipped: [String] = []
@@ -254,6 +256,8 @@
                     let head = scene.headPoint(row: r, col: c), f = n.calculateAccumulatedFrame()
                     let fits = head.y - 7 * k + SeasonBox.shimenawaTop * k <= H - 1          // 頭が窓のてっぺんに近いコマ（跳ぶ）は、松の先が少し切れるのを許す（下げるのは 3pt までなので、収まらない分）
                     if !fits { clipped.append("\(r),\(c)") }
+                    var shides: [SKNode] = []; n.enumerateChildNodes(withName: "shide") { c, _ in shides.append(c) }
+                    if shides.count != 2 || shides.contains(where: { $0.isHidden == fits }) { bad.append("紙垂 \(r),\(c)：\(shides.count) 枚・隠れている \(shides.map { $0.isHidden })・収まる \(fits)") }      // 収まらないコマだけ紙垂を隠す（前髪にかからない）
                     if f.minX < -W / 2 || f.maxX > W / 2 || f.maxY > (fits ? H : H + 10 * k) || f.minY < 0 { bad.append("窓の外 \(r),\(c) frame \(f)") }
                     if f.width < 16 * k || f.width > 34 * k || f.height < 24 * k || f.height > 47 * k { bad.append("大きさ \(r),\(c) \(f.size)") }
                     if abs(f.midX - head.x) > 26 * k || f.midY < head.y - 22 * k || f.midY > head.y + 2 * k { bad.append("頭から離れている \(r),\(c) mid \(f.midX),\(f.midY) head \(head)") }

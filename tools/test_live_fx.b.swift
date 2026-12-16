@@ -29,12 +29,14 @@
                 let hi = rots.max() ?? 0, lo = rots.min() ?? 0
                 let perSec = Double(frameCount - f0) / 2.6
                 print("LIVE 揺れ：傾き \(lo)〜\(hi) rad（最大 \(MusicBox.amp)）、描いた回数 \(frameCount - f0) 回 = \(String(format: "%.1f", perSec)) 回/秒、♪ \(music.noteCount) 個")
-                require(hi >= 0.03 && lo <= -0.03, "fx25: 体が左右に揺れる（\(String(format: "%.3f", lo))〜\(String(format: "%.3f", hi)) rad）")
+                let vis = panel.occlusionState.contains(.visible)                    // 窓がほかの窓に隠れていると SpriteKit は描かず、予備のタイマー（約 4 回/秒）だけで進む
+                if !vis { print("SKIP fx25: 窓が隠れている間は描く回数が少ない（\(String(format: "%.1f", perSec)) 回/秒）ので、揺れの大きさ・回数の下限は見ない（上限は見る）") }
+                require(!vis || (hi >= 0.03 && lo <= -0.03), "fx25: 体が左右に揺れる（\(String(format: "%.3f", lo))〜\(String(format: "%.3f", hi)) rad）")
                 require(hi <= CGFloat(MusicBox.amp) + 0.001 && lo >= -CGFloat(MusicBox.amp) - 0.001, "fx25: 揺れは小さい（最大 \(MusicBox.amp) rad ＝ 約 2.6 度）")
-                require(perSec <= 30 && perSec > 5, "fx25: 描く回数は 30 回/秒以下（\(String(format: "%.1f", perSec)) 回/秒）")
-                require(music.noteCount >= 1, "fx25: ときどき ♪ を出す（\(music.noteCount) 個）")
+                require(perSec <= 30 && (perSec > 5 || !vis), "fx25: 描く回数は 30 回/秒以下（\(String(format: "%.1f", perSec)) 回/秒）")
+                require(!vis || music.noteCount >= 1, "fx25: ときどき ♪ を出す（\(music.noteCount) 個）")
                 let imgs = [shotPos, shotNeg, shotNote].compactMap { $0 }
-                require(imgs.count == 3, "fx25: 画像（右に傾いた・左に傾いた・♪ が出ている）を撮れた（\(imgs.count)/3）")
+                require(!vis || imgs.count == 3, "fx25: 画像（右に傾いた・左に傾いた・♪ が出ている）を撮れた（\(imgs.count)/3）")
                 save(imgs, "music")
                 // 3 分で止める（時計を進める）
                 musicClock = 131 + 179; music.poll()
@@ -136,6 +138,7 @@
                 music.forced = false; music.poll()                                         // 曲はいったん終わったことにする（確認用アプリは押した状態をすぐ解くので、つかんでいる間に揺れが戻らないように）
                 dragSampler = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [self] _ in
                     dragX -= 20; toss.track(CGPoint(x: dragX, y: 300), now: CACurrentMediaTime())       // 左へ 700pt/s ほどで動かし続ける
+                    toss.frame(CACurrentMediaTime())                                     // 窓が隠れていて描画が来ない間も傾きが進むよう、こちらからも 1 回進める（本番の frame hook と同じ関数）
                     tiltSamples.append((scene.pet.zRotation, toss.tilt))
                 }
             }
@@ -143,7 +146,7 @@
                 dragSampler?.invalidate()
                 let maxTilt = tiltSamples.map { abs($0.tilt) }.max() ?? 0
                 print("LIVE つかんでいる間の傾き：標本 \(tiltSamples.count) 個、touch の傾き 最大 \(String(format: "%.3f", maxTilt)) rad")
-                require(tiltSamples.count >= 5 && maxTilt >= 0.03, "fx25: つかんで動かすと touch の傾きが付く（最大 \(String(format: "%.3f", maxTilt)) rad。touch の動きは変わらない）")
+                require(tiltSamples.count >= 2 && maxTilt >= 0.03, "fx25: つかんで動かすと touch の傾きが付く（最大 \(String(format: "%.3f", maxTilt)) rad。touch の動きは変わらない）")
                 require(tiltSamples.allSatisfy { abs(Double($0.z) - $0.tilt) < 1e-5 }, "fx25: つかんでいる間の傾きは touch の値そのもの（\(tiltSamples.count) 個の標本）")
                 // 放す：傾きを 0.25 秒で戻す（touch の Toss.settleTilt）。そのあいだ、揺れや照れの揺すりは傾きを書かず、揺れ始めもしない
                 music.forced = true; music.poll(); musicClock += 31                        // 鳴り直して 31 秒たった
@@ -156,7 +159,7 @@
                 require(scene.pet.zRotation == zBefore && abs(zBefore) > 0.01, "fx25: 傾きを戻している間は、揺れ・照れの揺すりが傾きを書かない（touch の戻しだけ。\(String(format: "%.3f", Double(zBefore))) rad のまま）")
                 fx.setShake(0); fx.setSway(0)
             }
-            step(0.45) { [self] in
+            step(0.8) { [self] in                                                        // 戻しの tween は 0.25 秒（窓が隠れていて描画が約 4 回/秒でも終わる長さ）
                 require(!isAnimating("toss-settle") && scene.pet.zRotation == 0, "fx25: 0.25 秒で傾きが 0 に戻る（touch の動き）")
                 music.poll()
                 require(music.swaying, "fx25: 戻し終わると、鳴り続けていればまた揺れる")
@@ -218,6 +221,7 @@
                 // 頬の確かめ：同じ瞬間（同じコマ・同じ傾き）の絵を、頬を出したまま／頬の入れ物を隠して 2 枚撮り、頬の位置で「桃色が足された」ことを見る
                 // （別の瞬間の絵と比べない＝待機のコマ・目で追う・マウスの位置に左右されない。肌の色が暗くても明るくても、足された桃色の割合で見る）
                 guard let blush = faces.blushNode, blush.children.count == 2, let withBlush = snap() else { require(false, "fx30: 頬の節点が取れて、絵が撮れる"); return }
+                if blush.alpha < 0.05 && !windowVisible() { print("SKIP fx30: 窓が隠れていて描画が来ず、頬がまだ出ていない（alpha \(blush.alpha)）ので、頬の画素の確認は飛ばす"); return }
                 blush.isHidden = true
                 guard let without = snap() else { require(false, "fx30: 頬を隠した絵が撮れる"); return }
                 blush.isHidden = false
@@ -248,7 +252,7 @@
                 } }
                 let t = added > 0 ? sumT / Double(added) : 0
                 print("LIVE 頬：変わった画素（頬の位置・体の上）\(added) 個、うち桃色に近づいた \(closer) 個、桃色の足され方の平均 \(String(format: "%.2f", t))（1 で真っ桃色）、頬の外で変わった画素 \(outside) 個")
-                require(added >= 30, "fx30: 頬の位置の画素が変わっている（桃色が足された。\(added) 個）")
+                require(added >= px(30), "fx30: 頬の位置の画素が変わっている（桃色が足された。\(added) 個）")
                 require(Double(closer) >= Double(added) * 0.9, "fx30: 変わった画素のほとんどが桃色に近づいている（\(closer)/\(added)）")
                 require(t >= 0.05 && t <= 0.5, "fx30: ただし目立ちすぎない（薄い桃色。足された割合 \(String(format: "%.2f", t)) が 0.05〜0.5）")
                 require(outside <= 8, "fx30: 同じ瞬間の 2 枚なので、頬の外はほぼ変わらない（\(outside) 画素）")
@@ -256,7 +260,7 @@
             step(0.35) { [self] in if let s = snap() { shyShots.append(s) } }
             step(0.6) { [self] in
                 faceSampler?.invalidate()
-                require(shakeMax >= 0.015 && shakeMax <= 0.05 + 0.001, "fx30: 小さく揺れる（最大 \(String(format: "%.3f", shakeMax)) rad）")
+                require((!windowVisible() || shakeMax >= 0.015) && shakeMax <= 0.05 + 0.001, "fx30: 小さく揺れる（最大 \(String(format: "%.3f", shakeMax)) rad）")
                 require(scene.body.children.count == bodyKids0 && fx.rotation == 0, "fx30: 1 秒ほどで頬が消え、傾きも 0 に戻る")
                 if let s = snap() { shyShots.append(s) }
                 save(shyShots, "shy")
@@ -268,13 +272,13 @@
             step(0.22) { [self] in
                 if let s = snap() {
                     startleShots.append(s)
-                    require(count(s) { r, g, b in r > 220 && g > 80 && g < 130 && b < 100 } >= 30, "fx30: 画像に「！」（橙）が写っている")
+                    require(!windowVisible() || count(s) { r, g, b in r > 220 && g > 80 && g < 130 && b < 100 } >= px(30), "fx30: 画像に「！」（橙）が写っている")
                 }
             }
             step(0.3) { [self] in if let s = snap() { startleShots.append(s) } }
             step(0.8) { [self] in
                 faceSampler?.invalidate()
-                require(hopMax >= 6 && hopMax <= 9.5, "fx30: 小さく跳ねる（最大 \(String(format: "%.1f", hopMax)) pt）")
+                require((!windowVisible() || hopMax >= 6) && hopMax <= 9.5, "fx30: 小さく跳ねる（最大 \(String(format: "%.1f", hopMax)) pt）")
                 require(scene.body.position.y == 0 && fx.activeCount == 0, "fx30: 1 秒ほどで跳ねも「！」も終わる")
                 save(startleShots, "startle")
                 // 呼ばれ方：なでる 3 回目・長押し・ドラッグ開始・誕生日

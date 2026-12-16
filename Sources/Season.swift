@@ -78,6 +78,11 @@ enum SeasonLogic {
     /// 図形の原点（つばの下端）を、頭のてっぺんから下げる量
     static let hatSink = hatBrimDrop + hatBrimTop * hatScale
 
+    /// 頭のてっぺんから sink 下げて付けた小物（高さ hatH）が、窓の上（height − margin）に収まるか。収まらないコマでは下げて収める（下げ幅には限りがある）
+    static func fitsAbove(headY: Double, hatH: Double, height: Double, margin: Double, sink: Double) -> Bool {
+        headY - sink + hatH <= height - margin
+    }
+
     /// 帽子の底（つばの下端）の高さ。頭のてっぺんから sink だけ下げてかぶせ、帽子の上が窓の上（height − margin）を超えるなら下げる。
     /// ただし下げるのは maxLower まで（頭が窓のてっぺんに近い絵＝跳んでいるコマでは、帽子が顔にかぶさるより、上が少し切れるほうを選ぶ）。0 未満にはしない
     static func hatBase(headY: Double, hatH: Double, height: Double, margin: Double, sink: Double, maxLower: Double) -> Double {
@@ -153,6 +158,9 @@ final class SeasonBox: NSObject {
             let y = SeasonLogic.hatBase(headY: Double(head.y), hatH: Double(Self.shimenawaTop * k), height: Double(scene.petSize.height), margin: 1,
                                         sink: Double(-Self.shimenawaCenter.y * k), maxLower: Double(3 * k))
             n.position = CGPoint(x: head.x + Self.shimenawaCenter.x * k, y: CGFloat(y)); n.zRotation = -0.1
+            // 収まらないコマ（跳ぶ）は輪を下げて収めるので、垂れる紙垂が前髪にかかる → そのコマでは紙垂を出さない（輪・水引・松だけ）
+            let fits = SeasonLogic.fitsAbove(headY: Double(head.y), hatH: Double(Self.shimenawaTop * k), height: Double(scene.petSize.height), margin: 1, sink: Double(-Self.shimenawaCenter.y * k))
+            n.enumerateChildNodes(withName: "shide") { c, _ in c.isHidden = !fits }
         case .none: break
         }
     }
@@ -261,7 +269,7 @@ final class SeasonBox: NSObject {
             for p in pts.dropFirst() { s.addLine(to: CGPoint(x: p.0, y: p.1)) }
             s.closeSubpath()
             let n = SKShapeNode(path: s); n.fillColor = white; n.strokeColor = paperEdge; n.lineWidth = 1.0
-            n.position = CGPoint(x: x, y: -5.4 - drop); n.zPosition = -0.5
+            n.position = CGPoint(x: x, y: -5.4 - drop); n.zPosition = -0.5; n.name = "shide"
             root.addChild(n)
         }
         // 紅白の縄の輪
