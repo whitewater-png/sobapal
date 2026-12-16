@@ -9,6 +9,9 @@ enum TextDropLogic {
     /// これより大きい文字は読み込んで整える前に「長すぎる」とする（巨大な文字を落とされても固まらない）
     static let maxBytes = 200_000
 
+    /// 落とされた文字のデータの大きさ（バイト）が上限を超えているか。超えていれば、String にせずに断る
+    static func dataTooLarge(bytes: Int) -> Bool { bytes > maxBytes }
+
     enum Outcome: Equatable {
         case keep(String)       // 足してよい（整えた文）
         case empty              // 空・空白だけ・制御文字だけ
@@ -56,5 +59,11 @@ final class TextDropBox {
         if case .keep = outcome, first { app.defaults.set(true, forKey: Self.noticedKey) }
         app.speak(text)
         return outcome
+    }
+
+    /// 大きすぎて読まずに断った（PetView が大きさを先に見た）。返事は「長すぎる」と同じ
+    func rejectTooLarge() {
+        guard let app else { return }
+        app.speak(TextDropLogic.pieces(for: .tooLong, first: false).map { app.line($0.key, $0.fallback) }.joined())
     }
 }

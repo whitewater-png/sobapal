@@ -44,6 +44,7 @@
                 guard let b, let c else { return nil }
                 return (b, c)
             }
+            idleTimer?.invalidate(); chatTimer?.invalidate()        // ひとりでに歩き出したり話したりして、位置が動かないように（4 秒おきの散歩の抽選で、位置を決めた確認が時々外れていた。perf の確認用アプリと同じ）
             let support = DeskpetPaths.support
             require(support.path.contains("deskpet-check"), "support dir is the temp dir")
             guard let scr = petScreen else { print("FAIL no screen"); exit(1) }
@@ -51,7 +52,9 @@
             let model = studio.model
             model.set("petEco", false)                              // 省エネ（電池・低電力）で傾きが止まらないように、試験のあいだだけ
             require(!mo.reduced, "前提：動きを減らす設定ではない")
-            require(StudioPrefs.defaultValues["petToss"] as? Bool == true && StudioPrefs.defaultValues["petPeek"] as? Bool == true && StudioPrefs.defaultValues["hoverInfo"] as? Bool == true, "既定値：投げる・ひょっこり・ホバーはオン")
+            require(StudioPrefs.defaultValues["petToss"] as? Bool == true && StudioPrefs.defaultValues["petPeek"] as? Bool == false && StudioPrefs.defaultValues["hoverInfo"] as? Bool == true, "既定値：投げる・ホバーはオン、ひょっこり（petPeek）だけオフ（touch-5）")
+            require(defaults.object(forKey: "petToss") == nil && defaults.object(forKey: "petPeek") == nil && defaults.object(forKey: "hoverInfo") == nil, "前提：3 つとも設定は何も書かれていない（既定のまま動くか確かめる）")
+            require(toss.enabled && hover.enabled && !peek.enabled, "既定のままの動き：toss・hover は有効、peek は無効（コードが読む既定が、設定画面の既定と同じ）")
             movePet(to: CGPoint(x: vis.midX - pw / 2, y: vis.minY)); quiet()
 
             // ================= 案 16 文字をキャラに落としてキープ =================
@@ -97,6 +100,17 @@
             require(textDrop.handle(String(repeating: "あ", count: 501)) == .tooLong && keepList().count == before, "16 501 字は足されない（切って足したりしない）")
             require(bubble.bubble.full == "長すぎるので、キープできませんでした（500 字まで）。", "16 長すぎる文言")
             require(textDrop.handle(" \n  \n") == .empty && keepList().count == before, "16 空白だけは足されない")
+            // 巨大な文字（200KB 超）は、String にして主スレッドで受ける前に、データの大きさを見て断る（touch-8）
+            let pbBig = newPB(); pbBig.clearContents(); pbBig.setString(String(repeating: "あ", count: 100_000), forType: .string)      // UTF-8 で 300KB
+            let bigBytes = pbBig.data(forType: .string)?.count ?? 0
+            require(bigBytes > TextDropLogic.maxBytes && view.onDropTextTooLarge != nil, "16 前提：巨大な文字のデータは 200KB を超えている（\(bigBytes) バイト）・断る口が touchStart でつながっている")
+            var gotBig: [String] = []; let savedText = view.onDropText, bigBefore = keepList().count
+            view.onDropText = { gotBig.append($0) }
+            require(view.performDragOperation(FakeDrag(pbBig)), "16 巨大な文字のドロップは受け付けて、断る")
+            require(waitUntil(1.0) { bubble.bubble.full == "長すぎるので、キープできませんでした（500 字まで）。" }, "16 巨大な文字には「長すぎる」と返す")
+            wait(0.1)
+            require(gotBig.isEmpty && keepList().count == bigBefore, "16 巨大な文字は String にして文字の口へ渡さない（読まずに断った）・キープも増えない")
+            view.onDropText = savedText; pbBig.releaseGlobally()
             for i in 3...7 { _ = textDrop.handle("メモ \(i)") }
             require(keepList().count == 7, "16 7 個まで足せた")
             require(textDrop.handle("8 個目") == .full && keepList().count == 7, "16 7 個いっぱいなら足されない")
@@ -143,6 +157,16 @@
             wait(0.03); view.mouseExited(with: ev(.mouseExited)); require(idle.pointerSteps == n0 + 3, "perf-1 mouseExited → pointerStep")
             wait(0.03); let n1 = idle.pointerSteps
             idle.pointerEvent(); idle.pointerEvent(); require(idle.pointerSteps == n1 + 1, "perf-1 続けて来た動きは 60 回/秒までに間引く（入口は 1 つ）")
+            // 監視のハンドラ（startMonitors が登録しているのと同じ名前つきの関数）が pointerStep へ届く（touch-3。空のハンドラに壊すと落ちる）
+            wait(0.03); let g0 = idle.pointerSteps
+            idle.globalHandler(ev(.mouseMoved)); require(idle.pointerSteps == g0 + 1, "perf-1 global 監視のハンドラ（他アプリ宛ての mouseMoved）→ pointerStep")
+            wait(0.03); let l0 = idle.pointerSteps
+            let echoed = idle.localHandler(ev(.mouseMoved)); require(echoed != nil && idle.pointerSteps == l0 + 1, "perf-1 local 監視のハンドラ → pointerStep（イベントはそのまま返す）")
+            // 実際に NSApp.sendEvent で自分の窓宛ての mouseMoved を送る。PetView 側の道（onPointer）は外して、登録した local 監視だけで届くことを確かめる
+            let savedOnPointer = view.onPointer; view.onPointer = nil
+            wait(0.03); let s0 = idle.pointerSteps
+            NSApp.sendEvent(ev(.mouseMoved)); require(idle.pointerSteps == s0 + 1, "perf-1 NSApp.sendEvent(mouseMoved) → 登録した local 監視のハンドラ → pointerStep（PetView の道は外した）")
+            view.onPointer = savedOnPointer
             // 歩き終わり・起動時から上にある（イベントが来ない）：保険の描画のとき、マウスが近くなら近くのタイマーが起きる
             wait(0.15)
             let nearBefore = idle.nearTimerActive
@@ -151,9 +175,15 @@
             idle.pointerStep(at: pts.body)
             // 目で追う（オン）：体の近くで動くと描画を起こす（今まで通り）
             gazeOn = true; _ = settle()
-            idle.pointerStep(at: CGPoint(x: petFrame.midX + 40, y: petFrame.midY + 20))
-            require(!idle.paused && !view.isPaused, "perf-1 目で追う（オン）：マウスが近くで動くと描画が起きる")
+            let gazeP = CGPoint(x: petFrame.midX + 40, y: petFrame.midY + 20)
+            idle.pointerStep(at: gazeP)
+            require(!idle.paused && !view.isPaused && idle.busyNow().pointer, "perf-1 目で追う（オン）：マウスが近くで動くと描画が起きる（保持が始まる）")
             // 動いていないマウスでは延ばさない（近くのタイマーが 30 回/秒で呼んでも、止まるのを邪魔しない）
+            // 同じ位置で pointerStep を 6 回（0.1 秒おき・0.6 秒）呼ぶ。保持は 0.4 秒なので、延ばされなければ最後には切れている（touch-1。moved を常に true に壊すと落ちる）
+            for _ in 0..<6 { wait(0.1); idle.pointerStep(at: gazeP) }
+            require(!idle.busyNow().pointer, "perf-1 同じ位置で pointerStep を何度呼んでも、保持（0.4 秒）を延ばさない")
+            idle.pointerStep(at: CGPoint(x: gazeP.x + 7, y: gazeP.y))
+            require(idle.busyNow().pointer, "perf-1 位置が動いたときは保持が延びる（上の「延ばさない」と区別できる）")
             quiet(); _ = settle(4)
             require(idle.paused, "perf-1 マウスが動かなければ、近くのタイマーが呼んでも描画は止まる")
             require(!hasFrameHooks && !hasTweens, "perf-1 試験の後始末：毎フレームの登録・動きが残っていない")
@@ -206,9 +236,21 @@
             blocked("設定オフ", on: { defaults.set(false, forKey: "hoverInfo") }, off: { defaults.removeObject(forKey: "hoverInfo") })
             blocked("飛んでいる最中", on: { animate("flight", duration: 60) { _ in } }, off: { cancelAnimation("flight") })
             blocked("隠れているあいだ", on: { hidePet(minutes: 0) }, off: { revealPet(); movePet(to: CGPoint(x: vis.midX - pw / 2, y: vis.minY)) })
-            // 邪魔しないモード・ドラッグ中は HoverPure.Block の純粋試験（test_touch）で確かめ、ここでは配線を確かめる
-            let src = (try? String(contentsOfFile: "Sources/Hover.swift", encoding: .utf8)) ?? ""
-            require(src.contains("b.quiet = app.quiet.holding") && src.contains("b.dragging = app.view?.dragging") && src.contains("b.pressed = app.view?.pressed"), "19 邪魔しないモード・ドラッグ・押している間の配線（Hover.swift）")
+            // 邪魔しないモード：確認用の口（quiet.setReasonForTest）で本物の QuietMode に「通話中」の理由を立てる。HoverBox.block が本物の quiet.holding を読んで止めること（touch-2）
+            require(!self.quiet.holding && !hover.block(now: t0).quiet, "19 前提：邪魔しないモードは黙っていない")
+            self.quiet.setReasonForTest("通話中")
+            require(self.quiet.enabled && self.quiet.holding && hover.block(now: t0).quiet && hover.block(now: t0).any, "19 邪魔しないモードで黙っている間は、HoverBox.block が quiet を立てる")
+            self.quiet.setReasonForTest(nil)
+            blocked("邪魔しないモードで黙っているとき", on: { self.quiet.setReasonForTest("通話中") }, off: { self.quiet.setReasonForTest(nil) })
+            // 押している間：PetView.mouseDown を呼んで本物の pressed を立てる（クリックなどの動きは起こさないよう、口を外してから）。ドラッグ中（dragging）は実際のマウスの移動が要るので動作では確かめない（block は同じ形の 1 行で、Block.any に効くことは test_touch で確認）
+            let downEv = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            let upEv = NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!
+            let keepClick = view.onClick, keepDouble = view.onDoubleClick, keepPress = view.onPress
+            view.onClick = nil; view.onDoubleClick = nil; view.onPress = nil
+            blocked("体を押している間", on: { view.mouseDown(with: downEv) }, off: { view.mouseUp(with: upEv) })
+            view.mouseDown(with: downEv); require(view.pressed && hover.block(now: t0).pressed, "19 押している間は、HoverBox.block が pressed を立てる"); view.mouseUp(with: upEv)
+            view.onClick = keepClick; view.onDoubleClick = keepDouble; view.onPress = keepPress
+            require(!view.pressed && !self.quiet.holding, "19 後始末：押していない・黙っていない")
             // 次の予定（カレンダーがオンで許可済みのときだけ）
             freshHover(); hover.eventsProvider = { [MorningLogic.Event(title: "歯医者", start: Date().addingTimeInterval(3600)), MorningLogic.Event(title: "もう終わった予定", start: Date().addingTimeInterval(-600))] }
             let withNext = hover.composeText() ?? ""
@@ -229,7 +271,7 @@
             hover.mouseOverride = hp.body; hover.autoTick = true    // マウスが体の上に来た（数え始めは、この直後の最初の判定）
             hover.tick()
             require(!hover.visible, "19 本物の時計：乗った直後は出ない")
-            require(waitUntil(2.0) { hover.visible }, "19 本物の時計：マウスが動かなくても、1 秒たつと自分のタイマーで出る")
+            require(waitUntil(2.0) { hover.visible }, "19 本物の時計：マウスが動かなくても、1 秒たつと自分のタイマーで出る（\(hover.block(now: CACurrentMediaTime())) mouse=\(String(describing: hover.mouseOverride)) body=\(hp.body) frame=\(petFrame) pressed=\(view.pressed) bubble=\(bubble.isVisible)）")
             let shownAfter = Date().timeIntervalSince(tStart)
             require(shownAfter >= 0.95 && shownAfter < 1.5, "19 本物の時計：乗ってから 1 秒前後で出た（\(String(format: "%.2f", shownAfter)) 秒）")
             // 画像：小さな吹き出し
@@ -257,6 +299,15 @@
             toss.settleTilt()
             require(!hasFrameHooks, "24 放すと傾きを進める登録が外れる")
             require(waitUntil(1.0) { abs(scene.pet.zRotation) < 0.0001 && !isAnimating("toss-settle") }, "24 放すと傾きが 0 に戻る（\(scene.pet.zRotation)）")
+            // 放して戻している最中にまたつかんだら、戻す動き（toss-settle）を止める（touch-7。zRotation を 2 か所が書いて震えないように）
+            toss.begin(); tb += 1
+            for i in 0..<40 { toss.track(CGPoint(x: 100 + CGFloat(i) * 30, y: 300), now: tb + Double(i) * 0.01); toss.frame(tb + Double(i) * 0.01 + 0.005) }
+            toss.settleTilt()
+            require(isAnimating("toss-settle"), "24 前提：放すと、傾きを戻す動き（toss-settle）が始まる")
+            toss.begin()
+            require(!isAnimating("toss-settle") && hasFrameHooks, "24 戻している最中にまたつかむと、戻す動きは止まる（傾きの登録だけが残る）")
+            toss.settleTilt()
+            require(waitUntil(1.0) { abs(scene.pet.zRotation) < 0.0001 && !isAnimating("toss-settle") && !hasFrameHooks }, "24 つかみ直して放すと、傾きは 0 に戻って登録も外れる")
             // 省エネ・動きを減らすときは傾けない
             model.set("petEco", true); toss.begin()
             require(!hasFrameHooks || !mo.eco, "24 省エネ中は傾きの登録をしない（省エネ：\(mo.eco)）")
@@ -289,13 +340,15 @@
             // 別の画面へは飛ばさない（飛んでいる間もずっと今の画面の可視範囲の中）
             movePet(to: CGPoint(x: vis.maxX - pw - 20, y: vis.minY)); _ = waitUntil(0.05) { false }
             var worst = 0.0
-            if toss.release(velocity: (2600, 900)) {
-                let end = Date().addingTimeInterval(5)
-                while perch.inFlight && Date() < end {
-                    worst = max(worst, Double(max(petFrame.maxX - vis.maxX, vis.minX - petFrame.minX, vis.minY - petFrame.minY, petFrame.maxY - vis.maxY)))
-                    RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
-                }
+            require(toss.release(velocity: (2600, 900)) && perch.inFlight, "24 投げ出された（これが無いと、飛ばなかったときも「はみ出し 0」で通ってしまう。touch-10）")
+            var flightSamples = 0
+            let endFlight = Date().addingTimeInterval(5)
+            while perch.inFlight && Date() < endFlight {
+                worst = max(worst, Double(max(petFrame.maxX - vis.maxX, vis.minX - petFrame.minX, vis.minY - petFrame.minY, petFrame.maxY - vis.maxY)))
+                flightSamples += 1
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
             }
+            require(flightSamples > 3 && !perch.inFlight, "24 飛んでいる間を測れた（\(flightSamples) 回測って、着地した）")
             require(worst <= 0.5, "24 飛んでいる間も、今の画面の可視範囲の外へ出ない（はみ出し最大 \(String(format: "%.1f", worst)) pt）")
             // 弱いと投げない・設定オフ
             movePet(to: CGPoint(x: vis.midX - pw / 2, y: vis.minY)); let still0 = petOrigin
@@ -337,9 +390,17 @@
             let probe = CGRect(x: sfr.minX, y: vis.minY, width: pw, height: ph)
             let edgeList: [PeekPure.Edge] = [.left, .right].filter { PeekPure.isOuter($0, screen: sfr, visible: vis, others: others, pet: probe) }
             print("INFO 画面 \(NSScreen.screens.count) 枚・外側のはし：\(edgeList.map { $0.rawValue }.joined(separator: "・"))（Dock が左右にあるか、隣の画面がある側は使えない）")
-            require(peek.waiting == false && defaults.object(forKey: "petPeek") == nil, "23 前提：待っていない・設定は既定（オン）")
+            require(peek.waiting == false && defaults.object(forKey: "petPeek") == nil && !peek.enabled, "23 前提：待っていない・設定は既定のまま（オフ）")
             movePet(to: CGPoint(x: vis.midX - pw / 2, y: vis.minY))
             require(!peek.drop() && !peek.waiting, "23 画面の真ん中で放しても待たない")
+            // 既定（オフ）のままでは、はしまで運んでも待たない（touch-5。コードが読む既定を `?? true` に戻すと落ちる）
+            if let e0 = edgeList.first {
+                movePet(to: CGPoint(x: e0 == .left ? sfr.minX - 30 : sfr.maxX - pw + 30, y: vis.minY)); _ = waitUntil(0.05) { false }
+                require(!peek.drop() && !peek.waiting && !isAnimating("peek"), "23 既定（オフ）のままでは、はしまで運んで放しても待たない・動かさない")
+                clampToScreen(); quiet()
+            }
+            model.set("petPeek", true)                              // ここから先は、オンにして確かめる（確認用アプリだけの別の保存先。起動引数 -petPeek だと設定画面から切れず、オフの確認ができないので、この中でオンにする）
+            require(peek.enabled && defaults.bool(forKey: "petPeek"), "23 オンにした（以降の確認はオンで）")
             for e in edgeList {                                    // 使える側（左・右）それぞれで同じ確認をする
                 movePet(to: CGPoint(x: vis.midX - pw / 2, y: vis.minY)); quiet()
                 let hiddenX = CGFloat(PeekPure.originX(e, width: Double(pw), screen: sfr, out: false))
@@ -377,11 +438,25 @@
                 quiet()
                 // 設定オフ：待たない・内側へ戻す
                 atEdge(); require(peek.drop(), "23 （設定オフの前に）待ちに入る"); _ = waitUntil(1.0) { !isAnimating("peek") }
+                defaults.set(false, forKey: "petPeek")              // 設定画面（model.set）を通さない：ほかの反映が clampToScreen を呼ぶと、下の確認の意味が無くなる
+                require(!visBounds.contains(petFrame), "23 前提：設定を切った直後は、まだ半分外にいる")
+                require(!peek.waiting && visBounds.contains(petFrame), "23 設定オフにすると待ちをやめて、clampToScreen を呼ばなくても画面の中へ戻る（touch-6）")
                 model.set("petPeek", false)
-                require(!peek.waiting, "23 設定オフにすると待ちをやめる")
                 clampToScreen(); require(visBounds.contains(petFrame), "23 設定オフでは clampToScreen が内側へ戻す")
                 atEdge(); require(!peek.drop(), "23 設定オフでは、はしまで運んでも待たない")
                 model.set("petPeek", true); clampToScreen()
+                // 待ち位置〜顔を出す位置のあいだから外れたら（Dock を動かす・隣の画面ができるなどでも同じ道）、半分外のまま残さず画面の中へ戻る（touch-6）
+                atEdge(); require(peek.drop(), "23 （待ちが外れる確認の前に）待ちに入る"); _ = waitUntil(1.0) { !isAnimating("peek") }
+                movePet(to: CGPoint(x: e == .left ? outX + 5.5 : outX - 5.5, y: vis.minY))
+                require(!visBounds.contains(petFrame), "23 前提：待ち位置〜顔を出す位置の外へ少し動かした。体の一部はまだ画面の外")
+                require(!peek.waiting && visBounds.contains(petFrame), "23 位置が待ちの範囲から外れたら、clampToScreen を呼ばなくても画面の中へ戻る（touch-6）")
+                // はしから 10pt 内側で放しても（24pt 以内）待ちに入る。待ち位置へ動いている最中は、動き始めの位置が範囲の外でも待ちを外さない
+                movePet(to: CGPoint(x: e == .left ? sfr.minX + 10 : sfr.maxX - pw - 10, y: vis.minY)); _ = waitUntil(0.05) { false }
+                require(peek.drop() && isAnimating("peek"), "23 はしから 10pt 内側で放しても待ちに入る（動き始め）")
+                peek.tick(mouse: mouseAt(600))
+                require(peek.waiting, "23 待ち位置へ動いている最中に判定が来ても、待ちは外れない")
+                require(waitUntil(1.0) { !isAnimating("peek") } && peek.waiting && abs(petOrigin.x - hiddenX) < 1, "23 そのまま待ち位置に着く（x=\(Int(petOrigin.x)) / 待ち位置 \(Int(hiddenX))）")
+                clampToScreen(); quiet()
                 // 歩き・呼ばれたときは待ちをやめる
                 atEdge(); require(peek.drop(), "23 待ちに入る"); _ = waitUntil(1.0) { !isAnimating("peek") }
                 _ = summonPet(mouse: CGPoint(x: vis.midX, y: vis.midY)); require(!peek.waiting, "23 呼ばれる（ここへおいで）と待ちをやめて歩き出す")
@@ -417,9 +492,10 @@
             if edgeList.isEmpty { print("SKIP 23 この画面の並びでは、外側のはし（隣の画面も Dock も無い左右）が無いので、実際の画面での待ちは確かめられない（純粋部分の試験で確認）") }
 
             // ================= 設定の画像（動き・おしゃべりのページ）=================
+            for k in ["petToss", "petPeek", "hoverInfo"] { defaults.removeObject(forKey: k) }          // 既定に戻してから画像を撮り、設定画面の読み方でも確かめる（ひょっこりだけオフの見た目になる）
             model.page = .motion
             let host = NSHostingView(rootView: StudioView(m: model))
-            host.frame = NSRect(x: 0, y: 0, width: 780, height: 900)
+            host.frame = NSRect(x: 0, y: 0, width: 780, height: 1000)
             let sw = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
             sw.contentView = host
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
@@ -428,6 +504,6 @@
                 host.cacheDisplay(in: host.bounds, to: rep)
                 if let data = rep.representation(using: .png, properties: [:]), data.count > 10000 { try? data.write(to: URL(fileURLWithPath: "build/live-touch-motion.png")); print("OK image build/live-touch-motion.png", data.count) } else { print("FAIL image motion"); exit(3) }
             }
-            for k in ["petToss", "petPeek", "hoverInfo"] { require(model.bool(k), "設定 \(k) は画面から読むとオン（既定）") }
+            for (k, want) in [("petToss", true), ("petPeek", false), ("hoverInfo", true)] { require(model.bool(k) == want, "設定 \(k) は画面から読むと既定どおり（\(want ? "オン" : "オフ")）") }
             model.set("petEco", true)
             print("INFO 確認用アプリの動作時間", String(format: "%.1f", Date().timeIntervalSince(tStartAll)), "秒（取り決めは 1 回 20 秒以内）")

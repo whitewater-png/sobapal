@@ -74,6 +74,7 @@ helpers = r'''
                 require(idle.enabled && idle.monitorCount == 2, "オンに戻すと、監視は 2 つ")
                 model.set("petIdlePause", true); refreshAppearance()
                 require(idle.monitorCount == 2, "オンのまま設定を反映し直しても 2 つのまま（二重に増えない）")
+//HANDLER_CHECKS
             }
             /// 止まっているとき、起こさずに見た目を変えていた 2 か所（メニューの「目で追う」オフ・視差効果の切り替え）が起こす
             func wakeGazeCheck() {                           // 呼ぶ側が先に止めておく
@@ -89,6 +90,20 @@ helpers = r'''
                 require(!idle.paused && !view.isPaused, "止まっていても、視差効果の切り替えで起きる")
             }
 '''
+# 監視のハンドラ（startMonitors が登録しているのと同じ名前つきの関数）が、判定（pointerStep）へ届くこと。何もしないハンドラに壊すと落ちる（touch-3）。
+# 画面の描画に頼らない：global は他アプリ宛てで合成できないのでハンドラを直接呼び、local も同じハンドラを呼ぶ。pointerEvent は 0.016 秒より近いと間引くので、呼ぶ前に 0.03 秒あける
+# （待つのは Thread.sleep。入れ子の RunLoop は SpriteKit の描画を止めるので使わない）。ハンドラを名前で持たない古い版では入れない
+handler_checks = r'''
+                let hev = NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+                Thread.sleep(forTimeInterval: 0.03); let hs0 = idle.pointerSteps
+                idle.globalHandler(hev)
+                require(idle.pointerSteps == hs0 + 1, "global 監視のハンドラ → pointerStep（判定が進む）")
+                Thread.sleep(forTimeInterval: 0.03); let hs1 = idle.pointerSteps
+                let hback = idle.localHandler(hev)
+                require(hback != nil && idle.pointerSteps == hs1 + 1, "local 監視のハンドラ → pointerStep（判定が進み、イベントはそのまま返す）")
+'''
+idle_src = Path('Sources/IdlePause.swift').read_text() if Path('Sources/IdlePause.swift').exists() else ''
+helpers = helpers.replace('//HANDLER_CHECKS\n', handler_checks if 'var globalHandler' in idle_src else '')
 if 'lazy var idle' not in s: helpers = ''
 common = common + helpers
 peak = r'''
@@ -376,14 +391,15 @@ checks = r'''
             }
             // 画面がスリープしていると SpriteKit の描画は来ないので、表示の更新（20 回/秒）の代わりに scene.update を 0.05 秒おきに呼ぶ。
             // view.isPaused が true の間は呼ばない（止まった描画は呼ばれない）。数えるのは frameCount（描いた回数）
-            func pump(_ seconds: Double, until stop: () -> Bool = { false }, _ each: () -> Void = {}) {
+            // manual: true なら、画面が点いていても scene.update を自分で呼んで進める（止まったままの確認で「止まった状態」を作るため）
+            func pump(_ seconds: Double, manual: Bool = false, until stop: () -> Bool = { false }, _ each: () -> Void = {}) {
                 let start = ProcessInfo.processInfo.systemUptime, end = start + seconds
                 var nextTick = start
                 while ProcessInfo.processInfo.systemUptime < end, !stop() {
                     let now = ProcessInfo.processInfo.systemUptime
                     if now >= nextTick {
                         nextTick += 0.05; if nextTick < now { nextTick = now + 0.05 }
-                        if !live && !view.isPaused { scene.update(CACurrentMediaTime()) }
+                        if (!live || manual) && !view.isPaused { scene.update(CACurrentMediaTime()) }
                         each()
                     }
                     RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.003))
@@ -451,15 +467,19 @@ checks = r'''
                 hitTest(at: b); require(!panel.ignoresMouseEvents, "体に戻ると false")
             } else { require(false, "体の点と透明な点が見つかった") }
             // 描画が止まったまま（idle.paused == true）の判定：マウス位置を与えて pointerStep(at:) を通す（監視→pointerStep→pointerTick→hitTest の道）
-            if !live {
-                func stopped() { quiet(); pump(1.2, until: { idle.paused }) }
+            // 画面が点いている既定の実行でも必ず走らせる（touch-4）。止まった状態は擬似ループ（manual）で作る。判定は位置を与えて直接呼ぶので、実描画の数え方（live）とは関係ない
+            do {
+                var stoppedRan = 0
+                func stopped() { quiet(); pump(1.2, manual: true, until: { idle.paused }) }
                 stopped()
-                pointerChecks()
+                pointerChecks(); stoppedRan += 1
                 stopped()
-                wakeGazeCheck()
+                wakeGazeCheck(); stoppedRan += 1
                 stopped()
-                wakeReduceCheck()
-                monitorChecks()
+                wakeReduceCheck(); stoppedRan += 1
+                monitorChecks(); stoppedRan += 1
+                let kind = live ? "実描画の画面" : "擬似ループの画面"
+                require(stoppedRan == 4, "止まったままの確認（pointerChecks・wakeGazeCheck・wakeReduceCheck・monitorChecks）が、画面の点灯に関係なく全部走った（\(kind)）")
             }
             // オフに戻す：すぐ今まで通りに戻る
             model.set("petIdlePause", false)

@@ -160,6 +160,8 @@ final class QuietMode {
     }
     /// 確認用：いますぐ見直す
     func refreshNow() { refresh() }
+    /// 確認用：黙っている理由を外から与える（nil で解除）。次の見直し（refresh）で本物の判定に戻る
+    func setReasonForTest(_ r: String?) { reason = r }
 
     private func refresh() {
         let shareHide = app?.defaults.object(forKey: "petShareHide") as? Bool ?? false

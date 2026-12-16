@@ -413,6 +413,7 @@ final class PetView: SKView {
     var originNow: (() -> CGPoint)?                // いまのキャラの左下（画面座標）
     var onDrop: (([URL]) -> Void)?
     var onDropText: ((String) -> Void)?             // 文字のドロップ（案 16。ファイルが入っていないときだけ）
+    var onDropTextTooLarge: (() -> Void)?           // 文字が大きすぎて読まずに断るとき（案 16）
     var onPointer: (() -> Void)?                    // 体の上でマウスが動いた・入った・出た（止まっている間も届く。perf-1）
     var menuProvider: (() -> NSMenu)?
     private(set) var dragging = false
@@ -485,7 +486,13 @@ pressWork?.cancel()
     override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
         let u = urls(s)
         if u.isEmpty {
-            guard hasText(s), let t = s.draggingPasteboard.string(forType: .string) else { return false }
+            guard hasText(s), let d = s.draggingPasteboard.data(forType: .string) else { return false }
+            // 大きさを先に見る：巨大な文字は String にせず（主スレッドで固まらないように）、断るだけにする（案 16）
+            if TextDropLogic.dataTooLarge(bytes: d.count) {
+                DispatchQueue.main.async { [weak self] in self?.onDropTextTooLarge?() }
+                return true
+            }
+            guard let t = String(data: d, encoding: .utf8) ?? s.draggingPasteboard.string(forType: .string) else { return false }
             DispatchQueue.main.async { [weak self] in self?.onDropText?(t) }
             return true
         }

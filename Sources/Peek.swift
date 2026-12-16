@@ -74,16 +74,18 @@ final class PeekBox {
     private(set) var outCount = 0                         // 確認用：顔を出した回数
     init(app: App) { self.app = app }
 
-    var enabled: Bool { app?.defaults.object(forKey: "petPeek") as? Bool ?? true }
+    var enabled: Bool { app?.defaults.object(forKey: "petPeek") as? Bool ?? false }      // 既定オフ（StudioPrefs.specs と同じ）
 
     /// 待っている側（外れていたら待ちをやめて nil）。clampToScreen・散歩の判断はこれを通す
     func validEdge() -> PeekPure.Edge? {
         guard let e = edge else { return nil }
-        guard let app, enabled, let s = app.petScreen else { edge = nil; out = false; return nil }
+        guard let app, enabled, let s = app.petScreen else { edge = nil; out = false; app?.clampToScreen(); return nil }
         let others = NSScreen.screens.filter { $0 != s }.map { $0.frame }
-        if PeekPure.isPeekX(Double(app.petFrame.minX), edge: e, width: Double(app.petSize.width), screen: s.frame),
+        // 待ち位置へ動いている最中（はしから 24pt 以内の画面の中で放したときは、動き始めの位置が範囲の外）は、位置では外さない
+        if PeekPure.isPeekX(Double(app.petFrame.minX), edge: e, width: Double(app.petSize.width), screen: s.frame) || app.isAnimating("peek"),
            PeekPure.isOuter(e, screen: s.frame, visible: s.visibleFrame, others: others, pet: app.petFrame) { return e }
         edge = nil; out = false
+        app.clampToScreen()          // 待ちが外れた（Dock を動かした・設定を切った・隣の画面ができた）ら、半分外のまま残さず画面の中へ戻す（edge は先に nil なので再入しても 1 回）
         return nil
     }
     var waiting: Bool { validEdge() != nil }

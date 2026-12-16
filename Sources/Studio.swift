@@ -33,7 +33,7 @@ enum StudioPrefs {
         // LANE-SPECS: fx
         //
         // LANE-SPECS: touch
-        ("petToss", .bool(true)), ("petPeek", .bool(true)), ("hoverInfo", .bool(true)),   // 案 24・23・19
+        ("petToss", .bool(true)), ("petPeek", .bool(false)), ("hoverInfo", .bool(true)),   // 案 24・23・19（ひょっこりだけ既定オフ：置いていた場所が変わるため）
         //
     ]
     static let moodNames = ["いつも通り", "おっとり", "元気", "甘えん坊", "しっかり者", "無口"]
