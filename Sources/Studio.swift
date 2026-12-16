@@ -17,8 +17,8 @@ enum StudioPrefs {
         ("bubbleSeconds", .double(6, 3...20)), ("bubbleFont", .double(14, 12...22)),
         ("petName", .string("")), ("petMood", .int(0, 0...5)),
         ("workMinutes", .int(25, 1...90)), ("restMinutes", .int(5, 1...30)), ("petChime", .bool(false)),
-    ]
         // LANE-SPECS: perf
+        ("petEcoBattery", .bool(true)),
         //
         // LANE-SPECS: guard
         //
@@ -30,6 +30,7 @@ enum StudioPrefs {
         //
         // LANE-SPECS: touch
         //
+    ]
     static let moodNames = ["いつも通り", "おっとり", "元気", "甘えん坊", "しっかり者", "無口"]
     static let nameLimit = 20
     static let notification = Notification.Name("DeskpetPreferences")
@@ -478,7 +479,8 @@ struct DisplayPage: View {
             KeyToggleRow(m: m, key: "petFade", title: "マウスが近いと薄くする", detail: nil)
             KeyToggleRow(m: m, key: "petShareHide", title: "Zoom の画面共有中は隠れる", detail: "検出には数秒かかります。機密画面は共有前に手動で隠してください")
             ToggleRow(m: m, id: "overlay")
-            KeyToggleRow(m: m, key: "petEco", title: "省エネ（自動）", detail: "動かないときは描く回数を減らします", last: true)
+            KeyToggleRow(m: m, key: "petEco", title: "省エネ（自動）", detail: "低電力モードや本体が熱いときに、描く回数を減らします")
+            KeyToggleRow(m: m, key: "petEcoBattery", title: "電池のときも省エネ", detail: "電源につながっていないときも、描く回数を減らします", last: true)
         }
         if m.hidePet != nil {
             Card("ちょっと隠す", footer: "メニューバーのメニューからも戻せます。") {

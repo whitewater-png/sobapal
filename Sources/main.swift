@@ -461,8 +461,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var gazeFar = true, gazeNoticeAt = Date.distantPast
 
     var gazeOn: Bool {
-        get { defaults.object(forKey: "gaze") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "gaze") }
+        get { mo.gazeOn }                          // 値で持っている（描くたびに設定を読まない）
+        set { mo.setGaze(newValue) }
     }
     var chatty: Bool {
         get { defaults.object(forKey: "chatty") as? Bool ?? true }
@@ -561,6 +561,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let t = CACurrentMediaTime()
         let dt = min(0.1, t - (lastFrameTime ?? t)); lastFrameTime = t
         frameCount += 1
+        mo.syncIfNeeded()                          // どこかで設定が書かれていたら 1 回だけ読み直す
         for f in Array(frameHooks.values) { f(t) }
         for k in Array(tweens.keys) {
             guard var tw = tweens[k] else { continue }
@@ -812,6 +813,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// メニューを開いている間（.eventTracking）も止まらないよう .common に載せる
     func every(_ sec: TimeInterval, _ f: @escaping () -> Void) -> Timer {
         let t = Timer(timeInterval: sec, repeats: true) { _ in f() }
+        t.tolerance = max(0.02, sec * 0.1)         // Mac がほかのタイマーとまとめて起こせるように、少しのずれを許す
         RunLoop.main.add(t, forMode: .common)
         return t
     }
