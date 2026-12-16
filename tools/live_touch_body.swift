@@ -492,9 +492,10 @@
             if edgeList.isEmpty { print("SKIP 23 この画面の並びでは、外側のはし（隣の画面も Dock も無い左右）が無いので、実際の画面での待ちは確かめられない（純粋部分の試験で確認）") }
 
             // ================= 設定の画像（動き・おしゃべりのページ）=================
+            for k in ["petToss", "petPeek", "hoverInfo"] { defaults.removeObject(forKey: k) }          // 既定に戻してから画像を撮り、設定画面の読み方でも確かめる（ひょっこりだけオフの見た目になる）
             model.page = .motion
             let host = NSHostingView(rootView: StudioView(m: model))
-            host.frame = NSRect(x: 0, y: 0, width: 780, height: 900)
+            host.frame = NSRect(x: 0, y: 0, width: 780, height: 1000)
             let sw = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
             sw.contentView = host
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
@@ -503,7 +504,6 @@
                 host.cacheDisplay(in: host.bounds, to: rep)
                 if let data = rep.representation(using: .png, properties: [:]), data.count > 10000 { try? data.write(to: URL(fileURLWithPath: "build/live-touch-motion.png")); print("OK image build/live-touch-motion.png", data.count) } else { print("FAIL image motion"); exit(3) }
             }
-            for k in ["petToss", "petPeek", "hoverInfo"] { defaults.removeObject(forKey: k) }          // 既定に戻して、設定画面の読み方で確かめる
             for (k, want) in [("petToss", true), ("petPeek", false), ("hoverInfo", true)] { require(model.bool(k) == want, "設定 \(k) は画面から読むと既定どおり（\(want ? "オン" : "オフ")）") }
             model.set("petEco", true)
             print("INFO 確認用アプリの動作時間", String(format: "%.1f", Date().timeIntervalSince(tStartAll)), "秒（取り決めは 1 回 20 秒以内）")
