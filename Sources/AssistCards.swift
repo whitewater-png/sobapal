@@ -16,3 +16,16 @@ struct BreakCareCard: View {
         }
     }
 }
+
+/// 設定画面「一般」のカード：朝のひとこと用の天気（既定オフ）
+struct WeatherCard: View {
+    @ObservedObject var m: StudioModel
+    var body: some View {
+        Card("朝のひとこと", footer: "オンにすると、朝のあいさつに今日の天気を添えます。地名を天気のサービス（Open-Meteo）に送ります。送るのは地名だけで、1 日に 1 回です。\n天気: Open-Meteo.com（CC BY 4.0）") {
+            KeyToggleRow(m: m, key: "weatherOn", title: "天気を添える", detail: "地名を天気のサービスに送ります")
+            Row(title: "地名", detail: "例：東京", last: true) {
+                TextField("東京", text: m.binding("weatherPlace", m.string)).textFieldStyle(.roundedBorder).frame(width: 190)
+            }
+        }
+    }
+}

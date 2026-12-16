@@ -449,6 +449,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // LANE-PROPS: guard
     //
     // LANE-PROPS: assist
+    lazy var morning = MorningBox(app: self)   // Morning.swift 案20 朝のひとこと
     lazy var bubbleActions = BubbleActions(app: self)   // BubbleActions.swift 案15 吹き出しの下のボタン
     lazy var launcher = LauncherBox(app: self)   // Launcher.swift 案17 よく使うもの
     //
@@ -658,6 +659,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.say(Lines.partOfDay(), "idle")
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            if self?.morning.greet(.launch) == true { return }       // 案 20：その日はじめてなら朝のひとこと（二重には言わない）
             self?.say("hello_" + Lines.partOfDay())
         }
 

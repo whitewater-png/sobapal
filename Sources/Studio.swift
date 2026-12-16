@@ -22,6 +22,7 @@ enum StudioPrefs {
         // LANE-SPECS: guard
         //
         // LANE-SPECS: assist
+        ("weatherOn", .bool(false)), ("weatherPlace", .string("")),
         ("breakMinutes", .int(60, 30...120)), ("eyeBreak", .bool(false)),
         //
         // LANE-SPECS: bond
@@ -535,6 +536,7 @@ struct GeneralPage: View {
             }
         }
         // LANE-STUDIO-GeneralPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
+        WeatherCard(m: m)
     }
 }
 

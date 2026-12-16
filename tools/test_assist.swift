@@ -199,6 +199,61 @@ do {
     }
 }
 
+
+// ---- 案 20 朝のひとこと ----
+do {
+    var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+    func d(_ day: Int, _ h: Int, _ mi: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: day, hour: h, minute: mi))! }
+    check("20 日の境は朝 4 時：3:59 は前の日", MorningLogic.dayKey(d(17, 3, 59), cal: cal) == "2026-12-16")
+    check("20 日の境は朝 4 時：4:00 から新しい日", MorningLogic.dayKey(d(17, 4, 0), cal: cal) == "2026-12-17")
+    check("20 日の境：夜 23:59 は同じ日", MorningLogic.dayKey(d(16, 23, 59), cal: cal) == "2026-12-16")
+    let key = MorningLogic.dayKey(d(16, 9), cal: cal)
+    check("20 今日もう言った：同じ日は言った", MorningLogic.alreadySaid(stored: key, now: d(16, 15), cal: cal) && MorningLogic.alreadySaid(stored: key, now: d(17, 3, 59), cal: cal))
+    check("20 今日もう言った：朝 4 時を過ぎたらまた言える", !MorningLogic.alreadySaid(stored: key, now: d(17, 4, 0), cal: cal))
+    check("20 今日もう言った：未記録・空は言っていない", !MorningLogic.alreadySaid(stored: nil, now: d(16, 9), cal: cal) && !MorningLogic.alreadySaid(stored: "", now: d(16, 9), cal: cal))
+    let evs = [MorningLogic.Event(title: "夕方の会議", start: d(16, 17)), MorningLogic.Event(title: "朝会", start: d(16, 10)), MorningLogic.Event(title: "昼", start: d(16, 12, 30))]
+    check("20 予定 3 件・最初は早い順", MorningLogic.sentence(hour: 9, events: evs, weather: nil, cal: cal) == "おはようございます。今日の予定は 3 件、最初は 10:00「朝会」です。", MorningLogic.sentence(hour: 9, events: evs, weather: nil, cal: cal) ?? "nil")
+    check("20 予定 0 件", MorningLogic.sentence(hour: 9, events: [], weather: nil, cal: cal) == "おはようございます。今日は予定がありません。")
+    check("20 カレンダーが使えない（nil）で天気もなければ置き換えない", MorningLogic.sentence(hour: 9, events: nil, weather: nil, cal: cal) == nil)
+    check("20 カレンダーが使えなくても天気だけなら言う", MorningLogic.sentence(hour: 9, events: nil, weather: "晴れ・最高 12°", cal: cal) == "おはようございます。今日の天気は、晴れ・最高 12°です。")
+    check("20 予定と天気", MorningLogic.sentence(hour: 9, events: Array(evs.prefix(1)), weather: "晴れ・最高 12°", cal: cal) == "おはようございます。今日の予定は 1 件、最初は 17:00「夕方の会議」です。今日の天気は、晴れ・最高 12°です。")
+    check("20 天気が空文字なら足さない", MorningLogic.sentence(hour: 9, events: [], weather: "", cal: cal) == "おはようございます。今日は予定がありません。")
+    check("20 タイトルは 20 文字まで・制御文字を除く", MorningLogic.sentence(hour: 9, events: [MorningLogic.Event(title: String(repeating: "あ", count: 30) + "\n", start: d(16, 9, 5))], weather: nil, cal: cal)!.contains("9:05「" + String(repeating: "あ", count: 20) + "」"))
+    check("20 タイトルが空なら「予定」", MorningLogic.sentence(hour: 9, events: [MorningLogic.Event(title: " ", start: d(16, 9))], weather: nil, cal: cal)!.contains("9:00「予定」"))
+    check("20 時間帯のあいさつ", MorningLogic.greeting(hour: 4) == "おはようございます。" && MorningLogic.greeting(hour: 10) == "おはようございます。" && MorningLogic.greeting(hour: 11) == "こんにちは。" && MorningLogic.greeting(hour: 16) == "こんにちは。" && MorningLogic.greeting(hour: 17) == "こんばんは。" && MorningLogic.greeting(hour: 2) == "こんばんは。")
+    // 天気（取得は差し替え。ここでは本物に送らない）
+    check("20 天気コード", WeatherLogic.codeJa(0) == "晴れ" && WeatherLogic.codeJa(3) == "くもり" && WeatherLogic.codeJa(63) == "雨" && WeatherLogic.codeJa(73) == "雪" && WeatherLogic.codeJa(95) == "雷雨" && WeatherLogic.codeJa(81) == "にわか雨")
+    check("20 知らない天気コードは空", WeatherLogic.codeJa(1234) == "" && WeatherLogic.codeJa(-1) == "")
+    check("20 天気の文", WeatherLogic.text(code: 0, max: 12.4) == "晴れ・最高 12°" && WeatherLogic.text(code: 63, max: -2.6) == "雨・最高 -3°" && WeatherLogic.text(code: 3, max: 11.5) == "くもり・最高 12°")
+    check("20 天気の文：コード不明・気温が変なら nil", WeatherLogic.text(code: 999, max: 10) == nil && WeatherLogic.text(code: 0, max: .nan) == nil && WeatherLogic.text(code: 0, max: 200) == nil)
+    let gu = WeatherLogic.geocodeURL(place: "東京")!
+    let gq = URLComponents(url: gu, resolvingAgainstBaseURL: false)!
+    check("20 地名の問い合わせ先は geocoding-api.open-meteo.com（https）", gu.scheme == "https" && gu.host == "geocoding-api.open-meteo.com" && gq.path == "/v1/search")
+    check("20 地名の問い合わせは地名だけ（name 以外は件数・言語・形式）", Set((gq.queryItems ?? []).map { $0.name }) == ["name", "count", "language", "format"] && gq.queryItems!.first { $0.name == "name" }!.value == "東京")
+    check("20 地名が空・長すぎるなら URL を作らない", WeatherLogic.geocodeURL(place: "  ") == nil && WeatherLogic.geocodeURL(place: String(repeating: "あ", count: 41)) == nil)
+    // この問い合わせ先は「東京」「福岡」だけでは見つからない／別の土地に当たることがある（2026-12 実測）。市・都を付けた形を先に試す
+    check("20 地名の候補：「東京」→ 東京市・東京都・東京", WeatherLogic.placeCandidates("東京") == ["東京市", "東京都", "東京"])
+    check("20 地名の候補：市・区・都・県などで終わるならそのまま", WeatherLogic.placeCandidates("福岡市") == ["福岡市"] && WeatherLogic.placeCandidates("渋谷区") == ["渋谷区"] && WeatherLogic.placeCandidates("北海道") == ["北海道"] && WeatherLogic.placeCandidates("沖縄県") == ["沖縄県"])
+    check("20 地名の候補：日本語でなければそのまま", WeatherLogic.placeCandidates("Tokyo") == ["Tokyo"] && WeatherLogic.placeCandidates(" ") == [])
+    check("20 地名の候補：どれも 40 文字以内", WeatherLogic.placeCandidates(String(repeating: "あ", count: 40)).allSatisfy { $0.count <= 41 })
+    let fu = WeatherLogic.forecastURL(lat: 35.6895, lon: 139.6917)!
+    let fq = URLComponents(url: fu, resolvingAgainstBaseURL: false)!
+    check("20 予報の問い合わせ先は api.open-meteo.com（https）・緯度経度と天気コード・最高気温だけ", fu.host == "api.open-meteo.com" && fu.scheme == "https" && fq.path == "/v1/forecast"
+          && Set((fq.queryItems ?? []).map { $0.name }) == ["latitude", "longitude", "daily", "timezone", "forecast_days"], "\(fu)")
+    check("20 緯度経度が範囲外なら URL を作らない", WeatherLogic.forecastURL(lat: 100, lon: 0) == nil && WeatherLogic.forecastURL(lat: 0, lon: 200) == nil)
+    let geo = Data(#"{"results":[{"id":1850147,"name":"Tokyo","latitude":35.6895,"longitude":139.69171,"country":"Japan"}],"generationtime_ms":0.5}"#.utf8)
+    let ll = WeatherLogic.parseGeocode(geo)
+    check("20 地名の答えを読む", ll != nil && abs(ll!.lat - 35.6895) < 1e-6 && abs(ll!.lon - 139.69171) < 1e-6)
+    check("20 地名の答えが空・壊れている・範囲外は nil", WeatherLogic.parseGeocode(Data(#"{"generationtime_ms":0.2}"#.utf8)) == nil && WeatherLogic.parseGeocode(Data("{ x".utf8)) == nil
+          && WeatherLogic.parseGeocode(Data(#"{"results":[]}"#.utf8)) == nil && WeatherLogic.parseGeocode(Data(#"{"results":[{"latitude":999,"longitude":1}]}"#.utf8)) == nil)
+    let fc = Data(#"{"latitude":35.7,"longitude":139.7,"daily":{"time":["2026-12-16"],"weather_code":[0],"temperature_2m_max":[12.3]}}"#.utf8)
+    let w = WeatherLogic.parseForecast(fc)
+    check("20 予報の答えを読む", w != nil && w!.code == 0 && abs(w!.max - 12.3) < 1e-9)
+    check("20 予報の答えが壊れている・欠けているなら nil", WeatherLogic.parseForecast(Data("[]".utf8)) == nil && WeatherLogic.parseForecast(Data(#"{"daily":{"weather_code":[]}}"#.utf8)) == nil
+          && WeatherLogic.parseForecast(Data(#"{"daily":{"weather_code":[1],"temperature_2m_max":[null]}}"#.utf8)) == nil)
+    check("20 出典の文", WeatherLogic.credit == "天気: Open-Meteo.com（CC BY 4.0）" && WeatherLogic.sendNotice == "地名を天気のサービスに送ります")
+}
+
 // ---- 末尾：結果 ----
 print("\(ok) 件 OK / \(ng) 件 NG")
 exit(ng == 0 ? 0 : 1)
