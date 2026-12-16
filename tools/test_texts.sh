@@ -56,6 +56,10 @@ if grep -nE '"[^"]*(一緒に|仲良)' Sources/Bond.swift Sources/BondBox.swift 
 # --- 配線（S2）：1 回きりの空き容量の知らせは、メモ・予定の吹き出しが出ていても捨てられない（lock: true） ---
 has   "S2 空き容量の知らせは lock: true（1 回きりなので捨てられない）" Drop.swift 'disk_low5", "保存先の空きが 5 GB を切りました。") ?? ""), hold: 12, lock: true)'
 
+# --- P7：リセットの確認の本文に、スクリプトの許可も消えることを書く（消えるキーは StudioPrefs.alsoReset） ---
+has   "P7 リセットの確認：スクリプトの許可は消える（次から 1 本ずつ確認）" Studio.swift "「よく使うもの」のスクリプトの許可は消えます（次から、また 1 本ずつ確認します）"
+has   "P7 リセットで消す許可の記録（alsoReset）" Studio.swift 'static let alsoReset = ["launcherApproved", "launcherApprovedHash"]'
+
 # --- 設定の説明の数字が実装と合っているか（直さなかった説明も、値が動いたら気づけるように）---
 awakeH=$(num Awake.swift 's/.*maxHold *= *\([0-9][0-9]*\.*[0-9]*\) *\* *3600.*/\1/p'); awakeH=${awakeH%.*}
 has   "数字：眠らせない最長（実装 AwakePure.maxHold=${awakeH} 時間）が説明と同じ" GuardSettings.swift "（${awakeH:-?} 時間まで"

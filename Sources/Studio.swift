@@ -219,7 +219,7 @@ final class StudioModel: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
         a.messageText = "設定を初期値に戻しますか？"
-        a.informativeText = "選んだキャラ、メモ、記録、位置、AI の接続先は消えません。"
+        a.informativeText = "選んだキャラ、メモ、記録、位置、AI の接続先は消えません。「よく使うもの」のスクリプトの許可は消えます（次から、また 1 本ずつ確認します）。"
         a.addButton(withTitle: "初期値に戻す"); a.addButton(withTitle: "やめる")
         if a.runModal() == .alertFirstButtonReturn { resetNew() }
     }

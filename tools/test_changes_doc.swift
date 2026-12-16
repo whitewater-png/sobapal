@@ -76,5 +76,37 @@ for row in rows {
     }
 }
 
+// ---- P2・P6：許可・通信・機器・コマンドの主張が、ソースの実際と食い違わない（ソースにあれば、文書にも書く） ----
+let permLine = doc.components(separatedBy: "\n").first { $0.contains("の許可は、どの機能も求めません") } ?? ""
+check("P2 「どれも macOS の許可は求めません」という言い切りが残っていない", !doc.contains("どれも macOS の許可は求めません"))
+check("P2 許可の行：入力・画面・カメラなどは求めない、と書いてある", permLine.contains("マイク・カメラ・画面収録・入力監視・アクセシビリティ"))
+for (trigger, say, why) in [
+    ("確認することがあります", "ダウンロード", "ダウンロードフォルダの確認（画面の説明にある）"),
+    ("EKEventStore", "カレンダー", "カレンダーの許可（元からの機能）"),
+] as [(String, String, String)] where sources.contains(trigger) {
+    check("P2 許可の行に「\(say)」の例外が書かれている（\(why)）", permLine.contains(say))
+}
+// 機器を読むもの（P6）：ソースにある読み取りは、機器の表に行がある
+for (trigger, say, why) in [
+    ("volumeAvailableCapacityForImportantUsageKey", "ディスクの空き容量", "DiskGuard の空き容量"),
+    ("CGEventSource.counterForEventType", "キーを押した回数", "KeyCount"),
+    ("kAudioDevicePropertyTransportType", "機器の名前と種類", "Call の機器の名前・種類"),
+    ("NSWorkspace.shared.open", "既定のブラウザで開くだけ", "Launcher の url（ネットの節）"),
+    ("p.arguments = [\"-lc\", a.command", "ファイルをキャラに落としたときの動作", "Drop の動作（コマンドの節）"),
+] as [(String, String, String)] where sources.contains(trigger) {
+    check("P6 ソースの読み取り・実行が文書に書かれている：\(why)", doc.contains(say))
+}
+if sources.contains("--run") { check("P6 `--run` は打ったコマンドをそのまま起動する、と書かれている", doc.contains("`--run` は、利用者が打ったコマンドをそのまま起動します")) }
+check("P6 「Deskpet がコマンドを実行する機能ではありません」という言い切りが残っていない", !doc.contains("Deskpet がコマンドを実行する機能ではありません"))
+// ネットに出る道（URLSession）は、Weather（新しい）のほかは元からの AIClient だけ
+let netFiles = ((try? FileManager.default.contentsOfDirectory(atPath: srcDir)) ?? []).filter { $0.hasSuffix(".swift") }
+    .filter { (try? String(contentsOfFile: srcDir + "/" + $0, encoding: .utf8))?.contains("URLSession") == true }.sorted()
+check("ネットに出る道は Weather と AIClient だけ（\(netFiles)）。増えたら文書の「ネットに出るもの」も見直す", Set(netFiles).isSubset(of: ["Weather.swift", "AIClient.swift", "AIModels.swift"]))
+
+// ---- P8：利用者向けの文に、内部の言い方を残さない（X5 で画面から消した「描く」と同じ） ----
+for w in ["タイマー", "コマにして", "判定用", "描くたび", "キャッシュ", "プロセス", "ダイジェスト"] {
+    check("P8 文書に内部の言い方「\(w)」が無い", !doc.contains(w))
+}
+
 print("ok=\(ok) ng=\(ng)")
 exit(ng == 0 ? 0 : 1)
