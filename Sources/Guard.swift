@@ -12,14 +12,21 @@ extension App {
         charger.start()
         // 案 12：ダウンロードの完了（設定がオンのときだけフォルダを見る。設定が変わったら始める・止める）
         downloads.apply()
-        NotificationCenter.default.addObserver(forName: StudioPrefs.notification, object: nil, queue: .main) { [weak self] _ in self?.downloads.apply() }
+        // 設定が変わったら、すぐ反映する（スリープを止める設定を切ったら、1 分待たずに放す）
+        NotificationCenter.default.addObserver(forName: StudioPrefs.notification, object: nil, queue: .main) { [weak self] _ in
+            self?.downloads.apply()
+            self?.awake.reevaluate()
+        }
     }
+
+    /// ひとことを言ってはいけないとき：邪魔しないモード中・キャラを隠している間・上書き禁止の吹き出し（メモなど）が出ている間
+    var guardMuted: Bool { quiet.holding || mo.concealed || petHidden || bubble.locked }
 
     /// 邪魔しないモード中・キャラを隠している間は黙る、ひとことの出し口。
     /// 預けずに捨てる（古い知らせを後で出さない）。通知履歴にも残さない。出したら true
     @discardableResult
     func guardChat(_ text: String) -> Bool {
-        guard !text.isEmpty, panel != nil, !quiet.holding, !mo.concealed, !petHidden else { return false }
+        guard !text.isEmpty, panel != nil, !guardMuted else { return false }
         presentNotice(text)
         return true
     }
