@@ -449,6 +449,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // LANE-PROPS: guard
     //
     // LANE-PROPS: assist
+    lazy var launcher = LauncherBox(app: self)   // Launcher.swift 案17 よく使うもの
     //
     // LANE-PROPS: bond
     //

@@ -98,6 +98,69 @@ do {
     check("18 ショートカットの数", SummonLogic.requiredChords == 3 && SummonLogic.totalChords == 4)
 }
 
+
+// ---- 案 17 よく使うもの ----
+func ljson(_ items: [[String: Any]]) -> Data { try! JSONSerialization.data(withJSONObject: items) }
+do {
+    let good: [[String: Any]] = [
+        ["name": "計算機", "kind": "app", "target": "/System/Applications/Calculator.app"],
+        ["name": "ダウンロード", "kind": "folder", "target": "~/Downloads"],
+        ["name": "Apple", "kind": "url", "target": "https://www.apple.com/jp/"],
+        ["name": "日付", "kind": "script", "target": "date +%Y-%m-%d | pbcopy"]]
+    var l = LauncherLogic.load(ljson(good))
+    check("17 正しい 4 件を読む", l.entries.count == 4 && l.invalid == 0 && l.overflow == 0 && !l.unreadable, "\(l)")
+    check("17 ファイルが無ければ空", LauncherLogic.load(nil) == LauncherLogic.Loaded(entries: [], invalid: 0, overflow: 0, unreadable: false))
+    check("17 配列でなければ読めない扱い", LauncherLogic.load(Data("{\"a\":1}".utf8)).unreadable && LauncherLogic.load(Data("{ broken".utf8)).unreadable)
+    // 危ない URL
+    for bad in ["javascript:alert(1)", "file:///etc/passwd", "myapp://open", "ftp://example.com/a", "data:text/html,hi", "https:///nohost",
+                "https://user:pw@example.com/", "https://exa mple.com/", "https://example.com/\n", "//example.com", "example.com", ""] {
+        let r = LauncherLogic.load(ljson([["name": "x", "kind": "url", "target": bad]]))
+        check("17 危ない URL を断る: \(bad.replacingOccurrences(of: "\n", with: "\\n"))", r.entries.isEmpty && r.invalid == 1, "\(r)")
+    }
+    for okurl in ["http://localhost:8080/", "HTTPS://Example.com/a?b=c", "https://www.apple.com/jp/"] {
+        check("17 http/https は通る: \(okurl)", LauncherLogic.load(ljson([["name": "x", "kind": "url", "target": okurl]])).entries.count == 1)
+    }
+    // 名前
+    check("17 空の名前は飛ばす", LauncherLogic.load(ljson([["name": "", "kind": "folder", "target": "/tmp"]])).invalid == 1
+          && LauncherLogic.load(ljson([["name": "  \n ", "kind": "folder", "target": "/tmp"]])).invalid == 1)
+    check("17 長すぎる名前は飛ばす（切って黙って通さない）", LauncherLogic.load(ljson([["name": String(repeating: "あ", count: 31), "kind": "folder", "target": "/tmp"]])).invalid == 1
+          && LauncherLogic.load(ljson([["name": String(repeating: "あ", count: 30), "kind": "folder", "target": "/tmp"]])).entries.count == 1)
+    check("17 名前の制御文字は除く", LauncherLogic.load(ljson([["name": "メ\u{202E}モ\n", "kind": "folder", "target": "/tmp"]])).entries.first?.name == "メモ")
+    // 種類・型
+    check("17 知らない種類は飛ばす", LauncherLogic.load(ljson([["name": "x", "kind": "exec", "target": "/bin/ls"]])).invalid == 1)
+    check("17 型が違う・欠けている件は飛ばす", LauncherLogic.load(Data("[{\"name\":1,\"kind\":\"app\",\"target\":\"/a.app\"},{\"name\":\"x\"},5,null,\"s\"]".utf8)).invalid == 5)
+    check("17 app は .app だけ", LauncherLogic.load(ljson([["name": "a", "kind": "app", "target": "/tmp/run.command"]])).invalid == 1
+          && LauncherLogic.load(ljson([["name": "a", "kind": "app", "target": "~/Applications/X.app"]])).entries.count == 1)
+    check("17 相対パスは飛ばす", LauncherLogic.load(ljson([["name": "a", "kind": "folder", "target": "Downloads"]])).invalid == 1)
+    check("17 パスの制御文字は飛ばす", LauncherLogic.load(ljson([["name": "a", "kind": "folder", "target": "/tmp/a\u{0}b"]])).invalid == 1)
+    check("17 script は改行を許すが NUL は飛ばす", LauncherLogic.load(ljson([["name": "a", "kind": "script", "target": "echo a\necho b"]])).entries.count == 1
+          && LauncherLogic.load(ljson([["name": "a", "kind": "script", "target": "echo \u{0}"]])).invalid == 1)
+    check("17 空の target は飛ばす", LauncherLogic.load(ljson([["name": "a", "kind": "script", "target": "  "]])).invalid == 1)
+    // 壊れた件は飛ばして数える。ほかの件は残る
+    let mixed = good + [["name": "", "kind": "app", "target": "/a.app"], ["name": "b", "kind": "url", "target": "javascript:1"]]
+    l = LauncherLogic.load(ljson(mixed))
+    check("17 壊れた 2 件を飛ばして数える", l.entries.count == 4 && l.invalid == 2, "\(l.entries.count) \(l.invalid)")
+    // 30 件まで。31 件目は読み込まず「超えた」と数える（ファイルは書き換えない）
+    let many = (1...31).map { ["name": "f\($0)", "kind": "folder", "target": "/tmp/f\($0)"] as [String: Any] }
+    l = LauncherLogic.load(ljson(many))
+    check("17 30 件まで・31 件目は超過として数える", l.entries.count == 30 && l.overflow == 1 && l.invalid == 0 && l.entries.last?.name == "f30", "\(l.entries.count) \(l.overflow)")
+    l = LauncherLogic.load(ljson(Array(many.prefix(30))))
+    check("17 ちょうど 30 件は超過なし", l.entries.count == 30 && l.overflow == 0)
+    // 注意書き
+    check("17 注意書き", LauncherLogic.notices(LauncherLogic.Loaded(entries: [], invalid: 2, overflow: 3, unreadable: false)).count == 2
+          && LauncherLogic.notices(LauncherLogic.Loaded(entries: [], invalid: 0, overflow: 0, unreadable: true)).count == 1
+          && LauncherLogic.notices(LauncherLogic.Loaded(entries: [], invalid: 0, overflow: 0, unreadable: false)).isEmpty)
+    // ハッシュと確認
+    let h1 = LauncherLogic.sha256Hex(Data("abc".utf8))
+    check("17 SHA-256 abc", h1 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", h1)
+    check("17 確認：未確認・中身が変わった→要確認", LauncherLogic.needsApproval(hash: h1, approved: nil) && LauncherLogic.needsApproval(hash: h1, approved: "") && LauncherLogic.needsApproval(hash: h1, approved: LauncherLogic.sha256Hex(Data("abd".utf8))))
+    check("17 確認：同じ中身なら不要", !LauncherLogic.needsApproval(hash: h1, approved: h1))
+    let ap = LauncherLogic.approvalText(picked: LauncherEntry(name: "日付", kind: "script", target: "date"), all: [LauncherEntry(name: "日付", kind: "script", target: "date"), LauncherEntry(name: "別", kind: "script", target: "ls")])
+    check("17 確認文に名前とコマンドが出る", ap.contains("日付") && ap.contains("date") && ap.contains("別") && ap.contains("ls"))
+    check("17 見本は読める（4 件・うち script は 1 件）", { let r = LauncherLogic.load(Data(LauncherLogic.sampleJSON.utf8)); return r.invalid == 0 && r.entries.count >= 3 && r.entries.filter { $0.kind == "script" }.count == 1 }())
+    check("17 ~ の展開", LauncherLogic.expand("~/Downloads", home: "/Users/x") == "/Users/x/Downloads" && LauncherLogic.expand("~", home: "/Users/x") == "/Users/x" && LauncherLogic.expand("/a/b", home: "/Users/x") == "/a/b")
+}
+
 // ---- 末尾：結果 ----
 print("\(ok) 件 OK / \(ng) 件 NG")
 exit(ng == 0 ? 0 : 1)

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/assist
-{ echo "import Foundation"
+{ echo "import Foundation"; echo "import CryptoKit"
   for f in BreakCare Summon Launcher BubbleActions Morning; do
     [ -f Sources/$f.swift ] && awk '/PURE-BEGIN/{p=1;next}/PURE-END/{p=0}p' Sources/$f.swift
   done

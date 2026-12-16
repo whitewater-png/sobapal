@@ -137,6 +137,7 @@ extension App {
         // LANE-MENU-TOP: guard
         //
         // LANE-MENU-TOP: assist
+        launcher.fillMenu(menu)
         //
         // LANE-MENU-TOP: bond
         //
