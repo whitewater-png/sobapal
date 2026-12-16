@@ -86,6 +86,10 @@ enum SheetCache {
     private static let queue = DispatchQueue(label: "deskpet.sheetcache", qos: .utility)
     /// 書き込みが終わるまで待つ（試験用。アプリ本体は待たない）
     static func drain() { queue.sync {} }
+    /// 確認用：保存の PNG を復号した回数（検算に落ちたものは復号しないことを試験で見る）
+    private(set) static var decodeCount = 0
+    /// 残す組の数（既定は SheetCachePure.maxFiles＝8。試験だけ小さくする）
+    static var limit = SheetCachePure.maxFiles
 
     /// 元のファイルの情報（パス・大きさ・更新日時）。読めなければ nil（キャッシュは使わない）
     static func source(of url: URL) -> (path: String, size: Int64, mtimeMs: Int64)? {
@@ -99,14 +103,20 @@ enum SheetCache {
     static func load(key: String, expect: SheetMeta) -> CGImage? {
         let png = dir.appendingPathComponent(key + ".png"), json = dir.appendingPathComponent(key + ".json")
         guard let data = try? Data(contentsOf: json) else { return nil }       // まだ無い（捨てるものも無い）
+        // 復号（大きな確保）の前に、ファイルの大きさ・チェックサム・絵の大きさ（ヘッダーだけで分かる）を全部検算する
         guard let saved = try? JSONDecoder().decode(SheetRecord.self, from: data),
               let bytes = try? Data(contentsOf: png, options: .mappedIfSafe),
               let src = CGImageSourceCreateWithData(bytes as CFData, nil),
-              let img = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
-              SheetCachePure.matches(saved, expect: expect, imageWidth: img.width, imageHeight: img.height,
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let pw = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let ph = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              SheetCachePure.matches(saved, expect: expect, imageWidth: pw, imageHeight: ph,
                                      fileBytes: bytes.count, fileSum: SheetCachePure.checksum(bytes)) else {
             discard(key); return nil
         }
+        decodeCount += 1
+        guard let img = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+              img.width == pw, img.height == ph else { discard(key); return nil }
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: json.path)   // 使った順に古くなる
         return img
     }
@@ -153,6 +163,6 @@ enum SheetCache {
             try? fm.removeItem(at: dir.appendingPathComponent(n))
         }
         let entries = jsons.map { (key: $0, modified: modified($0 + ".json")) }
-        for k in SheetCachePure.evictions(entries: entries, keep: SheetCachePure.maxFiles, protect: protect) { discard(k) }
+        for k in SheetCachePure.evictions(entries: entries, keep: limit, protect: protect) { discard(k) }
     }
 }
