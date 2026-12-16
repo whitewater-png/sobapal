@@ -24,7 +24,7 @@
             }
 
             // ===== F5 段階アップの待ち上限と二重予約 =====
-            var u0 = 0
+            var u0 = 0, g0 = 0
             step(0.3) { [self] in
                 bond.levelUpMaxWait = 3
                 speak("出しっぱなしの吹き出し（試験）", hold: 30, lock: true)                    // 上書き禁止の吹き出し＝消えるまで待っていたら永久に言えない
@@ -36,11 +36,11 @@
             stepWait(6, { [self] in inbox.unread > u0 }) { [self] ok in
                 require(ok && inbox.unread == u0 + 1, "F5: 吹き出しが出しっぱなしでも、待ちの上限（3 秒）で言う（受信箱に残る。吹き出しは上書き禁止のまま）")
                 bubble.hide(); bond.levelUpMaxWait = 40
-                u0 = inbox.unread
+                g0 = bubble.generation                                                           // 吹き出しを出した回数（同じ文は受信箱でまとまるので、出した回数で数える）
                 bond.levelUp(); bond.levelUp(); bond.levelUp()                                   // 待っている間に何度来ても、予約は 1 つ
             }
             step(2.8) { [self] in
-                require(inbox.unread == u0 + 1, "F5: 3 回続けて段階アップが来ても、言うのは 1 回だけ（\(inbox.unread - u0) 回）")
+                require(bubble.generation - g0 == 1 && bubble.bubble.full == "もっとなかよくなれた気がします。", "F5: 3 回続けて段階アップが来ても、言うのは 1 回だけ（吹き出しを出した回数 \(bubble.generation - g0)）")
                 bubble.hide()
             }
 

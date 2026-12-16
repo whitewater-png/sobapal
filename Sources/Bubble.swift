@@ -105,7 +105,7 @@ final class BubbleView: NSView {
 final class BubblePanel: NSPanel {
     let bubble = BubbleView()
     private var hideWork: DispatchWorkItem?
-    private var generation = 0                      // 出すたびに増やす。消すアニメの終わりが、後から出した吹き出しを閉じないように
+    private(set) var generation = 0                 // 出すたびに増やす（確認用に外から読める）。消すアニメの終わりが、後から出した吹き出しを閉じないように
     /// この時刻までは、ほかの吹き出しで上書きしない（メモの知らせなど、消えると困るもの）
     private(set) var lockedUntil = Date.distantPast
     var locked: Bool { Date() < lockedUntil }
