@@ -2,7 +2,10 @@
 // 送る側は同じ実行ファイルを引数つきで呼ぶ（CLI）。届け方は分散通知だけで、ポートは開けない
 import AppKit
 
-let signalName = Notification.Name("jp.ryo.deskpet.signal")
+/// 合図の通り道の名前。確認用には環境変数 DESKPET_SIGNAL_NAME（jp.ryo.deskpet. で始まるもの）で別の通り道にでき、
+/// 動いている本物の deskpet に試験の合図が届かない
+let signalName = Notification.Name(ProcessInfo.processInfo.environment["DESKPET_SIGNAL_NAME"]
+    .flatMap { $0.hasPrefix("jp.ryo.deskpet.") && $0 != "jp.ryo.deskpet.signal" ? $0 : nil } ?? "jp.ryo.deskpet.signal")
 let signalKinds = ["work", "waiting", "done", "failed", "idle", "say"]
 
 // MARK: - 送る側

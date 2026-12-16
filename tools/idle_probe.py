@@ -24,5 +24,5 @@ with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
     subprocess.run(['swiftc','-target','arm64-apple-macos13.0','-O',*files,str(p/'main.swift'),'-o',str(exe)],check=True)
     subprocess.run(['codesign','--force','--sign','-',str(bundle)],check=True)
     print(info['CFBundleShortVersionString'], flush=True)
-    env=dict(os.environ,DESKPET_SUPPORT_DIR=str(p/'support'),DESKPET_CACHE_DIR=str(p/'cache'))
+    env=dict(os.environ,DESKPET_SUPPORT_DIR=str(p/'support'),DESKPET_CACHE_DIR=str(p/'cache'),DESKPET_SIGNAL_NAME='jp.ryo.deskpet.probe.'+str(uuid.uuid4()))
     subprocess.run([str(exe)],check=True,timeout=20,env=env)
