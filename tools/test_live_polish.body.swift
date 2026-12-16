@@ -39,8 +39,12 @@
                 g0 = bubble.generation                                                           // 吹き出しを出した回数（同じ文は受信箱でまとまるので、出した回数で数える）
                 bond.levelUp(); bond.levelUp(); bond.levelUp()                                   // 待っている間に何度来ても、予約は 1 つ
             }
-            step(2.8) { [self] in
-                require(bubble.generation - g0 == 1 && bubble.bubble.full == "もっとなかよくなれた気がします。", "F5: 3 回続けて段階アップが来ても、言うのは 1 回だけ（吹き出しを出した回数 \(bubble.generation - g0)）")
+            step(1.4) { [self] in                                                                // 1 回目の文（1 秒後）が出たら消す。予約が 2 つ以上あると、次の見直し（2 秒後）に消えた吹き出しを見て、もう一度言う
+                require(bubble.generation - g0 == 1 && bubble.bubble.full == "もっとなかよくなれた気がします。", "F5: 段階アップの文が 1 回出る（吹き出しを出した回数 \(bubble.generation - g0)）")
+                bubble.hide()
+            }
+            step(2.2) { [self] in
+                require(bubble.generation - g0 == 1, "F5: 3 回続けて段階アップが来ても、言うのは 1 回だけ（予約は 1 つ。吹き出しを出した回数 \(bubble.generation - g0)）")
                 bubble.hide()
             }
 
