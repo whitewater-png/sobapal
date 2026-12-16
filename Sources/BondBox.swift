@@ -33,9 +33,15 @@ final class BondBox: NSObject {
         celebrate()
     }
 
+    /// 跳ねてよい場面か（ドラッグ中・「じっとしている」・視差効果を減らす・省エネ中は跳ねず、言葉だけ）
+    private var mayJump: Bool {
+        guard let app else { return false }
+        return !app.view.dragging && !app.mo.reduced && !app.mo.eco
+    }
+
     private func levelUp() {
         guard let app, app.scene != nil else { return }
-        if !app.view.dragging { app.scene.play(.jumping, loops: 2) }
+        if mayJump { app.scene.play(.jumping, loops: 2) }
         app.speak(app.line("bond_up", "もっと仲良くなれた気がします。"), hold: 7)
     }
 
@@ -53,7 +59,7 @@ final class BondBox: NSObject {
         guard let key = BondLogic.due(d, today: today).first else { return false }
         BondLogic.markSaid(&d, key)
         BondStore.save(d, defaults)
-        if !app.view.dragging { app.scene.play(.jumping, loops: 2) }
+        if mayJump { app.scene.play(.jumping, loops: 2) }
         if key.hasPrefix("b") {
             app.speak(app.line("birthday", "お誕生日おめでとうございます。"), hold: 10)
         } else if let n = Int(key.dropFirst()) {
