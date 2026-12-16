@@ -253,9 +253,11 @@ final class SignalCenter {
         let now = Date()
         switch kind {
         case "work":
+            app.fx.workSignal(session)                  // 案 26：作業の始まりの時刻を覚える（最初の work から）
             sessions[session] = ("work", now)
         case "waiting":
             let was = sessions[session]?.state
+            app.fx.workWaiting(session)                 // 案 26：確認待ちの間は作業の長さに入れない
             sessions[session] = ("waiting", now)
             if was != "waiting" {
                 if canPlay { app.scene.play(.waving, loops: 1) }
@@ -266,14 +268,17 @@ final class SignalCenter {
             if let t = lastDone[session], now.timeIntervalSince(t) < 3 { break }
             lastDone[session] = now
             app.stats.note(.taskDone)
+            app.fx.finished(session: session, success: true)     // 案 26：60 秒以上続いた作業なら紙吹雪
             if canPlay { app.scene.play(.jumping, loops: 2) }
             app.speak(text.isEmpty ? app.line("cc_done", "終わりました。おつかれさまです。") : text)
         case "failed":
             sessions[session] = nil
+            app.fx.finished(session: session, success: false)    // 案 26：失敗では出さない（始まりの時刻だけ忘れる）
             if canPlay { app.scene.play(.failed, loops: 1) }
             app.speak(text.isEmpty ? app.line("cc_failed", "うまくいかなかったみたいです。") : text)
         case "idle":
             sessions[session] = nil
+            app.fx.workCancelled(session)
         default:                                       // say
             if !text.isEmpty { app.speak(text) }
         }

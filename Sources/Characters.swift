@@ -12,11 +12,14 @@ enum CharacterNames {
         !name.isEmpty && !name.contains("/") && !name.contains("..") && !name.hasPrefix(".")
     }
 
-    /// 並べるファイル名（webp / png のみ・名前順・最大 30 件）
+    /// 表情の絵（案 30。<名前>.faces.webp / .png）はキャラの絵ではない：一覧には出さない
+    static func isFacesArt(_ name: String) -> Bool { name.lowercased().contains(".faces.") }
+
+    /// 並べるファイル名（webp / png のみ・名前順・最大 30 件。表情の絵は除く）
     static func list(_ names: [String]) -> [String] {
         let ok = names.filter { n in
             let e = (n as NSString).pathExtension.lowercased()
-            return isSafe(n) && (e == "webp" || e == "png")
+            return isSafe(n) && (e == "webp" || e == "png") && !isFacesArt(n)
         }
         return Array(ok.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.prefix(maxFiles))
     }

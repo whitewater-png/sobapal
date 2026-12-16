@@ -18,6 +18,8 @@ struct Sheet {
     let frames: [[SKTexture]]                      // [行][コマ]。毎コマ作り直さないよう先に切り出す
     let footGap: [[CGFloat]]                       // [行][コマ] 足もと（絵のいちばん下）から枠の下端まで。枠の高さに対する割合
     let fromCache: Bool                            // 確認用：縮めた絵を、保存してあったものから読んだか
+    let headGap: [[CGFloat]]                       // [行][コマ] 頭のてっぺん（いちばん上の不透明な画素）から枠の上端まで。枠の高さに対する割合（案 27）
+    let headX: [[CGFloat]]                         // [行][コマ] 頭の左右の中心。枠の幅に対する割合（0.5 が中央）
 
     /// 表示する大きさまで縮めて持つ（2 倍シートを原寸で持つと数十 MB になる）。
     /// 縮めた絵は cache/sheets に保存しておき、次からはそれを読む（SheetCache.swift。合わなければ元の絵から作り直す）
@@ -83,6 +85,12 @@ struct Sheet {
                 return 0
             }
         }
+        // 頭の位置：コマの上端から、不透明な画素が出てくる行を探す（足もとと逆向き。Season.swift の HeadPure）
+        let heads = (0..<rs).map { r in
+            (0..<cs).map { c in HeadPure.measure(alpha: a, width: W, x0: c * cellW, y0: r * cellH, cellW: cellW, cellH: cellH) }
+        }
+        headGap = heads.map { $0.map { CGFloat($0.gap) } }
+        headX = heads.map { $0.map { CGFloat($0.x) } }
     }
 
     /// 絵の大きさ（px）。絵そのものは読まない。取れなければ読んで確かめる
@@ -165,6 +173,7 @@ final class PetScene: SKScene {
     private(set) var sleeping = false
     var shadowOn = true { didSet { updateShadow() } }
     var onFrame: ((TimeInterval) -> Void)?
+    var onShown: ((Int, Int) -> Void)?             // 絵（行・列）を貼り替えたとき（頭の小物の位置合わせ。案 27）
     var still = false                              // 動きを減らす（呼吸・つぶす演出を止める）
     // 描かない間も次に描く時刻が分かるようにするための部品（IdlePause.swift。petIdlePause がオン（既定）のときだけ使う）
     var timeDriven = false                         // 待機などのループを SKAction でなく時刻で進める
@@ -283,7 +292,14 @@ final class PetScene: SKScene {
         } else { shown = (m.row, c) }
         body.texture = sheet.frames[shown.row][shown.col]
         updateShadow()
+        onShown?(shown.row, shown.col)
         onWake?()
+    }
+
+    /// 頭の位置（pet の座標。足もと中央が原点）。x は頭の中心、y は頭のてっぺん。row・col を省けば、いま貼っている絵（案 27）
+    func headPoint(row: Int? = nil, col: Int? = nil) -> CGPoint {
+        let r = min(max(row ?? shown.row, 0), sheet.rows - 1), c = min(max(col ?? shown.col, 0), sheet.cols - 1)
+        return CGPoint(x: (sheet.headX[r][c] - 0.5) * petSize.width, y: (1 - sheet.headGap[r][c]) * petSize.height)
     }
 
     /// 戻り先の動きを変える。いま戻り先を見せているときだけ、すぐ切り替える（手を振っている途中などは邪魔しない）
@@ -572,6 +588,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var bond = BondBox(app: self)             // BondBox.swift  一緒にいた日数となかよし度
     //
     // LANE-PROPS: fx
+    lazy var fx = EffectsBox(app: self)            // Effects.swift  案 21・22・26 ハート・マーク・紙吹雪（飾りの層）
+    lazy var season = SeasonBox(app: self)         // Season.swift   案 27 季節の小物（サンタ帽・しめ飾り・桜）
+    lazy var music = MusicBox(app: self)           // Music.swift    案 25 音楽が鳴ると揺れる
+    lazy var faces = FaceBox(app: self)            // Faces.swift    案 30 照れ・びっくり
     //
     // LANE-PROPS: touch
     lazy var textDrop = TextDropBox(app: self)     // TextDrop.swift 案16 文字をキャラに落としてキープ

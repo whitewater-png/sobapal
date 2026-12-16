@@ -86,6 +86,7 @@ extension App {
         bond.start()
         //
         // LANE-START: fx
+        fxStart()
         //
         // LANE-START: touch
         touchStart()

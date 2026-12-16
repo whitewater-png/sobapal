@@ -87,6 +87,7 @@ final class QuietMode {
     private var busy = false
 
     var holding: Bool { enabled && reason != nil }
+    var pendingCount: Int { pending.count }                    // 預かっている知らせの数（案 22：頭の上の「！」）
 
     var statusText: String? {
         guard holding, let r = reason else { return nil }
@@ -105,6 +106,7 @@ final class QuietMode {
         guard holding else { app.presentNotice(text, hold: hold, lock: lock); return }   // 預けた直後に終わった場合
         var texts = pending.map { $0.text }
         if QuietPure.add(&texts, text) { pending.append((text, hold, lock)) }
+        app.fx.marksChanged()
     }
 
     private func update() {
@@ -120,6 +122,7 @@ final class QuietMode {
             scheduleFlush(after: enabled ? 1.0 : 0)
         }
         wasHolding = now
+        app?.fx.marksChanged()
     }
 
     private func scheduleFlush(after sec: TimeInterval) {
@@ -134,6 +137,7 @@ final class QuietMode {
         flushWork = nil
         guard let app, !holding, !pending.isEmpty else { return }
         let items = pending; pending = []
+        app.fx.marksChanged()
         if items.count == 1 {
             app.presentNotice(items[0].text, hold: items[0].hold, lock: items[0].lock)
             return

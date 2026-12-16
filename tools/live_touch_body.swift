@@ -374,6 +374,7 @@
             require(hasFrameHooks, "24 onDragStart で傾きの登録ができる")
             var o = petOrigin
             for _ in 0..<10 { o.x += 150; toss.track(o, now: CACurrentMediaTime()); Thread.sleep(forTimeInterval: 0.01) }   // 本物の時計で約 4000pt/s 以上（上限 2600 に収まる）
+            fx.clear(); faces.cancel()      // fx（案 30）：つかんだときのびっくり（飾りの frame hook）は 1 秒ほど続く。ここは傾きの登録（toss-tilt）が外れることだけを見たいので片づける
             print("INFO 放す前の速さ", toss.velocity())
             view.onDragEnd?()
             require(perch.inFlight && toss.tossing && !hasFrameHooks, "24 onDragEnd で、勢いがあれば投げる（飛んでいる・傾きの登録は外れる）")

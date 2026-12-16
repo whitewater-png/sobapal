@@ -31,6 +31,7 @@ enum StudioPrefs {
         ("keyCount", .bool(true)), ("typingQuiet", .bool(true)),   // 案 13
         //
         // LANE-SPECS: fx
+        ("fxDecor", .bool(true)), ("musicSway", .bool(true)), ("seasonal", .bool(true)),   // 案 21・22・26・30 の飾り／案 25／案 27
         //
         // LANE-SPECS: touch
         ("petToss", .bool(true)), ("petPeek", .bool(false)), ("hoverInfo", .bool(true)),   // 案 24・23・19（ひょっこりだけ既定オフ：置いていた場所が変わるため）
@@ -462,6 +463,7 @@ struct MotionPage: View {
             SliderRow(m: m, key: "bubbleFont", title: "文字の大きさ", detail: nil, range: 12...22, step: 1, format: { "\(Int($0)) pt" }, last: true)
         }
         // LANE-STUDIO-MotionPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
+        FxCard(m: m)                                             // 案 21・22・25・26・27・30（FxCards.swift）
         TouchCard(m: m)                                          // 案 24・23・19（StudioTouch.swift）
     }
 }
