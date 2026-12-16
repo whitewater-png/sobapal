@@ -199,4 +199,6 @@ final class DailyStats {
     }
 
     var menuLine: String? { StatsText.menuLine(shown(days[todayIndex()])) }
+    /// 今日の記録（打鍵を数えない設定のときは打鍵 0）。案 19 のホバーの吹き出しが読む
+    var todayRecord: StatsDay { shown(days[todayIndex()]) }
 }

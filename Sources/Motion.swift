@@ -286,7 +286,7 @@ final class MotionKit {
         }
 
         // 回避：マウスが近づいたら離れる（動きを減らす設定・眠っている間・つかまれている間はしない）
-        if cached.dodge, !reduced, !down, !hidden, Date() >= dodgeAt, !app.strolling, !scene.sleeping,
+        if cached.dodge, !reduced, !down, !hidden, Date() >= dodgeAt, !app.strolling, !scene.sleeping, !app.peek.waiting,
            !app.perch.inFlight, scene.motion == .idle, scene.rest == .idle {
             let c = CGPoint(x: f.midX, y: f.midY)
             if hypot(m.x - c.x, m.y - c.y) < max(60, f.width * 0.55), let s = app.petScreen?.visibleFrame {

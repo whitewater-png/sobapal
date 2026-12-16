@@ -393,6 +393,7 @@ final class PetPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = false
         hidesOnDeactivate = false                   // NSPanel の既定は true。メニューを開いた後に消えないように
+        acceptsMouseMovedEvents = true              // 体の上のマウスの動きを受ける（止まっている間も。PetView の tracking area と合わせて）
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
     }
@@ -411,6 +412,8 @@ final class PetView: SKView {
     var onMove: ((CGPoint) -> Void)?               // つかんで動かした先（キャラの左下・画面座標）
     var originNow: (() -> CGPoint)?                // いまのキャラの左下（画面座標）
     var onDrop: (([URL]) -> Void)?
+    var onDropText: ((String) -> Void)?             // 文字のドロップ（案 16。ファイルが入っていないときだけ）
+    var onPointer: (() -> Void)?                    // 体の上でマウスが動いた・入った・出た（止まっている間も届く。perf-1）
     var menuProvider: (() -> NSMenu)?
     private(set) var dragging = false
     private(set) var pressed = false               // このキャラを押している間（クリック透過を切り替えない）
@@ -457,16 +460,35 @@ pressWork?.cancel()
         if let m = menuProvider?() { NSMenu.popUpContextMenu(m, with: e, for: self) }
     }
 
-    // ファイルをキャラに落とす
+    // 体の上のマウスの動きを知る。描かないで待っている間は、描画のたびの確認が来ないので、窓が自分で受け取って IdleGovernor へ渡す
+    // （他アプリ宛ての global 監視には、体の上＝ignoresMouseEvents が false の間は届かない）
+    private var tracking: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = tracking { removeTrackingArea(t) }
+        let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(t); tracking = t
+    }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); updateTrackingAreas() }   // AppKit 任せにせず、窓に入ったときに必ず入れる
+    override func mouseMoved(with e: NSEvent) { onPointer?() }
+    override func mouseEntered(with e: NSEvent) { onPointer?() }
+    override func mouseExited(with e: NSEvent) { onPointer?() }
+
+    // ファイルをキャラに落とす。ファイルが入っていないときだけ、文字として受ける（案 16）
     private func urls(_ s: NSDraggingInfo) -> [URL] {
         (s.draggingPasteboard.readObjects(forClasses: [NSURL.self],
                                           options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
     }
-    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { urls(s).isEmpty ? [] : .copy }
-    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { urls(s).isEmpty ? [] : .copy }
+    private func hasText(_ s: NSDraggingInfo) -> Bool { onDropText != nil && s.draggingPasteboard.availableType(from: [.string]) != nil }
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { urls(s).isEmpty ? (hasText(s) ? .copy : []) : .copy }
+    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { urls(s).isEmpty ? (hasText(s) ? .copy : []) : .copy }
     override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
         let u = urls(s)
-        guard !u.isEmpty else { return false }
+        if u.isEmpty {
+            guard hasText(s), let t = s.draggingPasteboard.string(forType: .string) else { return false }
+            DispatchQueue.main.async { [weak self] in self?.onDropText?(t) }
+            return true
+        }
         DispatchQueue.main.async { [weak self] in self?.onDrop?(u) }   // ドラッグ元を待たせない（メニューは入れ子のループになる）
         return true
     }
@@ -545,6 +567,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // LANE-PROPS: fx
     //
     // LANE-PROPS: touch
+    lazy var textDrop = TextDropBox(app: self)     // TextDrop.swift 案16 文字をキャラに落としてキープ
+    lazy var hover = HoverBox(app: self)           // Hover.swift    案19 のせるだけで今日の様子
+    lazy var toss = TossBox(app: self)             // Toss.swift     案24 持ち上げるとぶらぶら・投げられる
+    lazy var peek = PeekBox(app: self)             // Peek.swift     案23 画面のはしでひょっこり
     //
     var onStroke: (() -> Void)?                    // 頭なで・長押し（親が起動後にセット）
     var onPress: (() -> Void)?
@@ -672,6 +698,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mo.tick(dt)
         gazeTick(dt)
         hitTest()
+        touchTick(dt)                              // 案 19・23：ホバーの吹き出し・画面のはしでひょっこり（Touch.swift）
     }
 
     /// 透明な所はクリックを下のアプリへ通す。強い権限は不要（マウス位置を読むだけ）
@@ -726,14 +753,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.onDragStart = { [weak self] in
             guard let self else { return }
             self.away.touched(); self.perch.cancelFlight(); self.stopStroll(); self.scene.play(.jumping); self.updateRate()
+            self.touchDragStart()                  // 案 24・23・19：傾き・待ちをやめる・ホバーを消す
         }
         view.onDragEnd = { [weak self] in
             guard let self else { return }
+            if self.touchDragEnd() { self.say("drag"); self.updateRate(); return }   // 案 24・23：投げた／はしでひょっこり（着地・保存はあちら）
             self.clampToScreen(); self.perch.afterDrop(); self.savePosition()
             self.scene.play(.jumping, loops: 1); self.say("drag"); self.updateRate()
         }
         view.onDrop = { [weak self] urls in self?.away.touched(); self?.drop.handle(urls) }
-        view.registerForDraggedTypes([.fileURL])
+        view.registerForDraggedTypes([.fileURL, .string])         // 文字も受ける（案 16）
         view.menuProvider = { [weak self] in self?.makeMenu() ?? NSMenu() }
         panel.contentView = view
         applyStage(origin: restoredOrigin(default: screen))
@@ -987,8 +1016,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func clampToScreen() {
         guard let s = petScreen?.visibleFrame else { return }
         let f = petFrame
-        movePet(to: CGPoint(x: min(max(f.minX, s.minX), s.maxX - f.width),
-                            y: min(max(f.minY, s.minY), s.maxY - f.height)))
+        // 画面のはしでひょっこり待っているあいだだけ、その側の外へのはみ出しを許す（案 23。ほかは今まで通り中へ収める）
+        let x = PeekPure.clampX(Double(f.minX), minX: Double(s.minX), maxX: Double(s.maxX), width: Double(f.width), edge: peek.validEdge())
+        movePet(to: CGPoint(x: CGFloat(x), y: min(max(f.minY, s.minY), s.maxY - f.height)))
     }
 
     // MARK: 散歩（台形の速さで歩き出し・止まりをゆるやかに。歩きのコマ送りも速さに合わせる）
@@ -1004,7 +1034,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func stroll(force: Bool = false) {
         // 作業中（rest が idle 以外）・眠っている間は席を離れない
         guard !strolling, !mo.reduced, !mo.concealed, !view.dragging, !perch.inFlight, scene.motion == .idle, scene.rest == .idle,
-              !scene.sleeping, let s = petScreen?.visibleFrame else { return }
+              !scene.sleeping, !peek.waiting, let s = petScreen?.visibleFrame else { return }   // ひょっこり待ち中（案 23）は散歩しない
         if !force && perch.strollTurn() { return }        // 窓に飛び乗る・飛び降りる番だった
         let range = perch.strollRange(default: s.minX...(s.maxX - petSize.width))
         let start = petOrigin.x

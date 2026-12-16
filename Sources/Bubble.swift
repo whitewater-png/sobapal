@@ -5,6 +5,7 @@ final class BubbleView: NSView {
     static let maxWidth: CGFloat = 240, pad: CGFloat = 10, tail: CGFloat = 8, radius: CGFloat = 12
     let label = NSTextField(wrappingLabelWithString: "")
     var tailX: CGFloat = 0 { didSet { if tailX != oldValue { needsDisplay = true } } }
+    var widthLimit = BubbleView.maxWidth               // 文の幅の上限（既定は 240。案 19 の小さな吹き出しだけ広げて、1 行に収める）
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -34,8 +35,8 @@ final class BubbleView: NSView {
         label.font = .systemFont(ofSize: min(22, max(12, UserDefaults.standard.double(forKey:"bubbleFont"))))
         full = text
         label.stringValue = text
-        let fit = label.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: Self.maxWidth, height: 400))
-        let w = min(Self.maxWidth, ceil(fit.width)), h = ceil(fit.height)
+        let fit = label.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: widthLimit, height: 400))
+        let w = min(widthLimit, ceil(fit.width)), h = ceil(fit.height)
         label.frame = NSRect(x: Self.pad, y: Self.tail + Self.pad, width: w, height: h)
         if typing && text.count > 1 { startTyping() }
         return CGSize(width: w + Self.pad * 2, height: h + Self.pad * 2 + Self.tail)
