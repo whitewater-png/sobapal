@@ -27,13 +27,7 @@ struct Sheet {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         // 大きさを先に確かめる（信頼できないファイルで巨大な確保や行のずれを起こさない。絵はまだ読まない）
         guard let (iw, ih) = Self.pixelSize(src) else { return nil }
-        var shape: (cols: Int, rows: Int)?
-        for c in [8, 16] {
-            let s = Double(iw) / (Self.cellW * Double(c))
-            let n = Double(ih) / (Self.cellH * s)
-            if (s == 1 || s == 2) && (n == 9 || n == 11) { shape = (c, Int(n)); break }
-        }
-        guard let shape else { return nil }
+        guard let shape = CharacterNames.sheetShape(width: iw, height: ih) else { return nil }   // 1 倍・2 倍でなくても形が合えば読む（Characters.swift）
         cols = shape.cols; rows = shape.rows
 
         let cellH = Int((pointHeight * backingScale).rounded())

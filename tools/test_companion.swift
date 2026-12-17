@@ -51,6 +51,15 @@ check("壊れたファイルは空", CustomLines(url: f).lines(for: "click").isE
 check("先頭コマ 1x 8列", CharacterNames.firstCell(width: 1536, height: 1872) == CGRect(x: 0, y: 0, width: 192, height: 208))
 check("先頭コマ 2x", CharacterNames.firstCell(width: 3072, height: 3744) == CGRect(x: 0, y: 0, width: 384, height: 416))
 check("先頭コマ 不正", CharacterNames.firstCell(width: 100, height: 100) == nil)
+// 実在のシート（ちょうど 1 倍／2 倍でない大きさ）も読める
+check("形 8列×9行 1824x2223", CharacterNames.sheetShape(width: 1824, height: 2223).map { $0.cols == 8 && $0.rows == 9 } ?? false)
+check("形 16列×9行 2573x1568", CharacterNames.sheetShape(width: 2573, height: 1568).map { $0.cols == 16 && $0.rows == 9 } ?? false)
+check("形 従来 1x/2x/16列/11行は変わらない",
+      CharacterNames.sheetShape(width: 1536, height: 1872)?.cols == 8 && CharacterNames.sheetShape(width: 3072, height: 3744)?.rows == 9
+      && CharacterNames.sheetShape(width: 6144, height: 3744)?.cols == 16 && CharacterNames.sheetShape(width: 1536, height: 2288)?.rows == 11)
+check("形 コマの縦横比が違えば断る", CharacterNames.sheetShape(width: 1824, height: 2000) == nil && CharacterNames.sheetShape(width: 1000, height: 1000) == nil)
+check("形 小さすぎ・大きすぎは断る", CharacterNames.sheetShape(width: 400, height: 468) == nil && CharacterNames.sheetShape(width: 6400, height: 7800) == nil)
+check("先頭コマ 非整数倍", CharacterNames.firstCell(width: 1824, height: 2223) == CGRect(x: 0, y: 0, width: 228, height: 247.0))
 check("取り込み名", CharacterNames.importName("a/b.png") == "b.png" && CharacterNames.importName("..") == nil && CharacterNames.importName("x.gif") == nil)
 check("キャラの一覧に表情の絵（*.faces.webp / .png）は出さない（案 30）",
       CharacterNames.list(["かおり.webp", "かおり.faces.webp", "sheet.faces.png", "B.FACES.PNG", "ふぇいす.png"]) == ["かおり.webp", "ふぇいす.png"]

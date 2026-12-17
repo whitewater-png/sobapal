@@ -24,14 +24,25 @@ enum CharacterNames {
         return Array(ok.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.prefix(maxFiles))
     }
 
-    /// シートの先頭コマの範囲（左上原点）。8/16 列 × 9/11 行、1 倍か 2 倍。形が違えば nil
-    static func firstCell(width: Int, height: Int) -> CGRect? {
+    /// シートの形。8/16 列 × 9/11 行で、1 コマの縦横比が 192:208（±1 %）、倍率（192 に対する 1 コマの幅）が 0.5〜2 倍。
+    /// ちょうど 1 倍・2 倍でなくても通す（画像作成ツールの出力は 1824×2223 のように半端な大きさになる）。
+    /// 上限 2 倍は従来と同じ：メモリの使い方は変わらない。形が違えば nil
+    static func sheetShape(width: Int, height: Int) -> (cols: Int, rows: Int, scale: Double)? {
+        guard width > 0, height > 0 else { return nil }
         for c in [8, 16] {
-            let s = Double(width) / (192.0 * Double(c))
-            let n = Double(height) / (208.0 * s)
-            if (s == 1 || s == 2) && (n == 9 || n == 11) { return CGRect(x: 0, y: 0, width: 192 * s, height: 208 * s) }
+            for r in [9, 11] {
+                let s = Double(width) / (192.0 * Double(c))
+                let aspect = (Double(width) / Double(c)) / (Double(height) / Double(r))     // 1 コマの 幅 / 高さ
+                if s >= 0.5 && s <= 2.0 && abs(aspect / (192.0 / 208.0) - 1) <= 0.01 { return (c, r, s) }
+            }
         }
         return nil
+    }
+
+    /// シートの先頭コマの範囲（左上原点）。形が違えば nil
+    static func firstCell(width: Int, height: Int) -> CGRect? {
+        guard let sh = sheetShape(width: width, height: height) else { return nil }
+        return CGRect(x: 0, y: 0, width: 192 * sh.scale, height: 208 * sh.scale)
     }
 
     /// 取り込むときの保存名（フォルダ部分を除く）。webp/png 以外や危険な名前は nil
@@ -96,7 +107,7 @@ final class CharacterShelf: NSObject {
         guard let u = url(for: name), let src = CGImageSourceCreateWithURL(u as CFURL, nil),
               let img = CGImageSourceCreateImageAtIndex(src, 0, nil),
               let r = CharacterNames.firstCell(width: img.width, height: img.height),
-              let cut = img.cropping(to: r) else { return nil }
+              let cut = img.cropping(to: r.integral) else { return nil }
         return NSImage(cgImage: cut, size: NSSize(width: height * 192 / 208, height: height))
     }
 
