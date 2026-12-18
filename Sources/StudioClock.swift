@@ -35,27 +35,67 @@ final class ClockEditor: ObservableObject {
     var dangerNote: String? { kind == "key" ? ClockLogic.danger(target) : nil }
     var check: (entry: LauncherEntry?, problem: String?) { ClockLogic.check(name: name, kind: kind, target: target) }
     var isBlank: Bool { name.isEmpty && kind.isEmpty && target.isEmpty }
-    /// 入力が、ファイルにある内容とちがう（まだ反映していない）
-    var dirty: Bool { check.entry != slots[selected] }
+    /// 入力が、保存済みの内容とちがう（まだ設定していない）。比べる先は、入力欄と同じ「最後に読めた内容」。
+    /// 一覧が読めない間、画面の `slots` は全部空に見えるが、入力欄には最後に読めた内容が出ている。`slots` と比べると、
+    /// 触っていない入力欄でも「ちがう」になり、前の内容のまま「この方向に設定」を押して、1 方向だけの一覧に書き換えてしまう。
+    /// 読めるときは `slots` と `lastGood` は同じ値なので、これまでの動きは変わらない
+    var dirty: Bool { check.entry != lastGood[selected] }
     var allEmpty: Bool { slots.allSatisfy { $0 == nil } }
 
     func refreshTrust() { trusted = ClockKeys.trusted }
 
-    /// ファイルを読み直す。選んでいる方向の中身が外から変わったときだけ、入力欄も入れ替える（入力途中の内容を消さない）
+    /// ファイルを読み直す。選んでいる方向の中身が外から変わったときだけ、入力欄も入れ替える（入力途中の内容を消さない。
+    /// 全部空にした入力欄も、書きかけとして残す）
+    /// 最後に「読めた」ときの保存済みの内容。一覧が読めない間は、画面には「全部空」と出すが、入力欄や書きかけが、
+    /// 外から変わったのか（入れ替える）、読めなかっただけなのか（そのまま）を、この内容と比べて決める
+    private var lastGood: [LauncherEntry?] = Array(repeating: nil, count: 8)
+
+    /// 一覧が読めないときは、入力欄も書きかけも書き換えない（保存済みが「空」に見えているだけ）。読めるようになったとき、
+    /// 最後に読めた内容と同じなら、そのまま残す
     func reload() {
-        let l = ClockStore.read(fileURL), old = slots[selected]
+        let l = ClockStore.read(fileURL), old = lastGood[selected]
         slots = l.slots; notices = ClockLogic.notices(l)
-        if old != slots[selected] || isBlank { loadDraft() }
+        if !l.unreadable {
+            lastGood = l.slots
+            if old != slots[selected] { loadDraft() }
+            dropStaleDrafts()
+        }
         refreshTrust()
     }
+    /// 保存済みの内容が変わった方向の書きかけは、もう戻さない（捨てる）。外から書き換えて元に戻したときに、古い書きかけが戻ってくるのも防ぐ。
+    /// 呼ぶのは、一覧が読めたとき（slots と lastGood が同じ値になった直後）だけ。読めない間は呼ばない（読めない間に、書きかけを捨てないため）
+    private func dropStaleDrafts() { drafts = drafts.filter { $0.value.base == lastGood[$0.key] } }
+
+    // ---- 方向ごとの書きかけ ----
+    // 方向を切り替えるとき、入力欄が保存済みの内容とちがえば、その方向の書きかけとして取っておく（メモリの中だけ。ファイルには、
+    // 「この方向に設定」を押すまで書かない）。戻ってきたら、書きかけを入力欄へ戻す。取っておいたあとに、その方向の保存済みの内容が
+    // 外から変わっていたら、古い書きかけは捨てて、新しい保存済みの内容を出す（選んでいる方向の規則と同じ）。
+    // 選んでいる方向の書きかけは、入力欄そのもの（drafts には、選んでいる方向を入れない）
+    private struct Draft { var base: LauncherEntry?; var name: String; var kind: String; var target: String }
+    private var drafts: [Int: Draft] = [:]
+
+    private func savedFields(_ i: Int) -> (name: String, kind: String, target: String) {
+        let s = lastGood[i]; return (s?.name ?? "", s?.kind ?? "", s?.target ?? "")
+    }
+    /// 入力欄が、保存済みの内容とちがう（全部空にしたことも含む。「まだ使えない」書きかけも含む）
+    var fieldsChanged: Bool { let s = savedFields(selected); return name != s.name || kind != s.kind || target != s.target }
+    /// 選んでいる方向のほかに、まだ設定していない書きかけがある方向の数（保存済みの内容が外から変わった方向は、数えない）
+    var otherDraftCount: Int { drafts.filter { $0.key != selected && $0.value.base == lastGood[$0.key] }.count }
+    func hasDraft(_ i: Int) -> Bool { i == selected ? fieldsChanged : (drafts[i].map { $0.base == lastGood[i] } ?? false) }
 
     func select(_ i: Int) {
         guard (0..<8).contains(i) else { return }
+        reload()                                              // ページを開いたまま、外から書き換えられていないか見る（0.2 ms ほど）。古い書きかけを、ここで捨てる
+        if fieldsChanged { drafts[selected] = Draft(base: lastGood[selected], name: name, kind: kind, target: target) } else { drafts[selected] = nil }
         selected = i; loadDraft(); message = nil
     }
+    /// 選んでいる方向の入力欄を、書きかけ（あれば）か、保存済みの内容にする。書きかけは、ここで入力欄へ移す
     private func loadDraft() {
-        let s = slots[selected]
-        name = s?.name ?? ""; kind = s?.kind ?? ""; target = s?.target ?? ""
+        if let d = drafts.removeValue(forKey: selected), d.base == lastGood[selected] {
+            name = d.name; kind = d.kind; target = d.target; return
+        }
+        let s = savedFields(selected)
+        name = s.name; kind = s.kind; target = s.target
     }
 
     /// いまの入力を、選んでいる方向に設定する
@@ -73,11 +113,15 @@ final class ClockEditor: ObservableObject {
     func loadSample() {
         let current = ClockStore.read(fileURL)
         guard current.slots.allSatisfy({ $0 == nil }) else {
-            slots = current.slots; notices = ClockLogic.notices(current); loadDraft()
+            let old = lastGood[selected]
+            slots = current.slots; lastGood = current.slots; notices = ClockLogic.notices(current)
+            if old != slots[selected] { loadDraft() }            // 入力途中の内容は、見本を入れないときは消さない（中身が外から変わったときだけ入れ替える）
+            dropStaleDrafts()
             message = ("すでに設定があるので、見本は入れませんでした（いまの内容を表示しました）", false)
             return
         }
-        commit(ClockLogic.sample, ok: "見本を入れました（上＝コピー、下＝貼り付け）")
+        let loses = fieldsChanged || otherDraftCount > 0       // 見本は全部の方向に入るので、入力の途中の内容は、どの方向のものも消える
+        commit(ClockLogic.sample, ok: "見本を入れました（上＝コピー、下＝貼り付け）" + (loses ? "。入力の途中だった内容は、見本に入れ替わりました" : ""))
     }
 
     /// 書いて、読み戻して、合っていることを確かめる。読めなかった項目があったときは、別のファイルに残したことを伝える
@@ -87,7 +131,7 @@ final class ClockEditor: ObservableObject {
         guard ClockStore.write(next, to: fileURL) else { message = ("保存できませんでした（\(fileURL.path)）", false); return }
         let back = ClockStore.read(fileURL)
         guard back.slots == next else { message = ("保存しましたが、保存した内容を読み直したら、ちがっていました。ファイルを見てください", false); reload(); return }
-        slots = back.slots; notices = ClockLogic.notices(back); loadDraft()
+        slots = back.slots; lastGood = back.slots; notices = ClockLogic.notices(back); loadDraft(); dropStaleDrafts()
         message = (text + (hadBroken ? "。読めなかった中身は、同じフォルダの clock.broken-… に残してあります" : ""), true)
     }
 
@@ -229,6 +273,9 @@ struct ClockSlotForm: View {
                 Picker("", selection: Binding(get: { e.selected }, set: { e.select($0) })) {
                     ForEach(0..<8, id: \.self) { Text("\(ClockLogic.dirNames[$0])（\(ClockEditor.clockFaces[$0])）").tag($0) }
                 }.labelsHidden().frame(width: 180)
+            }
+            if e.otherDraftCount > 0 {
+                Text("ほかの方向にも、書きかけが \(e.otherDraftCount) 件あります（まだ設定していません。その方向へ戻ると続きから書けます）").font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             field("表示名") { TextField("例：コピー（\(ClockLogic.nameLimit) 文字まで）", text: $e.name).textFieldStyle(.roundedBorder) }
             field("種類") {

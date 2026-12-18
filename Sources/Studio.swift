@@ -67,8 +67,9 @@ enum StudioPrefs {
         for (k, _) in specs { d.removeObject(forKey: k) }
         for k in alsoReset { d.removeObject(forKey: k) }
     }
-    /// 設定のリセットで一緒に忘れるもの：スクリプトの許可の記録（忘れると、また 1 本ずつ確認する＝安全側。F3）。旧 launcherApprovedHash は読まないが、残さない
-    static let alsoReset = ["launcherApproved", "launcherApprovedHash"]
+    /// 設定のリセットで一緒に忘れるもの：スクリプトの許可の記録（忘れると、また 1 本ずつ確認する＝安全側。F3）。旧 launcherApprovedHash は読まないが、残さない。
+    /// clockApproved は、クロックアクションから許可したコマンドの記録（「よく使うもの」とは別の記録）
+    static let alsoReset = ["launcherApproved", "launcherApprovedHash", "clockApproved"]
     /// 未登録キーの既定値だけ登録する（親が起動時に呼べる）
     static func register(_ d: UserDefaults = .standard) { d.register(defaults: defaultValues) }
 }

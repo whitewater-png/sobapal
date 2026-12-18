@@ -21,9 +21,11 @@ let suite = "deskpet.studio.test.\(getpid())"
 let u = UserDefaults(suiteName: suite)!
 u.set(2.0, forKey: "walkSpeed"); u.set("みけ", forKey: "petName"); u.set("keep", forKey: "chatModel"); u.set(true, forKey: "perch"); u.set("a.webp", forKey: "character")
 u.set(["abc123"], forKey: "launcherApproved"); u.set("old", forKey: "launcherApprovedHash")      // F3：スクリプトの許可の記録
+u.set(["def456"], forKey: "clockApproved")                                                       // クロックアクションから許可したコマンドの記録（S-15）
 StudioPrefs.reset(u)
 check(u.object(forKey: "walkSpeed") == nil && u.object(forKey: "petName") == nil, "リセットで新規キーが消える")
 check(u.object(forKey: "launcherApproved") == nil && u.object(forKey: "launcherApprovedHash") == nil, "リセットでスクリプトの許可の記録も消える（また 1 本ずつ確認する。F3）")
+check(u.object(forKey: "clockApproved") == nil, "リセットでクロックアクションの許可の記録も消える（また 1 本ずつ確認する。S-15）")
 check(u.string(forKey: "chatModel") == "keep" && u.bool(forKey: "perch") && u.string(forKey: "character") == "a.webp", "既存キーは保持")
 u.removePersistentDomain(forName: suite)
 

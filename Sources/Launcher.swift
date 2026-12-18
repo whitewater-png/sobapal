@@ -88,9 +88,11 @@ enum LauncherLogic {
     }
 
     /// 確認ダイアログの本文。コマンドの全文は、本文ではなく下のスクロールできる文字欄に出す
-    static func approvalMessage(_ e: LauncherEntry) -> String {
+    /// `fromClock`：クロックアクション（Clock.swift）から出すとき。許可の記録は、メニューとは別（ClockLogic.approvedKey）なので、そのことを言う
+    static func approvalMessage(_ e: LauncherEntry, fromClock: Bool = false) -> String {
         let lines = e.target.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline }).count
-        var s = "「\(e.name)」を実行します。\n下の欄が、実行する内容の全文です（\(e.target.count) 文字・\(lines) 行。長いときは欄を動かして最後まで読めます）。\n「実行する」を押すと、名前も内容も変えないかぎり、次から確認しません。内容が呼ぶほかのファイルの中身は、確かめません。"
+        let remember = fromClock ? "クロックアクションでは、次から確認しません（「よく使うもの」のメニューからは、また確認します）" : "次から確認しません"
+        var s = "「\(e.name)」を実行します。\n下の欄が、実行する内容の全文です（\(e.target.count) 文字・\(lines) 行。長いときは欄を動かして最後まで読めます）。\n「実行する」を押すと、名前も内容も変えないかぎり、\(remember)。内容が呼ぶほかのファイルの中身は、確かめません。"
         if hasBlankRun(e.target) { s += "\n空の行が続いています。欄を動かして、最後まで確かめてください。" }
         return s
     }
@@ -165,11 +167,11 @@ final class LauncherBox: NSObject {
         return sv
     }
 
-    static func askConfirm(_ e: LauncherEntry) -> Bool {
+    static func askConfirm(_ e: LauncherEntry, fromClock: Bool = false) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
         a.messageText = "「\(e.name)」を実行しますか？"
-        a.informativeText = LauncherLogic.approvalMessage(e)
+        a.informativeText = LauncherLogic.approvalMessage(e, fromClock: fromClock)
         a.accessoryView = commandView(for: e)
         a.addButton(withTitle: "実行する"); a.addButton(withTitle: "やめる")
         return a.runModal() == .alertFirstButtonReturn
@@ -217,9 +219,11 @@ final class LauncherBox: NSObject {
         return run(snapshot.entries[index])
     }
 
-    /// 1 件を開く・走らせる。メニューからも、クロックアクション（Clock.swift）からも、同じ確かめ・同じ確認（コマンドは 1 本ずつ全文）を通る
+    /// 1 件を開く・走らせる。メニューからも、クロックアクション（Clock.swift）からも、同じ確かめ・同じ確認（コマンドは 1 本ずつ全文）を通る。
+    /// 許可の記録の置き場（`approvalKey`）と確認の画面（`confirm`）は、呼ぶ側が選べる：メニューは既定（launcherApproved）、
+    /// クロックは別の記録（clockApproved）と、クロック用の確認の画面。記録は、選んだ置き場だけを読み、選んだ置き場だけに書く
     @discardableResult
-    func run(_ e: LauncherEntry) -> Bool {
+    func run(_ e: LauncherEntry, approvalKey: String = LauncherBox.approvedKey, confirm: ((LauncherEntry) -> Bool)? = nil) -> Bool {
         switch e.kind {
         case "url":
             guard let u = LauncherLogic.safeURL(e.target) else { return fail(e) }
@@ -237,7 +241,7 @@ final class LauncherBox: NSObject {
             var dir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: u.path, isDirectory: &dir), dir.boolValue else { return fail(e) }
             return NSWorkspace.shared.open(u) || fail(e)
-        case "script": return runScript(e)
+        case "script": return runScript(e, approvalKey: approvalKey, confirm: confirm ?? confirmScript)
         default: return fail(e)
         }
     }
@@ -249,12 +253,12 @@ final class LauncherBox: NSObject {
 
     /// スクリプト：/bin/zsh -c（ログインシェルにしない）。1 本ずつ、名前＋中身（全文）の印が許可済みでなければ、実行前に確認する。
     /// 見せた中身と走らせる中身は同じ `e`（メニューを開いたときに読んだ一覧のもの）
-    private func runScript(_ e: LauncherEntry) -> Bool {
+    private func runScript(_ e: LauncherEntry, approvalKey: String, confirm: (LauncherEntry) -> Bool) -> Bool {
         let mark = LauncherLogic.scriptMark(e)
-        let approved = app?.defaults.stringArray(forKey: Self.approvedKey) ?? []
+        let approved = app?.defaults.stringArray(forKey: approvalKey) ?? []
         if LauncherLogic.needsApproval(mark: mark, approved: approved) {
-            guard confirmScript(e) else { return false }
-            app?.defaults.set(LauncherLogic.approved(adding: mark, to: approved), forKey: Self.approvedKey)
+            guard confirm(e) else { return false }
+            app?.defaults.set(LauncherLogic.approved(adding: mark, to: approved), forKey: approvalKey)
         }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")

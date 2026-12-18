@@ -485,13 +485,14 @@ pressWork?.cancel()
                 if t - (rightUpSince ?? t) >= ClockLogic.releaseGrace { rightPressed = false; rightUpSince = nil; onClockAbort?() }   // 離す合図を取りこぼした（実行もメニューもしない）
             } else { rightUpSince = nil }
         }
-        guard pressed, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        guard pressed, pressedButtons() & 1 == 0 else { return }          // 左ボタンも、右ボタンと同じ差し替え口を通す（既定は本物の状態。確認用アプリが左ボタンを押している扱いを保てる）
         pressed = false; pressWork?.cancel(); longPressed = false
         if dragging { dragging = false; onDragEnd?() }        // ドラッグの終わりも取りこぼしていたら、ここで放したことにする
     }
     override func rightMouseDown(with e: NSEvent) {
-        // クロックがオフ、または Control を押しながらのクリックは、今までどおり押した瞬間にメニュー
-        guard clockEnabled?() == true, !e.modifierFlags.contains(.control), onClockDown != nil else {
+        // クロックがオフ、Control を押しながらのクリック、または左ボタンでキャラをつかんでいる間（押している・ドラッグ中）は、
+        // 今までどおり押した瞬間にメニュー（つかんで動かしている最中に、右ボタンでダイヤルや実行が始まらないように）
+        guard clockEnabled?() == true, !e.modifierFlags.contains(.control), !pressed, !dragging, onClockDown != nil else {
             if let m = menuProvider?() { NSMenu.popUpContextMenu(m, with: e, for: self) }
             return
         }

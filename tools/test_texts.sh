@@ -58,7 +58,7 @@ has   "S2 空き容量の知らせは lock: true（1 回きりなので捨てら
 
 # --- P7：リセットの確認の本文に、スクリプトの許可も消えることを書く（消えるキーは StudioPrefs.alsoReset） ---
 has   "P7 リセットの確認：コマンドの許可は消える（よく使うもの・クロックアクション共通。次から 1 本ずつ確認）" Studio.swift "「よく使うもの」とクロックアクションのコマンドの許可は消えます（次から、また 1 本ずつ確認します）"
-has   "P7 リセットで消す許可の記録（alsoReset）" Studio.swift 'static let alsoReset = ["launcherApproved", "launcherApprovedHash"]'
+has   "P7 リセットで消す許可の記録（alsoReset。クロックの clockApproved も）" Studio.swift 'static let alsoReset = ["launcherApproved", "launcherApprovedHash", "clockApproved"]'
 
 # --- 設定の説明の数字が実装と合っているか（直さなかった説明も、値が動いたら気づけるように）---
 awakeH=$(num Awake.swift 's/.*maxHold *= *\([0-9][0-9]*\.*[0-9]*\) *\* *3600.*/\1/p'); awakeH=${awakeH%.*}
@@ -133,6 +133,30 @@ code_has "$hc_tmp" 'Y(\(e.name))' && pass "Y02 has_code（自己確認）：行�
 rm -f "$hc_tmp"
 has_code "U01 実装：ASCII の配列は TISCopyCurrentASCIICapableKeyboardLayoutInputSource、前にいる配列は TISCopyCurrentKeyboardLayoutInputSource から取る（取り違えない）" ClockLogic.swift "guard let src = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),"
 has_code "U01 実装：前にいる配列は、TISCopyCurrentKeyboardLayoutInputSource から取る" ClockLogic.swift "guard let src = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),"
+# 5 件の判断（S-15・S-07・S-11・S-13・T06）の実装の要。コメントに残した行では通らない
+has_code "S-11 実装：左ボタンでキャラをつかんでいる間（押している・ドラッグ中）の右ボタンは、クロックを始めない（今までどおりメニュー）" main.swift 'guard clockEnabled?() == true, !e.modifierFlags.contains(.control), !pressed, !dragging, onClockDown != nil else {'
+has_code "S-13 実装：begin で、壊れた一覧の一言を出す（10 分に 1 回・出せたときだけ枠を使う）" Clock.swift 'if let msg = ClockLogic.brokenNotice(loaded), ClockLogic.noticeDue(last: lastBrokenNoticeAt, now: now()), notice(msg) { lastBrokenNoticeAt = now() }'
+has_code "S-15 実装：クロックの確認の画面は、クロック用の文（fromClock: true）" Clock.swift 'var confirmScript: (LauncherEntry) -> Bool = { LauncherBox.askConfirm($0, fromClock: true) }'
+has_code "S-15 実装：クロックからコマンドを動かすときは、クロックの記録と、クロック用の確認の画面を渡す" Clock.swift 'app?.launcher.run(e, approvalKey: ClockLogic.approvedKey, confirm: confirmScript)'
+has_code "S-15 実装：Launcher は、許可の記録を、渡された置き場からだけ読む" Launcher.swift 'let approved = app?.defaults.stringArray(forKey: approvalKey) ?? []'
+has_code "S-15 実装：Launcher は、許可の記録を、渡された置き場にだけ書く" Launcher.swift 'app?.defaults.set(LauncherLogic.approved(adding: mark, to: approved), forKey: approvalKey)'
+has_code "S-15 実装：メニューの既定は launcherApproved（クロックの記録を使わない）" Launcher.swift 'func run(_ e: LauncherEntry, approvalKey: String = LauncherBox.approvedKey, confirm: ((LauncherEntry) -> Bool)? = nil) -> Bool {'
+has_code "S-15 実装：クロックの記録の名前は clockApproved" ClockLogic.swift 'static let approvedKey = "clockApproved"'
+has_code "B6-02 実装：クロック用の確認の本文は、クロックから出すときだけ（fromClock を本文へ渡す）" Launcher.swift 'a.informativeText = LauncherLogic.approvalMessage(e, fromClock: fromClock)'
+has_code "R6-01 実装：吹き出しを出せるのは、邪魔しないモードでも、上書き禁止の知らせ中でもないときだけ" Clock.swift 'guard let app, ClockLogic.canNotice(quiet: app.quiet.holding, locked: app.bubble.locked) else { return false }'
+has_code "R6-02 実装：一覧が読めないときは、入力欄も書きかけも触らない（最後に読めた内容と比べる）" StudioClock.swift 'if old != slots[selected] { loadDraft() }'
+has_code "R6-02 実装：最後に読めた内容を覚える（読めないときは更新しない）" StudioClock.swift 'lastGood = l.slots'
+has_code "R6-04 実装：方向を切り替える前に、読み直す（外から書き換えられた方向の古い書きかけを戻さない）" StudioClock.swift 'reload()                                              // ページを開いたまま'
+has_code "R6-05 実装：最後に読めた内容が変わった方向の書きかけは捨てる" StudioClock.swift 'private func dropStaleDrafts() { drafts = drafts.filter { $0.value.base == lastGood[$0.key] } }'
+has_code "8 回目 実装：入力欄の「保存済み」は、最後に読めた内容（読めない間に、空に見えて書きかけが消えない）" StudioClock.swift 'let s = lastGood[i]; return (s?.name ?? "", s?.kind ?? "", s?.target ?? "")'
+has_code "8 回目 実装：書きかけの数も、最後に読めた内容を基準に数える" StudioClock.swift 'var otherDraftCount: Int { drafts.filter { $0.key != selected && $0.value.base == lastGood[$0.key] }.count }'
+has_code "R8-01 実装：「この方向に設定」の元（dirty）は、入力欄と同じ、最後に読めた内容と比べる（読めない間に、触っていない入力欄で設定できない）" StudioClock.swift 'var dirty: Bool { check.entry != lastGood[selected] }'
+has_code "B6-06 実装：見本で入力の途中の内容が消えるときは、成功の知らせに書く" StudioClock.swift '。入力の途中だった内容は、見本に入れ替わりました'
+has   "S-07 画面：書きかけの案内は、「まだ設定していません」と、戻ると続きから書けることを言う" StudioClock.swift "（まだ設定していません。その方向へ戻ると続きから書けます）"
+has_code "T06 前提：ダイヤルのラベルの置き場所は、半径の 0.70 倍（試験の labelDist と同じ）" StudioClock.swift 'labelR = R * 0.70'
+has_code "S-07 実装：方向を切り替えるとき、変えた入力は、最後に読めた内容を基準にして、書きかけとして取っておく" StudioClock.swift 'if fieldsChanged { drafts[selected] = Draft(base: lastGood[selected], name: name, kind: kind, target: target) } else { drafts[selected] = nil }'
+has_code "S-07 実装：戻ってきたら、最後に読めた内容が変わっていないときだけ、書きかけを戻す" StudioClock.swift 'if let d = drafts.removeValue(forKey: selected), d.base == lastGood[selected] {'
+has   "S-07 画面：ほかの方向にも書きかけがあることを知らせる" StudioClock.swift "ほかの方向にも、書きかけが"
 has   "T07 許可の説明（最初に出す画面）も、設定ページと同じ書き方（cmd・ctrl・opt を添え、どれか 1 つと読める）" Clock.swift "⌘（cmd）か ⌃（ctrl）を含む組み合わせ・Return などに ⌘（cmd）・⌃（ctrl）・⌥（opt）のどれか 1 つを付けた組み合わせ"
 lacks "T07 許可の説明に、「⌘⌃⌥ をぜんぶ付ける」とも読める旧い言い方が残っていない" Clock.swift "Return などに ⌘⌃⌥ を付けた組み合わせ"
 has   "T07 許可の説明：英字と数字は、いまのキー配列で探して送る（見つからなければ送らない）" Clock.swift "英字と数字は、いま使っているキー配列で、その文字が出るキーを探して送ります（見つからないときは送りません）"

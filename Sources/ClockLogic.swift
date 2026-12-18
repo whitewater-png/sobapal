@@ -251,6 +251,28 @@ enum ClockLogic {
         return out
     }
 
+    /// クロックから許可したコマンドの印（名前＋中身の SHA-256）を覚える設定の場所。「よく使うもの」の launcherApproved とは別にして、
+    /// 互いに読まない・書かない（メニューで許可したコマンドは、クロックの一振りでは、初回にもう一度確認する。手の滑りでも発火するため）
+    static let approvedKey = "clockApproved"
+
+    /// お知らせ（許可・壊れた一覧）を出す間隔。この秒数を超えてから、また出す
+    static let noticeInterval: TimeInterval = 600
+    /// 前に出した時刻から、また出してよいか。時計を戻されて「前に出した時刻」が先になっていても、出せなくならない
+    static func noticeDue(last: Date, now: Date) -> Bool { now < last || now.timeIntervalSince(last) > noticeInterval }
+    /// 吹き出しを出せるか。邪魔しないモード中と、ほかの知らせ（予定・メモなど）が「上書き禁止」で出ている間は、出せない
+    /// （出せないのに「出した」と数えると、10 分の枠だけ使い切って、一言が伝わらない）
+    static func canNotice(quiet: Bool, locked: Bool) -> Bool { !quiet && !locked }
+
+    /// 一覧が読めない・一部読めないときに、右ボタンを押した瞬間に吹き出しで出す一言（割り当てたのに動かないように見えるのを防ぐ）。無ければ nil
+    static func brokenNotice(_ l: Loaded) -> String? {
+        var parts: [String] = []
+        if l.unreadable { parts.append("一覧（clock.json）を読めませんでした") }
+        if l.invalid > 0 { parts.append("読めなかった項目が \(l.invalid) 件あります") }
+        if l.unknown > 0 { parts.append("知らない方向の名前が \(l.unknown) 件あります") }
+        guard !parts.isEmpty else { return nil }
+        return "クロックアクション：" + parts.joined(separator: "。") + "。設定の「クロックアクション」で確かめられます。"
+    }
+
     /// 危ない組み合わせへの注意（止めはしない。設定画面で気づけるようにする）
     static func danger(_ target: String) -> String? {
         guard let c = ClockKey.parse(target) else { return nil }

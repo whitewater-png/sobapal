@@ -21,6 +21,10 @@ final class ClockBox: NSObject {
     var sendKey: (ClockChord) -> Bool = { ClockKeys.post($0) }
     var explain: () -> Bool = { ClockBox.askPermission() }     // 許可を求めに行くなら true
     var requestPermission: () -> Void = { ClockKeys.prompt() }
+    /// コマンドの確認の画面（クロック用の文：ここで許可しても、「よく使うもの」のメニューからは、また確認する）。確認用アプリでは差し替える
+    var confirmScript: (LauncherEntry) -> Bool = { LauncherBox.askConfirm($0, fromClock: true) }
+    var now: () -> Date = { Date() }                           // 確認用：時計（お知らせの間隔を測る）
+    var say: ((String) -> Bool)?                               // 確認用：吹き出しの代わり（出せたら true）。nil なら本物の吹き出し
     var keyDelay: TimeInterval = 0.06                          // 右ボタンを離したあと、少し待ってからキーを送る
     /// いま前にいるアプリ（Deskpet 自身は除く）。確認の画面や許可の説明は Deskpet を前へ出すので、閉じたら、このアプリへ戻す
     var frontApp: () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0 } }
@@ -29,6 +33,7 @@ final class ClockBox: NSObject {
     var fileURL: URL = ClockBox.fileURL
     private var explained = false
     private var lastPermissionNoticeAt = Date.distantPast
+    private var lastBrokenNoticeAt = Date.distantPast
 
     init(app: App) { self.app = app; super.init() }
 
@@ -37,6 +42,9 @@ final class ClockBox: NSObject {
     // MARK: 右ボタンの流れ（PetView から）
     func begin(at p: CGPoint) {
         loaded = ClockStore.read(fileURL)                       // 毎回読み直す（設定画面や手で書き換えても追従）
+        // 一覧が読めない・一部読めないときは、吹き出しで一言（10 分に 1 回まで。出せたときだけ枠を使う）。
+        // 注意書きは設定画面にしか出ないので、これが無いと、割り当てたのに動かないように見える。ファイルには触れない
+        if let msg = ClockLogic.brokenNotice(loaded), ClockLogic.noticeDue(last: lastBrokenNoticeAt, now: now()), notice(msg) { lastBrokenNoticeAt = now() }
         dialStore?.hide()                                       // 前のダイヤルが残っていたら消す
         gesture.down(p)
         startWatch()
@@ -89,9 +97,11 @@ final class ClockBox: NSObject {
         case "script":
             // コマンドの確認の画面は Deskpet を前へ出す。閉じたら、前に使っていたアプリへ戻す（戻さないと、次のコピー・貼り付けが Deskpet 自身に届く）
             let front = frontApp()
-            app?.launcher.run(e)                                // 確認・許可の記録は「よく使うもの」と同じ道
+            // 確認の道は「よく使うもの」と同じ（全文を見せて、1 本ずつ）。許可の記録は別の場所（clockApproved）：
+            // メニューで許可したコマンドも、クロックからは、初回にもう一度確認する（クロックは手の滑りでも発火するため）
+            app?.launcher.run(e, approvalKey: ClockLogic.approvedKey, confirm: confirmScript)
             if let front { restoreApp(front) }
-        default: app?.launcher.run(e)                           // アプリ・フォルダ・ページ：Launcher と同じ道
+        default: app?.launcher.run(e)                           // アプリ・フォルダ・ページ：Launcher と同じ道（許可の記録は使わない）
         }
     }
 
@@ -117,14 +127,15 @@ final class ClockBox: NSObject {
             if let front { restoreApp(front) }
             return
         }
-        guard Date().timeIntervalSince(lastPermissionNoticeAt) > 600 else { return }
+        guard ClockLogic.noticeDue(last: lastPermissionNoticeAt, now: now()) else { return }
         // 吹き出しを出せたときだけ、10 分の枠を使う（邪魔しないモード中は出せないので、枠を使い切らない）
-        if notice("キー操作には、macOS の「アクセシビリティ」の許可が要ります（設定の「クロックアクション」から）。") { lastPermissionNoticeAt = Date() }
+        if notice("キー操作には、macOS の「アクセシビリティ」の許可が要ります（設定の「クロックアクション」から）。") { lastPermissionNoticeAt = now() }
     }
 
     @discardableResult
     private func notice(_ text: String) -> Bool {
-        guard let app, !app.quiet.holding else { return false }
+        if let say { return say(text) }
+        guard let app, ClockLogic.canNotice(quiet: app.quiet.holding, locked: app.bubble.locked) else { return false }
         app.bubble.say(text, near: app.petFrame, hold: 4)
         return true
     }

@@ -737,5 +737,51 @@ do {
         return first && second && ClockStore.read(f).slots == sample && fm.fileExists(atPath: f.appendingPathExtension("bak").path) }())
 }
 
+// ---- P：コマンドの許可の記録をクロック用に分ける（S-15）／壊れた一覧のお知らせ（S-13） ----
+do {
+    check("P 許可の記録の名前：クロックの記録は clockApproved で、「よく使うもの」の launcherApproved とは別", ClockLogic.approvedKey == "clockApproved" && ClockLogic.approvedKey != "launcherApproved")
+    let e = LauncherEntry(name: "印をつける", kind: "script", target: "echo ran")
+    let menuMsg = LauncherLogic.approvalMessage(e), clockMsg = LauncherLogic.approvalMessage(e, fromClock: true)
+    check("P 確認の本文：「よく使うもの」（既定）は、これまでの文のまま（次から確認しない・ほかのファイルの中身は確かめない）",
+          menuMsg == LauncherLogic.approvalMessage(e, fromClock: false)
+          && menuMsg.contains("「実行する」を押すと、名前も内容も変えないかぎり、次から確認しません。内容が呼ぶほかのファイルの中身は、確かめません。")
+          && !menuMsg.contains("クロックアクション"))
+    check("P 確認の本文：クロックから出すときは、クロックでだけ次から確認しないこと、「よく使うもの」のメニューからはまた確認することを言う",
+          clockMsg.contains("クロックアクションでは、次から確認しません") && clockMsg.contains("「よく使うもの」のメニューからは、また確認します")
+          && clockMsg.contains("内容が呼ぶほかのファイルの中身は、確かめません") && clockMsg.contains("「印をつける」を実行します"))
+    check("P 確認の本文：クロックでも、名前・文字数・行数・全文が下の欄にあることは変わらない", clockMsg.contains("下の欄が、実行する内容の全文です") && clockMsg.contains("8 文字") && clockMsg.contains("1 行"))
+    check("P 確認の本文：「あなた」を使わない", !menuMsg.contains("あなた") && !clockMsg.contains("あなた"))
+    // （記録が別々の場所に残ること自体は、本物の設定の記録を読む確認用アプリの試験 tools/live_clock_body.swift で確かめる）
+
+    // お知らせの間隔（10 分）
+    let t0 = Date(timeIntervalSinceReferenceDate: 1_000_000)
+    check("P お知らせの間隔：10 分（600 秒）ちょうどは、まだ（超えてから）。601 秒で出す", !ClockLogic.noticeDue(last: t0, now: t0.addingTimeInterval(600)) && ClockLogic.noticeDue(last: t0, now: t0.addingTimeInterval(601)))
+    check("P お知らせの間隔：直後・数分後は出さない／まだ一度も出していない（distantPast）なら出す", !ClockLogic.noticeDue(last: t0, now: t0) && !ClockLogic.noticeDue(last: t0, now: t0.addingTimeInterval(120)) && ClockLogic.noticeDue(last: .distantPast, now: t0))
+    check("P お知らせの間隔：時計を戻されて、前の時刻が先の時刻になっていても、出せなくならない", ClockLogic.noticeDue(last: t0.addingTimeInterval(3600), now: t0))
+    // 壊れた一覧のお知らせの文
+    check("P 壊れた一覧：何も問題が無ければ、お知らせは無い", ClockLogic.brokenNotice(ClockLogic.Loaded()) == nil)
+    var bad = ClockLogic.Loaded(); bad.unreadable = true
+    let m1 = ClockLogic.brokenNotice(bad) ?? ""
+    check("P 壊れた一覧：ファイル全体が読めないとき、そう言い、設定で確かめられることを添える", m1.contains("読めませんでした") && m1.contains("設定の「クロックアクション」") && m1.hasPrefix("クロックアクション："), m1)
+    bad = ClockLogic.Loaded(); bad.invalid = 2
+    let m2 = ClockLogic.brokenNotice(bad) ?? ""
+    check("P 壊れた一覧：読めなかった項目の件数を言う（2 件）", m2.contains("読めなかった項目が 2 件") && m2.contains("設定の「クロックアクション」"), m2)
+    bad = ClockLogic.Loaded(); bad.unknown = 1
+    let m3 = ClockLogic.brokenNotice(bad) ?? ""
+    check("P 壊れた一覧：知らない方向の名前の件数を言う（1 件）", m3.contains("知らない方向の名前が 1 件"), m3)
+    bad = ClockLogic.Loaded(); bad.invalid = 1; bad.unknown = 3
+    let m4 = ClockLogic.brokenNotice(bad) ?? ""
+    check("P 壊れた一覧：両方あれば、両方の件数を言い、文は「クロックアクション：…。…。設定の…」の形（区切りは「。」）",
+          m4 == "クロックアクション：読めなかった項目が 1 件あります。知らない方向の名前が 3 件あります。設定の「クロックアクション」で確かめられます。", m4)
+    // 吹き出しを出せるか：邪魔しないモード中と、ほかの知らせが上書き禁止で出ている間は、出せない（出せないのに枠を使わないため）
+    check("P お知らせを出せる：どちらでもないときだけ出せる", ClockLogic.canNotice(quiet: false, locked: false))
+    check("P お知らせを出せない：邪魔しないモード中", !ClockLogic.canNotice(quiet: true, locked: false))
+    check("P お知らせを出せない：ほかの知らせが上書き禁止で出ている間", !ClockLogic.canNotice(quiet: false, locked: true))
+    check("P お知らせを出せない：両方のとき", !ClockLogic.canNotice(quiet: true, locked: true))
+    check("P 壊れた一覧：長すぎない（吹き出しに収まる 100 文字以内）・「あなた」を使わない", [m1, m2, m3, m4].allSatisfy { $0.count <= 100 && !$0.contains("あなた") }, "\([m1, m2, m3, m4].map { $0.count })")
+    var ok1 = ClockLogic.Loaded(); ok1.slots[0] = LauncherEntry(name: "コピー", kind: "key", target: "cmd+c")
+    check("P 壊れた一覧：読めた項目があるだけなら、お知らせは無い", ClockLogic.brokenNotice(ok1) == nil)
+}
+
 print("ok=\(ok) ng=\(ng)")
 exit(ng == 0 ? 0 : 1)

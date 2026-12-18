@@ -38,7 +38,12 @@ func wait(_ s: Double) { let end = Date().addingTimeInterval(s); while Date() < 
             clockAction.sendKey = { sent.append($0); return true }
             clockAction.explain = { asked += 1; return true }
             clockAction.requestPermission = { prompted += 1 }
-            launcher.confirmScript = { e in confirms.append(e.name); return false }
+            var menuAsked: [String] = []
+            launcher.confirmScript = { e in menuAsked.append(e.name); return false }                // 「よく使うもの」のメニュー側の確認の画面（クロックからは呼ばれない）
+            clockAction.confirmScript = { e in confirms.append(e.name); return false }              // クロック側の確認の画面
+            var said: [String] = [], sayOK = true
+            clockAction.say = { said.append($0); return sayOK }                                    // 吹き出しの代わり（出せなかった場合も試せる）
+            var noticeNow = Date(timeIntervalSinceReferenceDate: 5_000_000); clockAction.now = { noticeNow }
             func press(_ flags: NSEvent.ModifierFlags = []) { buttons = 2; view.rightMouseDown(with: ev(.rightMouseDown, flags)) }
             func drag(_ dx: Double, _ dy: Double) { ptr = CGPoint(x: base.x + dx, y: base.y + dy); view.rightMouseDragged(with: ev(.rightMouseDragged)) }
             func release() { view.rightMouseUp(with: ev(.rightMouseUp)); buttons = 0 }
@@ -75,6 +80,68 @@ func wait(_ s: Double) { let end = Date().addingTimeInterval(s); while Date() < 
             require(menuCalls == 4 && !view.rightPressed, "オン：Control を押しながらのクリックは、今までどおり押した瞬間にメニュー（出口）")
             buttons = 0
 
+            // ---- 左ボタンを押している間の右ボタンは、クロックを始めない（S-11）：今までどおり、押した瞬間にメニュー ----
+            do {
+                let menusS11 = menuCalls
+                buttons = 1                                                         // 左ボタンを押している（確認用の差し替え口。本物のマウスの状態は読まない）
+                view.mouseDown(with: ev(.leftMouseDown))
+                require(view.pressed, "（前提）左ボタンを押している扱いになっている")
+                // 右ボタンも押した（左は押したまま）。press() は、ボタンの状態をいったん「右だけ」にしてから押すので、ここでは使わない。
+                // 左ボタンを押している間の右ボタンは、メニューを出すために実行ループを回す。その間に描画が割り込むと、「左は離れている」と見えて、押している扱いが解けてしまう
+                // （本物では、左を押したまま右を押せば、状態は最初から「両方」）。割り込んだのは SpriteKit の更新→hitTest→releaseIfUp だった（印で確かめた）
+                ptr = base; buttons = 3; view.rightMouseDown(with: ev(.rightMouseDown))
+                require(menuCalls == menusS11 + 1 && !view.rightPressed && !clockAction.watching, "左ボタンを押している間の右ボタン：クロックを始めず、押した瞬間にメニューが出る（今までどおり）")
+                drag(60, 0)
+                view.rightMouseUp(with: ev(.rightMouseUp)); buttons = 1             // 右ボタンだけ離した（左は押したまま）
+                require(menuCalls == menusS11 + 1 && clockAction.fired.isEmpty && !clockAction.window.isVisible, "左ボタンを押している間の右ボタン：動かして離しても、何も実行せず、メニューも増えない")
+                view.releaseIfUp(); clockAction.watchTick()
+                require(view.pressed, "左ボタンの「押している」扱いは、右ボタンの操作で壊れない（左ボタンは押したままなので、更新や見張りが動いても解けない）")
+                buttons = 0; view.releaseIfUp()                                     // 左ボタンも離した：押している扱いを解く
+                require(!view.pressed && !view.dragging, "（後片づけ）左ボタンを離したら、押している扱いが解ける")
+                ptr = base; press(); drag(0, 60)
+                require(view.rightPressed && clockAction.gesture.phase == .dial, "左ボタンを離したあとは、クロックが、いつもどおり使える")
+                drag(0, 0); release()                                               // 中央へ戻して離す＝取り消し（実行もメニューも無い）
+                require(clockAction.fired.isEmpty && menuCalls == menusS11 + 1, "（後片づけ）取り消した")
+                menuCalls = menusS11
+            }
+
+            // ---- 壊れた一覧（S-13）：右ボタンを押した瞬間に、吹き出しで一言（10 分に 1 回）。ファイルには触れない ----
+            do {
+                let goodJSON = try! Data(contentsOf: clockFile), menusS13 = menuCalls
+                let junk = Data("{ これは JSON ではない".utf8)
+                try! junk.write(to: clockFile)
+                func brokenFiles() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: support.path)) ?? []).filter { $0.hasPrefix("clock.broken-") } }
+                // この見本の一覧には、文字だけのキーが 1 つ入っている（読めない項目が 1 件）。ここまでに何度か右ボタンを押したが、一言は 1 回だけ出ている（10 分に 1 回）
+                require(said.count == 1 && said[0] == ClockLogic.brokenNotice(ClockLogic.Loaded(invalid: 1)), "一部読めない一覧（見本に、文字だけのキーが 1 つ）：右ボタンを何度か押しても、一言は 1 回だけ（10 分に 1 回）")
+                said = []; sayOK = true
+                noticeNow = noticeNow.addingTimeInterval(601)                       // 10 分を超えたところから、全体が読めない一覧の確認を始める
+                ptr = base; press(); release()
+                require(said == [ClockLogic.brokenNotice(ClockLogic.Loaded(unreadable: true))!] && said[0].contains("読めませんでした"), "壊れた一覧（全体が読めない）：右ボタンを押すと、吹き出しで一言出る")
+                require((try! Data(contentsOf: clockFile)) == junk && brokenFiles().isEmpty, "壊れた一覧：お知らせだけで、ファイルには触れない（バイトまで同じ・別名の退避も作らない）")
+                ptr = base; press(); release()
+                noticeNow = noticeNow.addingTimeInterval(300); ptr = base; press(); release()
+                require(said.count == 1, "壊れた一覧：10 分以内にもう一度押しても、もう出さない（5 分後も）")
+                noticeNow = noticeNow.addingTimeInterval(301); ptr = base; press(); release()
+                require(said.count == 2, "壊れた一覧：10 分を超えたら、また出す")
+                sayOK = false; noticeNow = noticeNow.addingTimeInterval(601); ptr = base; press(); release()
+                require(said.count == 3, "（前提）吹き出しを出せない状態で、お知らせを出そうとした")
+                sayOK = true; ptr = base; press(); release()
+                require(said.count == 4, "壊れた一覧：吹き出しを出せなかったときは、10 分の枠を使い切らない（次に押したとき、すぐ出る）")
+                let mixed = Data("{\"up\":{\"name\":\"x\",\"kind\":\"exec\",\"target\":\"/bin/ls\"},\"down\":{\"name\":\"貼り付け\",\"kind\":\"key\",\"target\":\"cmd+v\"}}".utf8)
+                try! mixed.write(to: clockFile)
+                noticeNow = noticeNow.addingTimeInterval(601); ptr = base; press(); release()
+                require(said.count == 5 && said[4].contains("読めなかった項目が 1 件"), "壊れた一覧（一部だけ読めない）：読めなかった件数を言う")
+                try! goodJSON.write(to: clockFile)
+                noticeNow = noticeNow.addingTimeInterval(601); ptr = base; press(); release()
+                require(said.count == 6 && said[5] == ClockLogic.brokenNotice(ClockLogic.Loaded(invalid: 1)), "元の見本の一覧（読めない項目が 1 件）に戻すと、その件数の一言が、また出る")
+                let cleanJSON = try! JSONSerialization.data(withJSONObject: ["right": ["name": "コピー", "kind": "key", "target": "cmd+c"]])
+                try! cleanJSON.write(to: clockFile)
+                noticeNow = noticeNow.addingTimeInterval(601); ptr = base; press(); release()
+                require(said.count == 6 && brokenFiles().isEmpty, "全部読める一覧なら、お知らせは出ない（別名の退避も作らない）")
+                try! goodJSON.write(to: clockFile)                                  // 後片づけ：元の見本の一覧に戻す
+                menuCalls = menusS13; said = []
+            }
+
             // ---- ダイヤル ----
             ptr = base; press(); drag(0, 60)
             require(clockAction.window.isVisible && clockAction.gesture.phase == .dial && clockAction.gesture.dir == 0, "10 以上動かすとダイヤルが出て、上を向く")
@@ -99,19 +166,48 @@ func wait(_ s: Double) { let end = Date().addingTimeInterval(s); while Date() < 
             require(!clockAction.window.isVisible && clockAction.fired.isEmpty && menuCalls == 4, "中央の円で離すと取り消し：ダイヤルが消え、実行もメニューも無い")
 
             // ---- 実行：コマンドは確認を通る（断ると走らない・許可すると走る・許可は覚える） ----
+            let upEntry = LauncherEntry(name: "印をつける", kind: "script", target: "echo ran > '\(marker.path)'"), upMark = LauncherLogic.scriptMark(upEntry)
+            let menuMark = "メニューで許可済みの別の印"                                // クロックで許可する印（upMark）とは別の印。二重に書く変更を見つけるため
+            defaults.set([menuMark, upMark], forKey: "launcherApproved")           // 「よく使うもの」のメニューでは、もう許可してある（S-15：クロックでは、初回に確認する）
             try? FileManager.default.removeItem(at: marker)
             gesture(0, 60)
-            require(clockAction.fired.count == 1 && clockAction.fired[0].kind == "script" && confirms == ["印をつける"], "上＝コマンド：確認の画面が呼ばれた")
+            require(clockAction.fired.count == 1 && clockAction.fired[0].kind == "script" && confirms == ["印をつける"] && menuAsked.isEmpty, "上＝コマンド：「よく使うもの」で許可済みでも、クロックからは初回に確認の画面が呼ばれる（クロック用の画面。メニュー側の画面は呼ばれない）")
             wait(0.6)
-            require(!FileManager.default.fileExists(atPath: marker.path), "確認で断ると、コマンドは走らない")
-            launcher.confirmScript = { e in confirms.append(e.name); return true }
+            require(!FileManager.default.fileExists(atPath: marker.path), "確認で断ると、コマンドは走らない（メニューで許可済みでも）")
+            require((defaults.stringArray(forKey: ClockLogic.approvedKey) ?? []).isEmpty && defaults.stringArray(forKey: "launcherApproved") == [menuMark, upMark], "断ったので、クロックの記録には何も残らず、メニュー側の記録は変わらない")
+            clockAction.confirmScript = { e in confirms.append(e.name); return true }
             gesture(0, 60)
             for _ in 0..<40 where !FileManager.default.fileExists(atPath: marker.path) { wait(0.1) }
             require(FileManager.default.fileExists(atPath: marker.path) && confirms.count == 2, "確認で許可すると、コマンドが走る（印のファイルができた）")
+            require(defaults.stringArray(forKey: "clockApproved") == [upMark] && defaults.stringArray(forKey: "launcherApproved") == [menuMark, upMark], "許可すると、クロックの記録（clockApproved）に印が残る。メニュー側の記録は、そのまま（増えも減りもしない）")
             try? FileManager.default.removeItem(at: marker)
             gesture(0, 60)
             for _ in 0..<40 where !FileManager.default.fileExists(atPath: marker.path) { wait(0.1) }
-            require(FileManager.default.fileExists(atPath: marker.path) && confirms.count == 2, "同じコマンドは、2 回目から確認しない（許可の記録は「よく使うもの」と同じ）")
+            require(FileManager.default.fileExists(atPath: marker.path) && confirms.count == 2, "同じコマンドは、2 回目から確認しない（クロックの記録に残っている）")
+            // 二重に書かないことの確認（クロック → メニュー）：メニュー側の記録に、この印が「無い」状態でクロックが許可する。
+            // 印がすでにあると、二重に書いても重複が除かれて値が変わらず、見つけられない
+            defaults.set([menuMark], forKey: "launcherApproved"); defaults.removeObject(forKey: "clockApproved")
+            try? FileManager.default.removeItem(at: marker)
+            let askedBefore = confirms.count
+            gesture(0, 60)
+            for _ in 0..<40 where !FileManager.default.fileExists(atPath: marker.path) { wait(0.1) }
+            require(confirms.count == askedBefore + 1 && FileManager.default.fileExists(atPath: marker.path), "（前提）クロックの記録が空なら、初めに 1 度確認が出て、許可するとコマンドが走る")
+            require(defaults.stringArray(forKey: "clockApproved") == [upMark] && defaults.stringArray(forKey: "launcherApproved") == [menuMark], "クロックで許可しても、メニューの記録には書かない（メニュー側に無かった印が、増えていない）")
+            // 逆向き：クロックで許可したコマンドも、「よく使うもの」のメニューからは、また確認する（記録が別）
+            defaults.set([menuMark], forKey: "launcherApproved"); defaults.set(["クロック側の別の印", upMark], forKey: "clockApproved")      // 逆向きの確認のために、両方の記録に別の印を入れる（upMark は、メニュー側にだけ無い）
+            try? FileManager.default.removeItem(at: marker)
+            _ = launcher.run(upEntry)
+            require(menuAsked == ["印をつける"] && !FileManager.default.fileExists(atPath: marker.path), "クロックで許可したコマンドも、メニューからは、また確認する（メニュー側の確認の画面が呼ばれ、断ると走らない）")
+            require(defaults.stringArray(forKey: "launcherApproved") == [menuMark] && defaults.stringArray(forKey: "clockApproved") == ["クロック側の別の印", upMark], "メニューで断ったので、メニュー側の記録は増えない。クロックの記録は、そのまま")
+            // メニューで許可しても、メニューの記録にだけ印が残る（クロックの記録には書かない）。クロック側に、この印が「無い」状態で確かめる（あると、二重に書いても見えない）
+            defaults.set(["クロック側の別の印"], forKey: "clockApproved")
+            launcher.confirmScript = { e in menuAsked.append(e.name); return true }
+            _ = launcher.run(upEntry)
+            for _ in 0..<40 where !FileManager.default.fileExists(atPath: marker.path) { wait(0.1) }
+            require(FileManager.default.fileExists(atPath: marker.path) && defaults.stringArray(forKey: "launcherApproved") == [menuMark, upMark], "メニューで許可すると、メニューの記録に印が残り、コマンドが走る")
+            require(defaults.stringArray(forKey: "clockApproved") == ["クロック側の別の印"], "メニューで許可しても、クロックの記録には書かない（クロック側に無かった印が、増えていない）")
+            launcher.confirmScript = { e in menuAsked.append(e.name); return false }
+            menuAsked = []
 
             // ---- 実行：キー操作 ----
             gesture(60, 0); wait(0.4)
@@ -284,6 +380,7 @@ func wait(_ s: Double) { let end = Date().addingTimeInterval(s); while Date() < 
             require(FileManager.default.fileExists(atPath: "build/live-clock-page.png"), "image build/live-clock-page.png（本物のアプリの中の設定ページ）")
             studio.model.resetNew()
             require(!clockAction.enabled && defaults.object(forKey: "clockOn") == nil, "設定のリセットで、クロックはオフ（既定）に戻る")
+            require(defaults.object(forKey: "clockApproved") == nil && defaults.object(forKey: "launcherApproved") == nil, "設定のリセットで、クロックの許可の記録も消える（また 1 本ずつ確認する）")
             press()
             require(menuCalls == menusBefore + 1 && !view.rightPressed, "オフに戻すと、また押した瞬間にメニューが出る（今までどおり）")
             buttons = 0
