@@ -329,6 +329,27 @@ resetFile(); cleanBroken()
 check("読めるときは、触っていない入力欄の dirty は false・変えれば true（これまでどおり）", { e.select(1); let a = !e.dirty; e.name = e.name + "x"; return a && e.dirty }())
 resetFile(); cleanBroken()
 
+// 読めない間だけ、画面に「押せない理由」を出す（unreadable）
+resetFile(); cleanBroken()
+check("読めるときは、unreadable は false", !e.unreadable)
+breakFile(); e.reload()
+check("読めないとき、unreadable は true", e.unreadable)
+e.select(4)
+check("読めない間に方向を切り替えても、unreadable は true のまま", e.unreadable)
+repairFile()
+check("読めるようになると、unreadable は false に戻る", !e.unreadable)
+breakFile(); e.reload(); e.loadSample()
+check("読めない一覧に見本を入れると、unreadable は false（読める一覧になった）", !e.unreadable && ClockStore.read(url).slots == ClockLogic.sample)
+resetFile(); cleanBroken()
+// 画面は「読めない」と思っているときに、外から直されて中身がある（reload を通らない）→「見本を入れる」は断り、いまの内容を表示する。そのとき unreadable も false に戻る
+breakFile(); e.reload()
+check("（前提）読めないと思っている", e.unreadable)
+_ = ClockStore.write(ClockLogic.sample, to: url)
+e.loadSample()
+check("読めない間に外から直されていて、見本を断る道でも、unreadable は false に戻る（押せない理由の 1 行が出続けない）",
+      !e.unreadable && e.message?.ok == false && e.message?.text.contains("すでに設定がある") == true && e.slots == ClockLogic.sample, "\(e.unreadable) \(e.message?.text ?? "")")
+resetFile(); cleanBroken()
+
 // 読めるうちに作った書きかけを持って、読めない間に、その方向へ戻る（書きかけは消えず、入力欄に戻る）
 e.select(3); e.name = "読めるうちの書きかけ"; e.select(0)
 check("（前提）読めるうちに作った書きかけが、ほかの方向（3）にある", e.hasDraft(3) && e.otherDraftCount == 1, "\(e.otherDraftCount)")
@@ -497,6 +518,14 @@ do {
             check("書きかけの案内：ほかの方向に書きかけがあると、画面に「書きかけが 1 件」と出る", all3.contains("書きかけが1件"), String(all3.prefix(400)))
         } else { check("書きかけの案内：描いた画面から文字を読めた", false) }
         ClockEditor.shared.select(3); ClockEditor.shared.name = savedName3; ClockEditor.shared.select(0)
+        // 読めない間は、押せない理由が画面に出る（読めるときの上の画面（all）には、出ていない）
+        check("押せない理由：読めるときは、画面に出ていない", !all.contains("読めないので"))
+        try? Data("{ これは JSON ではない".utf8).write(to: url); ClockEditor.shared.reload()
+        if let img4 = Studio.render(page: .clock, dark: false, size: CGSize(width: 780, height: 1300)), let r4 = readText(img4) {
+            let all4 = r4.items.map { $0.text }.joined(separator: "\n")
+            check("押せない理由：読めない間は、フォームの近くに「一覧が読めないので、入力欄は最後に読めたときの内容」と出ている", all4.contains("読めないので") && all4.contains("最後に読めたとき"), String(all4.suffix(500)))
+        } else { check("押せない理由：描いた画面から文字を読めた", false) }
+        _ = ClockStore.write(ClockLogic.sample, to: url); ClockEditor.shared.reload(); cleanBroken()
     } else { check("画面の文字：描いた画面を、文字認識で読めた（Vision が使えない・描けない）", false) }
 }
 

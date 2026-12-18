@@ -151,6 +151,9 @@ has_code "R6-05 実装：最後に読めた内容が変わった方向の書き�
 has_code "8 回目 実装：入力欄の「保存済み」は、最後に読めた内容（読めない間に、空に見えて書きかけが消えない）" StudioClock.swift 'let s = lastGood[i]; return (s?.name ?? "", s?.kind ?? "", s?.target ?? "")'
 has_code "8 回目 実装：書きかけの数も、最後に読めた内容を基準に数える" StudioClock.swift 'var otherDraftCount: Int { drafts.filter { $0.key != selected && $0.value.base == lastGood[$0.key] }.count }'
 has_code "R8-01 実装：「この方向に設定」の元（dirty）は、入力欄と同じ、最後に読めた内容と比べる（読めない間に、触っていない入力欄で設定できない）" StudioClock.swift 'var dirty: Bool { check.entry != lastGood[selected] }'
+has_code "R9-01 実装：「この方向に設定」のボタンは、入力が保存済みの内容とちがうときだけ押せる（読めない間に、触っていない入力欄で押せない配線）" StudioClock.swift '.disabled(r.entry == nil || !e.dirty)'
+has_code "R9-04 実装：読めない間だけ、押せない理由をフォームの下に 1 行出す" StudioClock.swift 'if e.unreadable {'
+has_code "R9-04 実装：その 1 行の言い方（入力欄は最後に読めたときの内容・変えて設定するとこの方向だけの一覧になる・元は別名で残る）" StudioClock.swift '一覧（clock.json）が読めないので、入力欄は最後に読めたときの内容です。変えて設定すると、この方向だけの一覧になります（元のファイルは、別の名前で残します）。'
 has_code "B6-06 実装：見本で入力の途中の内容が消えるときは、成功の知らせに書く" StudioClock.swift '。入力の途中だった内容は、見本に入れ替わりました'
 has   "S-07 画面：書きかけの案内は、「まだ設定していません」と、戻ると続きから書けることを言う" StudioClock.swift "（まだ設定していません。その方向へ戻ると続きから書けます）"
 has_code "T06 前提：ダイヤルのラベルの置き場所は、半径の 0.70 倍（試験の labelDist と同じ）" StudioClock.swift 'labelR = R * 0.70'

@@ -12,6 +12,8 @@ final class ClockEditor: ObservableObject {
 
     @Published private(set) var slots: [LauncherEntry?] = Array(repeating: nil, count: 8)
     @Published private(set) var notices: [String] = []
+    /// 一覧（clock.json）が、いま読めない。画面に、ボタンが押せない理由を出すために持つ（入力欄には、最後に読めた内容が出ている）
+    @Published private(set) var unreadable = false
     @Published private(set) var trusted = false
     @Published var selected = 0
     // 選んでいる方向の入力（「この方向に設定」を押すまで、ファイルには書かない）
@@ -54,7 +56,7 @@ final class ClockEditor: ObservableObject {
     /// 最後に読めた内容と同じなら、そのまま残す
     func reload() {
         let l = ClockStore.read(fileURL), old = lastGood[selected]
-        slots = l.slots; notices = ClockLogic.notices(l)
+        slots = l.slots; notices = ClockLogic.notices(l); unreadable = l.unreadable
         if !l.unreadable {
             lastGood = l.slots
             if old != slots[selected] { loadDraft() }
@@ -114,7 +116,7 @@ final class ClockEditor: ObservableObject {
         let current = ClockStore.read(fileURL)
         guard current.slots.allSatisfy({ $0 == nil }) else {
             let old = lastGood[selected]
-            slots = current.slots; lastGood = current.slots; notices = ClockLogic.notices(current)
+            slots = current.slots; lastGood = current.slots; notices = ClockLogic.notices(current); unreadable = current.unreadable
             if old != slots[selected] { loadDraft() }            // 入力途中の内容は、見本を入れないときは消さない（中身が外から変わったときだけ入れ替える）
             dropStaleDrafts()
             message = ("すでに設定があるので、見本は入れませんでした（いまの内容を表示しました）", false)
@@ -131,7 +133,7 @@ final class ClockEditor: ObservableObject {
         guard ClockStore.write(next, to: fileURL) else { message = ("保存できませんでした（\(fileURL.path)）", false); return }
         let back = ClockStore.read(fileURL)
         guard back.slots == next else { message = ("保存しましたが、保存した内容を読み直したら、ちがっていました。ファイルを見てください", false); reload(); return }
-        slots = back.slots; lastGood = back.slots; notices = ClockLogic.notices(back); loadDraft(); dropStaleDrafts()
+        slots = back.slots; lastGood = back.slots; notices = ClockLogic.notices(back); unreadable = back.unreadable; loadDraft(); dropStaleDrafts()
         message = (text + (hadBroken ? "。読めなかった中身は、同じフォルダの clock.broken-… に残してあります" : ""), true)
     }
 
@@ -319,6 +321,10 @@ struct ClockSlotForm: View {
                 Button("この方向に設定") { e.apply() }.disabled(r.entry == nil || !e.dirty)
                 Button("この方向を空にする") { e.clear() }.disabled(e.slots[e.selected] == nil)
                 Spacer()
+            }
+            if e.unreadable {                           // 読めない間は、入力欄が最後に読めた内容のまま、ダイヤルは空に見える。ボタンが押せない理由をここに出す
+                Text("一覧（clock.json）が読めないので、入力欄は最後に読めたときの内容です。変えて設定すると、この方向だけの一覧になります（元のファイルは、別の名前で残します）。")
+                    .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if let m = e.message {
                 HStack(alignment: .top, spacing: 6) {
