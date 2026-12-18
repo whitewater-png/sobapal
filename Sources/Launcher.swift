@@ -214,7 +214,12 @@ final class LauncherBox: NSObject {
     @discardableResult
     func open(index: Int) -> Bool {
         guard snapshot.entries.indices.contains(index) else { return false }
-        let e = snapshot.entries[index]
+        return run(snapshot.entries[index])
+    }
+
+    /// 1 件を開く・走らせる。メニューからも、クロックアクション（Clock.swift）からも、同じ確かめ・同じ確認（コマンドは 1 本ずつ全文）を通る
+    @discardableResult
+    func run(_ e: LauncherEntry) -> Bool {
         switch e.kind {
         case "url":
             guard let u = LauncherLogic.safeURL(e.target) else { return fail(e) }

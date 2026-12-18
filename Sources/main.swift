@@ -426,6 +426,19 @@ final class PetView: SKView {
     var onDropTextTooLarge: (() -> Void)?           // 文字が大きすぎて読まずに断るとき（案 16）
     var onPointer: (() -> Void)?                    // 体の上でマウスが動いた・入った・出た（止まっている間も届く。perf-1）
     var menuProvider: (() -> NSMenu)?
+    // クロックアクション（右ボタンを押したまま 8 方向。Clock.swift）。clockEnabled が false なら、右ボタンは今までどおり（押した瞬間にメニュー）
+    var clockEnabled: (() -> Bool)?
+    var onClockDown: ((CGPoint) -> Void)?
+    var onClockMove: ((CGPoint) -> Void)?
+    var onClockUp: ((CGPoint) -> ClockGesture.Out)?
+    var onClockAbort: (() -> Void)?
+    /// その合図（押す・動く・離す）が起きた位置（画面座標）。呼んだ瞬間のマウスの位置ではなく、イベントが持つ位置を使う
+    /// （主スレッドが少し遅れても、離したあとに動いたマウスの位置で、別の方向を実行しない）。確認用に差し替えられる
+    var clockPointer: (NSEvent) -> CGPoint = { e in e.window.map { $0.convertPoint(toScreen: e.locationInWindow) } ?? NSEvent.mouseLocation }
+    var pressedButtons: () -> Int = { NSEvent.pressedMouseButtons }  // 確認用：押しているボタン（右は 2）
+    var clockNow: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }      // 確認用：時計（取りこぼしの猶予を測る）
+    private var rightUpSince: TimeInterval?                          // 右ボタンが離れているのを、最初に見た時刻（離す合図が少し遅れて届くことがあるので、すぐには取りこぼしと決めない）
+    private(set) var rightPressed = false                            // 右ボタンを押している間（クリック透過を切り替えない）
     private(set) var dragging = false
     private(set) var pressed = false               // このキャラを押している間（クリック透過を切り替えない）
     private var grab = CGPoint.zero, start: CGPoint = .zero
@@ -463,12 +476,38 @@ pressWork?.cancel()
     }
     /// mouseUp が届かなかったとき（ほかの窓に取られたなど）に、押している扱いを解く
     func releaseIfUp() {
+        if rightPressed {
+            if pressedButtons() & 2 == 0 {
+                // ボタンは離れている。ただし、離す合図（rightMouseUp）が、まだ順番待ちで、少し遅れて届くことがある。
+                // すぐに取りこぼしと決めると、そのあとに届いた合図が捨てられ、メニューも実行も出ない。しばらく待っても来なければ、取りこぼしとする
+                let t = clockNow()
+                if rightUpSince == nil { rightUpSince = t }
+                if t - (rightUpSince ?? t) >= ClockLogic.releaseGrace { rightPressed = false; rightUpSince = nil; onClockAbort?() }   // 離す合図を取りこぼした（実行もメニューもしない）
+            } else { rightUpSince = nil }
+        }
         guard pressed, NSEvent.pressedMouseButtons & 1 == 0 else { return }
         pressed = false; pressWork?.cancel(); longPressed = false
         if dragging { dragging = false; onDragEnd?() }        // ドラッグの終わりも取りこぼしていたら、ここで放したことにする
     }
     override func rightMouseDown(with e: NSEvent) {
-        if let m = menuProvider?() { NSMenu.popUpContextMenu(m, with: e, for: self) }
+        // クロックがオフ、または Control を押しながらのクリックは、今までどおり押した瞬間にメニュー
+        guard clockEnabled?() == true, !e.modifierFlags.contains(.control), onClockDown != nil else {
+            if let m = menuProvider?() { NSMenu.popUpContextMenu(m, with: e, for: self) }
+            return
+        }
+        rightPressed = true; rightUpSince = nil
+        onClockDown?(clockPointer(e))
+    }
+    override func rightMouseDragged(with e: NSEvent) {
+        guard rightPressed else { return }
+        rightUpSince = nil
+        onClockMove?(clockPointer(e))
+    }
+    override func rightMouseUp(with e: NSEvent) {
+        guard rightPressed else { return }
+        rightPressed = false; rightUpSince = nil
+        // ほとんど動かさずに離した＝ふつうの右クリック。クロックが入っているときは、離したときにメニューを出す
+        if onClockUp?(clockPointer(e)) == .menu, let m = menuProvider?() { m.popUp(positioning: nil, at: convert(e.locationInWindow, from: nil), in: self) }
     }
 
     // 体の上のマウスの動きを知る。描かないで待っている間は、描画のたびの確認が来ないので、窓が自分で受け取って IdleGovernor へ渡す
@@ -592,6 +631,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var hover = HoverBox(app: self)           // Hover.swift    案19 のせるだけで今日の様子
     lazy var toss = TossBox(app: self)             // Toss.swift     案24 持ち上げるとぶらぶら・投げられる
     lazy var peek = PeekBox(app: self)             // Peek.swift     案23 画面のはしでひょっこり
+    //
+    // LANE-PROPS: clock
+    lazy var clockAction = ClockBox(app: self)     // Clock.swift    右ボタンを押したまま 8 方向（クロックアクション。既定オフ。名前を clock にすると、標準の clock() を隠してしまう）
     //
     var onStroke: (() -> Void)?                    // 頭なで・長押し（親が起動後にセット）
     var onPress: (() -> Void)?
@@ -727,7 +769,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let p = panel, let view else { return }
         // このキャラを押している間は切り替えない（途中で通すと mouseUp が届かず、つかんだままになる）
         view.releaseIfUp()
-        if view.dragging || view.pressed { return }
+        if view.dragging || view.pressed || view.rightPressed { return }       // 右ボタンを押している間も同じ（途中で通すと、離す合図が届かない）
         if mo.pass { if !p.ignoresMouseEvents { p.ignoresMouseEvents = true }; return }   // クリック透過
         let m = mouse ?? NSEvent.mouseLocation, f = petFrame          // mouse は確認用（マウス位置を与えて試す）
         let k = petSize.height / petHeight
@@ -785,6 +827,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.onDrop = { [weak self] urls in self?.away.touched(); self?.drop.handle(urls) }
         view.registerForDraggedTypes([.fileURL, .string])         // 文字も受ける（案 16）
         view.menuProvider = { [weak self] in self?.makeMenu() ?? NSMenu() }
+        view.clockEnabled = { [weak self] in self?.clockAction.enabled ?? false }            // クロックアクション（Clock.swift）
+        view.onClockDown = { [weak self] p in self?.away.touched(); self?.stopStroll(); self?.clockAction.begin(at: p) }
+        view.onClockMove = { [weak self] p in self?.clockAction.move(to: p) }
+        view.onClockUp = { [weak self] p in self?.clockAction.end(at: p) ?? .none }
+        view.onClockAbort = { [weak self] in self?.clockAction.abort() }
         panel.contentView = view
         applyStage(origin: restoredOrigin(default: screen))
         panel.orderFrontRegardless()

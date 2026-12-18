@@ -36,6 +36,9 @@ enum StudioPrefs {
         // LANE-SPECS: touch
         ("petToss", .bool(true)), ("petPeek", .bool(false)), ("hoverInfo", .bool(true)),   // 案 24・23・19（ひょっこりだけ既定オフ：置いていた場所が変わるため）
         //
+        // LANE-SPECS: clock
+        ("clockOn", .bool(false)),   // クロックアクション（右ボタンを押したまま 8 方向）：入れると右クリックのメニューが「離したとき」に出るので、既定はオフ
+        //
     ]
     static let moodNames = ["いつも通り", "おっとり", "元気", "甘えん坊", "しっかり者", "無口"]
     static let nameLimit = 20
@@ -72,23 +75,23 @@ enum StudioPrefs {
 // PURE-END
 
 enum StudioPage: String, CaseIterable, Identifiable {
-    case character, motion, display, watch, ai, general
+    case character, motion, display, watch, clock, ai, general
     var id: String { rawValue }
     var title: String {
         switch self { case .character: return "キャラ"; case .motion: return "動き・おしゃべり"; case .display: return "表示"
-        case .watch: return "見守り・時間"; case .ai: return "AI との会話"; case .general: return "一般" }
+        case .watch: return "見守り・時間"; case .clock: return "クロックアクション"; case .ai: return "AI との会話"; case .general: return "一般" }
     }
     var subtitle: String {
         switch self { case .character: return "名前・性格・絵"; case .motion: return "散歩と話しかけ"; case .display: return "画面・見た目"
-        case .watch: return "お知らせと作業時間"; case .ai: return "プロファイル・モデル・利用料金"; case .general: return "起動・リセット" }
+        case .watch: return "お知らせと作業時間"; case .clock: return "右ボタンを押したまま 8 方向の操作"; case .ai: return "プロファイル・モデル・利用料金"; case .general: return "起動・リセット" }
     }
     var symbol: String {
         switch self { case .character: return "heart.fill"; case .motion: return "figure.walk"; case .display: return "display"
-        case .watch: return "bell.fill"; case .ai: return "bubble.left.and.text.bubble.right.fill"; case .general: return "gearshape.fill" }
+        case .watch: return "bell.fill"; case .clock: return "scope"; case .ai: return "bubble.left.and.text.bubble.right.fill"; case .general: return "gearshape.fill" }
     }
     var tint: Color {
         switch self { case .character: return Color(red: 0.95, green: 0.45, blue: 0.62); case .motion: return Color(red: 0.98, green: 0.62, blue: 0.25)
-        case .display: return Color(red: 0.30, green: 0.60, blue: 0.95); case .watch: return Color(red: 0.35, green: 0.75, blue: 0.50)
+        case .display: return Color(red: 0.30, green: 0.60, blue: 0.95); case .watch: return Color(red: 0.35, green: 0.75, blue: 0.50); case .clock: return Color(red: 0.22, green: 0.70, blue: 0.78)
         case .ai: return Color(red: 0.62, green: 0.45, blue: 0.95); case .general: return Color(red: 0.55, green: 0.58, blue: 0.65) }
     }
 }
@@ -219,7 +222,7 @@ final class StudioModel: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
         a.messageText = "設定を初期値に戻しますか？"
-        a.informativeText = "選んだキャラ、メモ、記録、位置、AI の接続先は消えません。「よく使うもの」のスクリプトの許可は消えます（次から、また 1 本ずつ確認します）。"
+        a.informativeText = "選んだキャラ、メモ、記録、位置、AI の接続先は消えません。「よく使うもの」とクロックアクションのコマンドの許可は消えます（次から、また 1 本ずつ確認します）。"
         a.addButton(withTitle: "初期値に戻す"); a.addButton(withTitle: "やめる")
         if a.runModal() == .alertFirstButtonReturn { resetNew() }
     }
@@ -572,6 +575,7 @@ struct StudioView: View {
                     case .motion: MotionPage(m: m)
                     case .display: DisplayPage(m: m)
                     case .watch: WatchPage(m: m)
+                    case .clock: ClockPage(m: m)                  // クロックアクション（StudioClock.swift）
                     case .ai: AISettings(hub:m.hub)
                     case .general: GeneralPage(m: m)
                     }

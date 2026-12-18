@@ -57,7 +57,7 @@ if grep -nE '"[^"]*(一緒に|仲良)' Sources/Bond.swift Sources/BondBox.swift 
 has   "S2 空き容量の知らせは lock: true（1 回きりなので捨てられない）" Drop.swift 'disk_low5", "保存先の空きが 5 GB を切りました。") ?? ""), hold: 12, lock: true)'
 
 # --- P7：リセットの確認の本文に、スクリプトの許可も消えることを書く（消えるキーは StudioPrefs.alsoReset） ---
-has   "P7 リセットの確認：スクリプトの許可は消える（次から 1 本ずつ確認）" Studio.swift "「よく使うもの」のスクリプトの許可は消えます（次から、また 1 本ずつ確認します）"
+has   "P7 リセットの確認：コマンドの許可は消える（よく使うもの・クロックアクション共通。次から 1 本ずつ確認）" Studio.swift "「よく使うもの」とクロックアクションのコマンドの許可は消えます（次から、また 1 本ずつ確認します）"
 has   "P7 リセットで消す許可の記録（alsoReset）" Studio.swift 'static let alsoReset = ["launcherApproved", "launcherApprovedHash"]'
 
 # --- 設定の説明の数字が実装と合っているか（直さなかった説明も、値が動いたら気づけるように）---
@@ -67,6 +67,123 @@ netS=$(num Net.swift 's/.*downAfter *= *\([0-9][0-9]*\).*/\1/p')
 has   "数字：ネットの切断（実装 NetPure.downAfter=${netS} 秒）が説明と同じ" GuardSettings.swift "${netS:-?} 秒以上つながらない"
 eyeM=$(num BreakCare.swift 's/.*eyeEvery = \([0-9][0-9]*\).*/\1/p')
 has   "数字：目の休憩（実装 BreakLogic.eyeEvery=${eyeM} 分）が説明と同じ" AssistCards.swift "${eyeM:-?} 分ごとに"
+
+# --- T07：クロックアクションの新しい画面の文言（設定ページ・許可の説明・メニュー・サブタイトル） ---
+# 画面に出る文字（"…" と """…""" の中）だけを取り出す。コメントや名前（変数・関数）は対象にしない
+# 文字列の中の文字列（"\(a ? "あなたの" : "")"）も取り出す：外側は、中身をそのまま（\(…) の中の引用符つきで）、内側は別の 1 つとして出す。
+# コメント（// と /* */）は読み飛ばす。標準入力から読む
+lits_text() { perl -0777 -ne '
+  my $s = $_; my $n = length $s; my $i = 0;
+  my @st = (["code", "", -1]);          # [種類, たまった文字, かっこの深さ（-1 は一番外側。閉じない）]
+  while ($i < $n) {
+    my $c = substr($s, $i, 1); my $two = substr($s, $i, 2); my $t = $st[-1];
+    if ($t->[0] eq "code") {
+      if ($two eq "//") { my $e = index($s, "\n", $i); $i = $e < 0 ? $n : $e; next }
+      if ($two eq "/*") { my $e = index($s, "*/", $i + 2); $i = $e < 0 ? $n : $e + 2; next }
+      if (substr($s, $i, 3) eq "\"\"\"") { push @st, ["mstr", "", 0]; $i += 3; next }
+      if ($c eq "\"") { push @st, ["str", "", 0]; $i++; next }
+      if ($t->[2] >= 0) {
+        my $sink = $st[-2];
+        if ($c eq "(") { $t->[2]++ }
+        elsif ($c eq ")") { $t->[2]--; if ($t->[2] == 0) { $sink->[1] .= ")"; pop @st; $i++; next } }
+        $sink->[1] .= $c;
+      }
+      $i++; next;
+    }
+    if ($two eq "\\(") { $t->[1] .= $two; push @st, ["code", "", 1]; $i += 2; next }
+    if ($c eq "\\") { $t->[1] .= $two; $i += 2; next }
+    my $closes = $t->[0] eq "str" ? ($c eq "\"") : (substr($s, $i, 3) eq "\"\"\"");
+    if ($closes) {
+      print $t->[1], "\n"; pop @st; $i += $t->[0] eq "str" ? 1 : 3;
+      if ($st[-1][0] eq "code" && $st[-1][2] >= 0) { $st[-2][1] .= "\"" . $t->[1] . "\"" }
+      next;
+    }
+    if ($t->[0] eq "str" && $c eq "\n") { pop @st; $i++; next }      # 閉じていない 1 行の文字列は捨てる
+    $t->[1] .= $c; $i++;
+  }'; }
+lits() { case "$1" in
+  Studio.swift|Desktop.swift) grep -iE 'clock|クロック|右ボタン' "Sources/$1" | lits_text ;;      # 大きなファイルは、クロック関連の行だけ
+  *) lits_text < "Sources/$1" ;;
+esac; }
+has_lit()   { if lits "$2" | grep -qF -- "$3"; then pass "$1"; else fail "$1（Sources/$2 の画面の文字に「$3」が無い）"; fi; }
+lacks_lit() { if lits "$2" | grep -qF -- "$3"; then fail "$1（Sources/$2 の画面の文字に「$3」が残っている）"; else pass "$1"; fi; }
+has   "T07 設定ページ：許可は強い、と書く" StudioClock.swift "この許可は強いものです"
+has   "T07 設定ページ：心配なときは、ほかの種類だけをお使いください" StudioClock.swift "ほかの種類だけをお使いください"
+has   "T07 設定ページ：キーの定番を選ぶメニューの名前は「定番のキー」" StudioClock.swift 'Menu("定番のキー")'
+lacks "T07 設定ページ：旧メニュー名「よく使う」（「よく使うもの」の近い言い換え）が無い" StudioClock.swift 'Menu("よく使う")'
+has   "T07 設定ページ：キー欄の説明に書き方（cmd・ctrl・opt）を添える" StudioClock.swift "⌘（cmd）か ⌃（ctrl）を含む組み合わせ・Return などに ⌘（cmd）・⌃（ctrl）・⌥（opt）のどれか 1 つを付けた組み合わせ"
+# コメントの中の文字では通らない確認（行の「//」より前に、その文字がある行だけを数える）。元の行をコメントに残して中身を差し替える壊し方を見逃さないため
+# 見るのは「//」のコメントだけ。「/* */」・文字列の中・到達しない行（return のあと・#if false）は見えない（限界）。文字は環境変数で渡す（awk -v だと、バックスラッシュが解釈される）
+code_has() { LIT="$2" awk '{ lit = ENVIRON["LIT"]; i = index($0, lit); if (i > 0 && substr($0, 1, i - 1) !~ /\/\//) f = 1 } END { exit f ? 0 : 1 }' "$1"; }   # $1 のファイルの、コメントでない所に、文字 $2 がある（0＝ある）
+has_code() { if code_has "Sources/$2" "$3"; then pass "$1"; else fail "$1（Sources/$2 の、コメントでない所に「$3」が無い）"; fi; }
+has_code "U01 実装：許可の問い合わせの既定は macOS の AXIsProcessTrusted()（許可が無いのに、あると答えない）" ClockLogic.swift "static var trusted: Bool { AXIsProcessTrusted() }"
+has_code "U01 実装：ClockBox の許可の既定は ClockKeys.trusted（確認用アプリの試験は差し替えるので、既定がここで固まっていることを見る）" Clock.swift "var trusted: () -> Bool = { ClockKeys.trusted }"
+has_code "U01 実装：キーを送る既定は ClockKeys.post" Clock.swift 'var sendKey: (ClockChord) -> Bool = { ClockKeys.post($0) }'
+has_code "U01 実装：post は、ClockLayout.send（試験で確かめる）に、前にいる配列・キーボードの種類・実際の送り先（cghidEventTap）を渡す" ClockLogic.swift 'ClockLayout.send(c, layoutData: ClockLayout.currentLayoutData, currentLayoutData: ClockLayout.frontLayoutData, keyboardType: UInt32(LMGetKbdType()), post: { $0.post(tap: .cghidEventTap) })'
+has_code "T10 実装：前にいるのが自分なら、キーを送らず、「Deskpet が前に出ているので送りませんでした。」と知らせる（コメントに残した行では通らない）" Clock.swift 'if self.selfIsFront() { self.notice("「\(e.name)」のキーは、Deskpet が前に出ているので送りませんでした。'
+# has_code 自体の確認（一時ファイルで。本物のソースの言い回しに頼らない）：コメントの中だけにある文字は不合格、コードにある文字は合格、無い文字は不合格、バックスラッシュと $ を含む文字も見つける
+hc_tmp=$(mktemp "${TMPDIR:-/tmp}/hc.XXXXXX")
+printf '%s\n' 'let a = 1   // 元の行：let hidden = "Z1"' 'let note = "N(\(x)) $0"' '// let alone = "Z2"' 'let live = "Y(\(e.name))"   // 注' > "$hc_tmp"
+code_has "$hc_tmp" 'let a = 1' && pass "Y02 has_code（自己確認）：コードにある文字は見つかる" || fail "Y02 has_code（自己確認）：コードにある文字が見つからない"
+code_has "$hc_tmp" 'hidden' && fail "Y02 has_code（自己確認）：行の後ろのコメントにだけある文字（元の行を残す壊し方）を見つけてしまう" || pass "Y02 has_code（自己確認）：行の後ろのコメントにだけある文字は、見つからない"
+code_has "$hc_tmp" 'alone' && fail "Y02 has_code（自己確認）：行ぜんぶがコメントの行を見つけてしまう" || pass "Y02 has_code（自己確認）：行ぜんぶがコメントの行は、見つからない"
+code_has "$hc_tmp" 'ZZZ' && fail "Y02 has_code（自己確認）：どこにも無い文字を見つけてしまう（見つからなくても通す壊れ方）" || pass "Y02 has_code（自己確認）：どこにも無い文字は、見つからない"
+code_has "$hc_tmp" 'let note = "N(\(x)) $0"' && pass "Y02 has_code（自己確認）：バックスラッシュと \$ を含む文字も、そのまま見つかる（awk -v にすると壊れる）" || fail "Y02 has_code（自己確認）：バックスラッシュと \$ を含む文字が見つからない"
+code_has "$hc_tmp" 'Y(\(e.name))' && pass "Y02 has_code（自己確認）：行の途中までがコードで、後ろにコメントがある行の、コード側の文字は見つかる" || fail "Y02 has_code（自己確認）：コード側の文字が見つからない（行の後ろにコメントがあるとき）"
+rm -f "$hc_tmp"
+has_code "U01 実装：ASCII の配列は TISCopyCurrentASCIICapableKeyboardLayoutInputSource、前にいる配列は TISCopyCurrentKeyboardLayoutInputSource から取る（取り違えない）" ClockLogic.swift "guard let src = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),"
+has_code "U01 実装：前にいる配列は、TISCopyCurrentKeyboardLayoutInputSource から取る" ClockLogic.swift "guard let src = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),"
+has   "T07 許可の説明（最初に出す画面）も、設定ページと同じ書き方（cmd・ctrl・opt を添え、どれか 1 つと読める）" Clock.swift "⌘（cmd）か ⌃（ctrl）を含む組み合わせ・Return などに ⌘（cmd）・⌃（ctrl）・⌥（opt）のどれか 1 つを付けた組み合わせ"
+lacks "T07 許可の説明に、「⌘⌃⌥ をぜんぶ付ける」とも読める旧い言い方が残っていない" Clock.swift "Return などに ⌘⌃⌥ を付けた組み合わせ"
+has   "T07 許可の説明：英字と数字は、いまのキー配列で探して送る（見つからなければ送らない）" Clock.swift "英字と数字は、いま使っているキー配列で、その文字が出るキーを探して送ります（見つからないときは送りません）"
+has   "T07 入力欄のエラー文：英字・数字は「⌘（cmd）か ⌃（ctrl）」と、書き方を添えて言う" ClockLogic.swift "⌘（cmd）か ⌃（ctrl）を含めてください"
+has   "T07 入力欄のエラー文：Return などは「⌘（cmd）・⌃（ctrl）・⌥（opt）のどれか」と、書き方を添えて言う" ClockLogic.swift "⌘（cmd）・⌃（ctrl）・⌥（opt）のどれかを含めてください"
+has   "T07 設定ページ：許可の手順は、いったん切って、もう一度入れる" StudioClock.swift "Deskpet のスイッチをいったん切って、もう一度入れてください"
+has   "T07 設定ページ：許可は設定のリセットでは変わらない" StudioClock.swift "許可は macOS 側のものなので、設定のリセットでは変わりません"
+has   "T07 許可の説明：ただし、この許可は強いものです" Clock.swift "ただし、この許可は強いものです"
+has   "T07 許可の説明：許可しなくても、ほかの操作は使える" Clock.swift "許可しなくても、アプリ・フォルダ・ページ・コマンドの操作は使えます"
+has   "T07 メニューの行は「クロックアクションを設定…」" Clock.swift 'withTitle: "クロックアクションを設定…"'
+has   "T07 設定ページのサブタイトルは「右ボタンを押したまま 8 方向の操作」" Studio.swift '"右ボタンを押したまま 8 方向の操作"'
+lacks "T07 旧サブタイトル「右ドラッグで 8 方向の操作」が無い" Studio.swift "右ドラッグで 8 方向の操作"
+# U05：許可の説明（Clock.swift の askPermission）・吹き出し・設定ページ・一覧の注意の、安全・許可・データの文を固定する。偽や正反対への書き換えで赤になる
+has_lit "U05 許可の説明：打ったキーの内容や画面の中身は読みません、という約束" Clock.swift "Deskpet はキーを送るだけで、打ったキーの内容や画面の中身は読みません。"
+has_lit "U05 許可の説明：許可は、システム設定でいつでも外せる。許可しなくても、ほかの 4 種類の操作は使える（1 つの文）" Clock.swift "「許可を求める」を押すと、macOS の案内が出ます。許可は、システム設定の「プライバシーとセキュリティ」→「アクセシビリティ」でいつでも外せます。許可しなくても、アプリ・フォルダ・ページ・コマンドの操作は使えます。"
+has_lit "U05 許可の説明：心配なときは、許可せずに、ほかの種類（アプリ・フォルダ・ページ・コマンド）だけをお使いください" Clock.swift "心配なときは、許可せずに、ほかの種類（アプリ・フォルダ・ページ・コマンド）だけをお使いください。"
+if perl -0777 -ne 'exit(/a\.addButton\(withTitle: "許可を求める"\); a\.addButton\(withTitle: "あとで"\)\s*\n\s*return a\.runModal\(\) == \.alertFirstButtonReturn/ ? 0 : 1)' Sources/Clock.swift; then pass "U05 許可の説明：1 つ目のボタンは「許可を求める」、2 つ目は「あとで」。戻り値（許可を求めに行く）は 1 つ目のボタンのとき（順を入れ替えると、「あとで」で許可を求めに行く）"; else fail "U05 許可の説明のボタンの順と戻り値（alertFirstButtonReturn）の結びが崩れている（Sources/Clock.swift）"; fi
+has_lit "U05 吹き出し：許可が無いとき、設定の「クロックアクション」から、と案内する" Clock.swift "キー操作には、macOS の「アクセシビリティ」の許可が要ります（設定の「クロックアクション」から）。"
+has   "U05 吹き出しの「クロックアクション」は、設定のページの実際の名前" Studio.swift 'case .clock: return "クロックアクション"'
+has_lit "U05 設定ページ：ほかの種類は、許可なしで動く" StudioClock.swift "ほかの種類は、許可なしで動きます"
+has_lit "U05 設定ページ：許可の手順は、ふつうに使う Mac では、まだ確かめていない" StudioClock.swift "（この手順は、ふつうに使う Mac では、まだ確かめていません）"
+has_lit "U05 設定ページ：見本を入れた知らせは、上＝コピー、下＝貼り付け" StudioClock.swift "見本を入れました（上＝コピー、下＝貼り付け）"
+has_lit "U05 設定ページ：すでに設定があるときは、見本は入れない" StudioClock.swift "すでに設定があるので、見本は入れませんでした（いまの内容を表示しました）"
+has_lit "U05 設定ページ：読めなかった中身は、同じフォルダの clock.broken-… に残してある" StudioClock.swift "。読めなかった中身は、同じフォルダの clock.broken-… に残してあります"
+has_lit "U05 設定ページ：保存できなかったときは、そう言う" StudioClock.swift "保存できませんでした（"
+has_lit "U05 一覧の注意：読めないとき、いま保存すると、元のファイルは別の名前で残す（消える、ではない）" ClockLogic.swift "クロックアクションの一覧を読めませんでした（大きすぎるか、書き方がちがいます）。いま保存すると、元のファイルは別の名前で残します"
+has_lit "U05 危ない注意：⌘⌫ は、文章を書くアプリでは 1 行を消すことがある" ClockLogic.swift "Finder では選んだファイルをゴミ箱へ移します。文章を書くアプリでは 1 行を消すことがあります"
+has_lit "U05 危ない注意：⌃D は、ターミナルの中の画面が閉じることがある" ClockLogic.swift "ターミナルでは、入力の終わりを送ります（ターミナルの中の画面が閉じることがあります）"
+# U08・U10：キーの定番のメニューは、名前が切れない幅にする（固定の幅 90 では「定番の…」と切れた）
+has   "U10 設定ページ：キーの定番のメニューは、中身に合わせた幅（.fixedSize()）" StudioClock.swift '}.fixedSize()'
+lacks "U10 設定ページ：キーの定番のメニューに、固定の幅（.frame(width: 90)）が残っていない" StudioClock.swift '.frame(width: 90)'
+
+# 取り出しが働いていること（働かないと、下の「無い」確認が何も見ないまま合格してしまう）
+# U12：文字列の中の文字列に隠した語も拾う・コメントは拾わない・複数行の文字列を拾う（取り出しの道具そのものの確認）
+if printf '%s\n' 'let a = "\(x ? "あなたの" : "")" // "コメントの語"' | lits_text | grep -qF -- "あなたの"; then pass "U12 取り出し：文字列の中の文字列（\"\\(a ? \"あなたの\" : \"\")\"）に隠した語を拾う"; else fail "U12 取り出しが、文字列の中の文字列に隠した語を拾えない"; fi
+if printf '%s\n' 'let a = "\(x ? "あなたの" : "")" // "コメントの語"' | lits_text | grep -qF -- "コメントの語"; then fail "U12 取り出しが、コメントの中の語まで拾っている"; else pass "U12 取り出し：コメントの中の語は拾わない"; fi
+if printf '%s\n' 'let a = """' '  1 行目' '  2 行目に「ふつうの語」' '  """' 'let b = "\(f("入れ子"))後ろ"' | lits_text | grep -qF -- "ふつうの語"; then pass "U12 取り出し：複数行の文字列（\"\"\"…\"\"\"）を拾う"; else fail "U12 取り出しが、複数行の文字列を拾えない"; fi
+if printf '%s\n' 'let b = "\(f("入れ子"))後ろ"' | lits_text | grep -qF -- "後ろ"; then pass "U12 取り出し：文字列の中の \\(…) のあとの文字も拾う"; else fail "U12 取り出しが、\\(…) のあとの文字を拾えない"; fi
+n=$(grep -ciE 'clock|クロック|右ボタン' Sources/Studio.swift); if [ "${n:-0}" -ge 5 ]; then pass "U12 Studio.swift のクロック関連の行（${n} 行）を、画面の文字の取り出しの対象にしている"; else fail "U12 Studio.swift のクロック関連の行が少なすぎる（${n} 行）。取り出しの対象が空になっていないか"; fi
+n=$(grep -ciE 'clock|クロック|右ボタン' Sources/Desktop.swift); if [ "${n:-0}" -ge 1 ]; then pass "U12 Desktop.swift のクロック関連の行（${n} 行）を、画面の文字の取り出しの対象にしている"; else fail "U12 Desktop.swift のクロック関連の行が無い。取り出しの対象が空になっていないか"; fi
+has_lit "U12 画面の文字の取り出し（Studio.swift のクロック関連の行）が働く" Studio.swift "右ボタンを押したまま 8 方向の操作"
+has_lit "U12 画面の文字の取り出し（Studio.swift のリセットの確認）が働く" Studio.swift "「よく使うもの」とクロックアクションのコマンドの許可は消えます"
+for spec in "Clock.swift:ただし、この許可は強いものです" "ClockLogic.swift:アプリを終了します" "StudioClock.swift:この許可は強いものです"; do
+  f=${spec%%:*}; w=${spec#*:}; has_lit "T07 画面の文字の取り出し（${f}）が働く" "$f" "$w"
+done
+# 画面の文字に、内部の言い方・あなた・開発の言い方を混ぜない
+for f in Clock.swift ClockLogic.swift StudioClock.swift Studio.swift Desktop.swift; do
+  for w in "あなた" "fps" "hook" "キャッシュ" "プロセス" "タイマー" "ダイジェスト" "走ります" "走る" "描" "実機" "取りこぼし" "物理キー" "シェル"; do
+    lacks_lit "T07 ${f} の画面の文字に「${w}」が無い" "$f" "$w"
+  done
+done
 
 echo "ok=$ok ng=$ng"
 [ "$ng" = 0 ]

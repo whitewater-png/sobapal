@@ -142,6 +142,7 @@ extension App {
         //
         // LANE-MENU-TOP: assist
         launcher.fillMenu(menu)
+        clockAction.fillMenu(menu)                                            // クロックアクションを設定…（Clock.swift）
         //
         // LANE-MENU-TOP: bond
         //

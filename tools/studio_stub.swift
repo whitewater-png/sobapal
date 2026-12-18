@@ -15,12 +15,15 @@ enum CharacterNames {
     static func list(_ names: [String]) -> [String] { names.filter { isSafe($0) && ["webp", "png"].contains(($0 as NSString).pathExtension.lowercased()) }.sorted() }
     static func title(_ file: String) -> String { (file as NSString).deletingPathExtension }
 }
-final class Flag { var enabled: Bool; init(_ b: Bool) { enabled = b } }
+final class Flag { var enabled: Bool; var holding = false; init(_ b: Bool) { enabled = b } }
+final class BubbleStub { func say(_ text: String, near pet: NSRect, hold: TimeInterval? = nil, lock: Bool = false) {} }
 final class App: NSObject {
     let defaults = UserDefaults.standard
     var gazeOn = true, chatty = true, overlay = false
     let perch = Flag(false), macWatch = Flag(true), signals = Flag(true), autoWatch = Flag(false), quiet = Flag(true), away = Flag(true), calendar = Flag(false)
     var inBundle = false, installed = false
+    let bubble = BubbleStub()
+    var petFrame = NSRect.zero
     var petScreen: NSScreen? { NSScreen.screens.first }
     func reloadSheet(_ url: URL) -> Bool { true }
     func speak(_ text: String, hold: TimeInterval? = nil, lock: Bool = false) {}
