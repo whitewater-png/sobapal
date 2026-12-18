@@ -525,7 +525,6 @@ do {
         check("押せない理由：読めるときは、画面に出ていない", !r.items.map { $0.text }.joined().contains("変えるまで"))
         try? Data("{ これは JSON ではない".utf8).write(to: url); ClockEditor.shared.reload()
         if let img4 = Studio.render(page: .clock, dark: false, size: CGSize(width: 780, height: 1300)), let r4 = readText(img4) {
-            let all4 = r4.items.map { $0.text }.joined(separator: "\n")
             _ = Studio.writePNG(img4, to: URL(fileURLWithPath: out).appendingPathComponent("clock_unreadable_light.png"))      // 目で見て確かめるための保存
             let flat4 = r4.items.map { $0.text }.joined()
             // 文字認識は、小さい字の 1 行（英字の clock.json を含む 1 行目）を、丸ごと落とすことがある（描いた画像を目で見ると、1 行目は出ている）。
