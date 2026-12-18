@@ -323,7 +323,7 @@ struct ClockSlotForm: View {
                 Spacer()
             }
             if e.unreadable {                           // 読めない間は、入力欄が最後に読めた内容のまま、ダイヤルは空に見える。ボタンが押せない理由をここに出す
-                Text("一覧（clock.json）が読めないので、入力欄は最後に読めたときの内容です。変えて設定すると、この方向だけの一覧になります（元のファイルは、別の名前で残します）。")
+                Text("一覧（clock.json）が読めないので、入力欄は、最後に読めたときの内容です（読めたことが無いときは空です）。変えるまでは「この方向に設定」は押せません。変えて設定すると、この方向だけの一覧になります（元のファイルは、別の名前で残します）。")
                     .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if let m = e.message {

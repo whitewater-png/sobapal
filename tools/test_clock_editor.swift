@@ -311,6 +311,8 @@ let partial = Data("{\"up\":{\"name\":\"x\",\"kind\":\"exec\",\"target\":\"/bin/
 e.select(4); e.name = "入力 4"
 try! partial.write(to: url); e.reload()
 check("一部だけ読めない一覧でも、読めた方向（下）の外からの変更は、入力欄に出る", e.name == "外から部分" && e.notices.contains { $0.contains("1 件") }, "\(e.name) \(e.notices)")
+check("一部だけ読めない一覧（読めない項目 1 件）は、「読めない」ではない：unreadable は false（ほかの方向は読めている。押せない理由の 1 行は出さない）",
+      !e.unreadable && e.slots[0] == nil && e.slots[4]?.name == "外から部分", "\(e.unreadable) \(e.slots.map { $0?.name ?? "-" })")
 e.select(0); e.name = "コピー（再）"; e.kind = "key"; e.target = "cmd+c"; e.apply()
 check("一部読めない一覧へ保存したときも、読めなかった中身を退避したと、知らせに書く", e.message?.ok == true && e.message?.text.contains("clock.broken-") == true, e.message?.text ?? "")
 resetFile(); cleanBroken()
@@ -519,11 +521,17 @@ do {
         } else { check("書きかけの案内：描いた画面から文字を読めた", false) }
         ClockEditor.shared.select(3); ClockEditor.shared.name = savedName3; ClockEditor.shared.select(0)
         // 読めない間は、押せない理由が画面に出る（読めるときの上の画面（all）には、出ていない）
-        check("押せない理由：読めるときは、画面に出ていない", !all.contains("読めないので"))
+        // 文は、画面の幅で折り返されるので、行の区切りをはさまずに、つないで探す（折り返しの位置が変わっても、探せるように）
+        check("押せない理由：読めるときは、画面に出ていない", !r.items.map { $0.text }.joined().contains("変えるまで"))
         try? Data("{ これは JSON ではない".utf8).write(to: url); ClockEditor.shared.reload()
         if let img4 = Studio.render(page: .clock, dark: false, size: CGSize(width: 780, height: 1300)), let r4 = readText(img4) {
             let all4 = r4.items.map { $0.text }.joined(separator: "\n")
-            check("押せない理由：読めない間は、フォームの近くに「一覧が読めないので、入力欄は最後に読めたときの内容」と出ている", all4.contains("読めないので") && all4.contains("最後に読めたとき"), String(all4.suffix(500)))
+            _ = Studio.writePNG(img4, to: URL(fileURLWithPath: out).appendingPathComponent("clock_unreadable_light.png"))      // 目で見て確かめるための保存
+            let flat4 = r4.items.map { $0.text }.joined()
+            // 文字認識は、小さい字の 1 行（英字の clock.json を含む 1 行目）を、丸ごと落とすことがある（描いた画像を目で見ると、1 行目は出ている）。
+            // そこで、1 行目には頼らず、2 行目以降の文（「変えるまでは…押せません」）で見る。この文は、読めるときの画面には無い
+            check("押せない理由：読めない間は、フォームの近くに「変えるまでは「この方向に設定」は押せません」と出ている（読めるときの画面には出ない）",
+                  flat4.contains("変えるまで") && flat4.contains("押せません"), "「変え」を含む行：" + r4.items.filter { $0.text.contains("変え") }.map { "[\($0.text)]" }.joined())
         } else { check("押せない理由：描いた画面から文字を読めた", false) }
         _ = ClockStore.write(ClockLogic.sample, to: url); ClockEditor.shared.reload(); cleanBroken()
     } else { check("画面の文字：描いた画面を、文字認識で読めた（Vision が使えない・描けない）", false) }
