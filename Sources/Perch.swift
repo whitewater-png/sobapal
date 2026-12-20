@@ -147,6 +147,16 @@ final class Perch {
         app.scene.squash(0.05)
     }
 
+    /// 落とさずに乗るのをやめる（入力欄のそばへ行くとき。TypeFollow.swift）
+    func detach() { if perched { unperch() } }
+
+    /// 戻ったあと：足もとの窓に乗り直す。乗れなかった（窓が閉じた・動いた）うえ、地面より上なら落ちる
+    func reattachOrFall() {
+        afterDrop()
+        guard !perched, let app, let s = app.petScreen else { return }
+        if app.petOrigin.y > s.visibleFrame.minY + 1 { fall() }
+    }
+
     func cancelFlight() {
         app?.cancelAnimation("flight")
         app?.scene.airHeight = 0

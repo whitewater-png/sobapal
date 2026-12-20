@@ -634,6 +634,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var peek = PeekBox(app: self)             // Peek.swift     案23 画面のはしでひょっこり
     //
     // LANE-PROPS: clock
+    lazy var typeFollow = TypeFollowBox(app: self)     // TypeFollow.swift 文字を打つとき、入力欄のそばへ行く（既定オフ）
     lazy var clockAction = ClockBox(app: self)     // Clock.swift    右ボタンを押したまま 8 方向（クロックアクション。既定オフ。名前を clock にすると、標準の clock() を隠してしまう）
     //
     var onStroke: (() -> Void)?                    // 頭なで・長押し（親が起動後にセット）
@@ -838,6 +839,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyStage(origin: restoredOrigin(default: screen))
         panel.orderFrontRegardless()
 
+        typeFollow.start()                                         // 入力欄のそばへ行く（オフのあいだは何も読まない）
         idleTimer = every(4) { [weak self] in                      // ときどき歩く（頻度・性格は Motion.swift）
             guard let self, Double.random(in: 0..<1) < self.mo.strollChanceEvery4s else { return }
             self.stroll()
@@ -1073,7 +1075,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: 位置（前回の場所に戻す。画面構成が変わって外に出るなら右下）
     func savePosition() {
-        defaults.set([petOrigin.x, petOrigin.y], forKey: "position")
+        let o = typeFollow.originToSave(current: petOrigin)      // 入力欄のそばにいる間・跳んでいる最中は、戻る先を保存する
+        defaults.set([o.x, o.y], forKey: "position")
     }
     func restoredOrigin(default screen: NSScreen?) -> CGPoint {
         if let p = defaults.array(forKey: "position") as? [Double], p.count == 2 {
@@ -1104,7 +1107,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func stroll(force: Bool = false) {
         // 作業中（rest が idle 以外）・眠っている間は席を離れない
-        guard !strolling, !mo.reduced, !mo.concealed, !view.dragging, !perch.inFlight, scene.motion == .idle, scene.rest == .idle,
+        guard !strolling, !mo.reduced, !mo.concealed, !view.dragging, !perch.inFlight, !typeFollow.holding, scene.motion == .idle, scene.rest == .idle,
               !scene.sleeping, !peek.waiting, let s = petScreen?.visibleFrame else { return }   // ひょっこり待ち中（案 23）は散歩しない
         if !force && perch.strollTurn() { return }        // 窓に飛び乗る・飛び降りる番だった
         let range = perch.strollRange(default: s.minX...(s.maxX - petSize.width))

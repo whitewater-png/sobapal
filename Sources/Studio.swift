@@ -39,6 +39,9 @@ enum StudioPrefs {
         // LANE-SPECS: clock
         ("clockOn", .bool(false)),   // クロックアクション（右ボタンを押したまま 8 方向）：入れると右クリックのメニューが「離したとき」に出るので、既定はオフ
         //
+        // LANE-SPECS: typefollow
+        ("typeFollow", .bool(false)), ("typeFollowBack", .bool(true)),   // 入力欄のそばへ行く（キャラの居場所が変わるので、既定はオフ。docs/TYPE_FOLLOW.md）
+        //
     ]
     static let moodNames = ["いつも通り", "おっとり", "元気", "甘えん坊", "しっかり者", "無口"]
     static let nameLimit = 20
@@ -72,6 +75,13 @@ enum StudioPrefs {
     static let alsoReset = ["launcherApproved", "launcherApprovedHash", "clockApproved"]
     /// 未登録キーの既定値だけ登録する（親が起動時に呼べる）
     static func register(_ d: UserDefaults = .standard) { d.register(defaults: defaultValues) }
+}
+
+/// 「文字を打つとき、入力欄のそばへ行く」の説明（許可の状態で変える。TypeFollow.swift）
+enum TypeFollowText {
+    static let base = "打ち始めると、入力欄の横へ跳びます。クロックアクションの「キー操作」と同じ許可で、入力欄の位置と種類だけを読みます（欄の中の文字は読みません）。パスワードの欄と、「じっとしている」の間は動きません。アプリによっては位置が分からず、動かないことがあります"
+    static let noPermission = "いまは許可が無いので動きません（「クロックアクション」のページの「キー操作の許可」から許可できます）"
+    static func detail(trusted: Bool) -> String { trusted ? base : base + "。" + noPermission }
 }
 // PURE-END
 
@@ -459,6 +469,8 @@ struct MotionPage: View {
             SliderRow(m: m, key: "walkRate", title: "散歩の頻度", detail: "0 にすると散歩しません", range: 0...2, step: 0.1) { String(format: "×%.1f", $0) }
             KeyToggleRow(m: m, key: "petStill", title: "じっとしている", detail: "歩き回らず、その場に居ます")
             ToggleRow(m: m, id: "perch")
+            KeyToggleRow(m: m, key: "typeFollow", title: "文字を打つとき、入力欄のそばへ行く", detail: TypeFollowText.detail(trusted: ClockKeys.trusted))
+            KeyToggleRow(m: m, key: "typeFollowBack", title: "打ち終わったら元の場所へ戻る", detail: "30 秒打たなければ戻ります。切ると、入力欄のそばに残ります")
             KeyToggleRow(m: m, key: "petDodge", title: "マウスが近づくとよける", detail: nil, last: true)
         }
         Card("おしゃべり") {

@@ -77,8 +77,11 @@ let base: Set<String> = ["petScale", "petOpacity", "petPass", "petFade", "petDod
 let added = Set(StudioPrefs.specs.map { $0.key }).subtracting(base)
 // 30 案の文書でなく、別の文書（docs/CLOCK_ACTION.md）に書く設定キー。表の突き合わせは、その文書の節で別に行う
 let otherDocKeys: Set<String> = ["clockOn"]
+// 入力欄のそばへ行く（docs/TYPE_FOLLOW.md）に書く設定キー。表の突き合わせは、下の「入力欄のそばへ行く」の節で行う
+let typeDocKeys: Set<String> = ["typeFollow", "typeFollowBack"]
+check("入力欄のそばへ行くの設定キーが、実際に設定の一覧（specs）にある", typeDocKeys.isSubset(of: added), "\(typeDocKeys.subtracting(added))")
 check("別の文書に書く設定キーが、実際に設定の一覧（specs）にある（古い例外を残さない）", otherDocKeys.isSubset(of: added), "\(otherDocKeys.subtracting(added))")
-let mine = added.subtracting(otherDocKeys)
+let mine = added.subtracting(otherDocKeys).subtracting(typeDocKeys)
 check("新しい設定キー（\(mine.count) 個。別の文書の分を除く）が全部、表に書かれている", mine.isSubset(of: documented), "書かれていない: \(mine.subtracting(documented).sorted())")
 check("新しい設定キーが 19 個以上ある（30 案の追加分）", mine.count >= 19, "\(mine.count)")
 
@@ -135,6 +138,7 @@ for (trigger, say, why) in [
     ("kAudioDevicePropertyTransportType", "機器の名前と種類", "Call の機器の名前・種類"),
     ("TISCopyCurrentKeyboardLayoutInputSource", "| キーボードの配列 | クロックアクションの「キー操作」（英字・数字のキーを送るとき。`docs/CLOCK_ACTION.md`） | いま使っている入力の配列の表だけ（どのキーを送るか決めるため。打った内容は読みません） |", "クロックアクションのキー配列の読み取り（機器の表）"),
     ("NSWorkspace.shared.open", "既定のブラウザで開くだけ", "Launcher の url（ネットの節）"),
+    ("AXUIElementCreateSystemWide", "| 入力欄の位置と種類 | 入力欄のそばへ行く（既定オフ。`docs/TYPE_FOLLOW.md`） | フォーカスのある欄の位置・大きさ・種類と、文字を打つ位置の四角だけ（欄の中の文字は読みません。すでに許可してあるときだけ） |", "入力欄のそばへ行くの、入力欄の位置と種類の読み取り（機器の表）"),
     ("p.arguments = [\"-lc\", a.command", "ファイルをキャラに落としたときの動作", "Drop の動作（コマンドの節）"),
 ] as [(String, String, String)] where sources.contains(trigger) {
     check("P6 ソースの読み取り・実行が文書に書かれている：\(why)", doc.contains(say))
@@ -179,8 +183,11 @@ check("W08 CHANGES_30：macOS のアクセシビリティの許可は、設定�
 let axSentences = [
     "アクセシビリティの許可は、あとから足した「クロックアクション」の「キー操作」を使うとき（または設定ページの「許可を求める…」を押したとき）だけ求めます（`docs/CLOCK_ACTION.md`。この 30 の変更の機能は求めません）。",
     "macOS のアクセシビリティの許可は、設定のリセットでは変わりません。",
-    "アクセシビリティの許可は、クロックアクションの「キー操作」でキーを送るとき（または設定ページの「許可を求める…」を押したとき）だけ求めます（送るだけで、読みません。`docs/CLOCK_ACTION.md`）。",
+    "アクセシビリティの許可は、クロックアクションの「キー操作」でキーを送るとき（または設定ページの「許可を求める…」を押したとき）だけ求めます（キーは送るだけで、打った内容は読みません。`docs/CLOCK_ACTION.md`）。",
 ]
+check("U04 CHANGES_30：冒頭に、入力欄のそばへ行くは許可を新しく求めず、すでに許可してあるときだけ位置と種類を読む、と書いてある", doc.contains("あとから足した「入力欄のそばへ行く」（既定オフ）は、許可を新しく求めず、すでに許可してあるときだけ、同じ許可で入力欄の位置と種類を読みます（欄の中の文字は読みません。`docs/TYPE_FOLLOW.md`）。"))
+check("U04 CHANGES_30：機器の節に、同じ許可で読むのは入力欄の位置と種類だけ、と書いてある", doc.contains("同じ許可で読むのは、「入力欄のそばへ行く」をオンにしたときの、入力欄の位置と種類だけです（`docs/TYPE_FOLLOW.md`）。"))
+check("U04 CHANGES_30：「送るだけで、読みません」（読み取りが増えたので事実と違う言い方）が残っていない", !doc.contains("送るだけで、読みません"))
 for (i, s) in axSentences.enumerated() { check("U04 CHANGES_30 のアクセシビリティの文 \(i + 1)（冒頭・リセット・機器の節）が、完全な 1 文で書いてある", doc.contains(s), "「\(s.prefix(40))…」が無い") }
 var docWithoutAx = doc; for s in axSentences { docWithoutAx = docWithoutAx.replacingOccurrences(of: s, with: "") }
 check("U04 CHANGES_30 に、固定した 3 つの文のほかに「アクセシビリティ」を書いた文が無い（言い換えの偽の一文を足せない）", !docWithoutAx.contains("アクセシビリティ"), rx("[^。\\n]*アクセシビリティ[^。\\n]*", docWithoutAx).first?.first ?? "")
@@ -198,6 +205,34 @@ check("L5 案 14：出さない条件 4 つ（今日は言わない・目の休�
 // ---- P8：利用者向けの文に、内部の言い方を残さない（X5 で画面から消した「描く」と同じ） ----
 for w in ["タイマー", "コマにして", "判定用", "描くたび", "キャッシュ", "プロセス", "ダイジェスト"] {
     check("P8 文書に内部の言い方「\(w)」が無い", !doc.contains(w))
+}
+
+// ---- 入力欄のそばへ行く（docs/TYPE_FOLLOW.md）：既定・切り替える場所・読むものの言い方 ----
+do {
+    let tfURL = URL(fileURLWithPath: "docs/TYPE_FOLLOW.md")
+    let tfDoc = (try? String(contentsOf: tfURL, encoding: .utf8)) ?? ""
+    check("入力欄のそばへ行くの文書（docs/TYPE_FOLLOW.md）を読めた", !tfDoc.isEmpty)
+    let trows: [[String]] = tfDoc.components(separatedBy: "\n").compactMap { line in
+        guard line.hasPrefix("|") else { return nil }
+        let cells = line.split(separator: "|", omittingEmptySubsequences: false).dropFirst().dropLast().map { $0.trimmingCharacters(in: .whitespaces) }
+        return cells.count == 4 && cells.contains { $0.contains("<!--spec:") } ? Array(cells) : nil
+    }
+    for key in typeDocKeys.sorted() {
+        let hits = trows.filter { $0.contains { $0.contains("<!--spec:\(key)=") } }
+        check("入力欄の文書：設定 \(key) が表に 1 行ある", hits.count == 1)
+        guard let hit = hits.first, let actual = defaults[key] as? Bool else { check("入力欄の文書：\(key) は真偽の設定", false); continue }
+        let cell = hit[3], value = actual ? "true" : "false"
+        let visible = marker.stringByReplacingMatches(in: cell, range: NSRange(location: 0, length: (cell as NSString).length), withTemplate: "")
+        check("入力欄の文書：\(key) の既定は \(value)（設定の一覧と同じ）", cell.contains("<!--spec:\(key)=\(value)-->"))
+        check("入力欄の文書：\(key) の「既定」の言葉が \(actual ? "オン" : "オフ") と合う（\(visible)）", actual ? (visible.contains("オン") && !visible.contains("オフ")) : (visible.contains("オフ") && !visible.contains("オン")))
+        let place = hit[2]
+        check("入力欄の文書：\(key) の切り替える場所が、設定のページ名「動き・おしゃべり」で始まる", place.hasPrefix("動き・おしゃべり"))
+        for name in place.components(separatedBy: "「").dropFirst().map({ $0.components(separatedBy: "」").first! }) where !name.isEmpty {
+            check("入力欄の文書：「\(name)」は、画面の文字（引用符で囲んだ文字列）としてソースにある", sources.contains("\"\(name)\""))
+        }
+    }
+    check("入力欄の文書：欄の中の文字は読まない・この機能では許可を求めない・パスワードの欄では読まない、と書いてある",
+          tfDoc.contains("欄の中の文字や、選んでいる文字は読みません") && tfDoc.contains("許可は、この機能では求めません") && tfDoc.contains("パスワードの欄にいるとき"))
 }
 
 // ---- クロックアクション（docs/CLOCK_ACTION.md）：既定・切り替える場所・許可の言い方 ----
@@ -461,8 +496,10 @@ if CommandLine.arguments.count > 3 {
     pinned("U04 許可の表（フォルダ）：許可は要りません", "| フォルダを開く | 決めたフォルダを Finder で開く | 許可は要りません |")
     pinned("U04 D07 許可の表（ページ）：通信するのはブラウザで、Deskpet は何も送らない。許可は要りません", "| ページを開く | `https://` か `http://` で始まる住所を、既定のブラウザで開く。通信するのはブラウザで、Deskpet は何も送りません | 許可は要りません |")
     pinned("U04 許可の表（キー操作）：アクセシビリティの許可が要る", "| キー操作 | いま使っているアプリへ、⌘C などのキーを送る | macOS の「アクセシビリティ」の許可が要ります（下の節） |")
-    pinned("U04 D14 許可の使い道：キーを送るだけ。打ったキーも画面の中身も読まない。他のアプリの画面や操作を調べるためには使わない", "- **Deskpet はキーを送るだけです。打ったキーの内容や画面の中身は読みません。** アクセシビリティの許可は、他のアプリの画面や操作を調べるためには使いません。")
-    check("U04 D14 実装：他のアプリの画面を調べる道（AXUIElement・CGEvent.tapCreate）が、ソースのどこにも無い", !sources.contains("AXUIElement") && !sources.contains("CGEvent.tapCreate"))
+    pinned("U04 D14 許可の使い道：キーを送るだけ。打ったキーも画面の中身も読まない。ほかに使うのは、入力欄のそばへ行く（既定オフ）の、入力欄の位置と種類の読み取りだけ", "- **Deskpet はキーを送るだけです。打ったキーの内容や画面の中身は読みません。** アクセシビリティの許可は、キーを送るほかには、あとから足した「入力欄のそばへ行く」（既定オフ。`docs/TYPE_FOLLOW.md`）をオンにしたとき、フォーカスのある入力欄の位置と種類を読むことだけに使います（欄の中の文字や、ほかの画面の中身は読みません）。")
+    // 入力欄のそばへ行く（TypeFollow.swift）だけが、ほかのアプリの入力欄の位置と種類を読む。読む名前の許可リストは tools/test_type_follow.swift が見張る
+    let axReadFiles = ((try? FileManager.default.contentsOfDirectory(atPath: srcDir)) ?? []).filter { $0.hasSuffix(".swift") }.sorted().filter { srcFile($0).contains("AXUIElement") }
+    check("U04 D14 実装：ほかのアプリを読む道（AXUIElement）は TypeFollow.swift だけ（いま \(axReadFiles)）。キーの横取り（CGEvent.tapCreate）はどこにも無い", axReadFiles == ["TypeFollow.swift"] && !sources.contains("CGEvent.tapCreate"))
     pinned("U04 許可は強い：許可すると、ほかのアプリへキーを送れる／壊れたり乗っ取られたりしたときは影響が広がる／心配なときは、ほかの種類だけ", "- **この許可は強いものです。** 許可すると、Deskpet が、ほかのアプリへキーを送れるようになります。送るのは、ここで設定した組み合わせだけですが、Deskpet が壊れたり乗っ取られたりしたときは、そのぶん影響が広がります。心配なときは、許可せずに、ほかの種類（アプリ・フォルダ・ページ・コマンド）だけをお使いください。")
     pinned("U04 D15 文字そのものは打ち込めない", "送れるのは、次の 3 通りのどれかだけです。文字そのものを打ち込むことはできません。")
     check("U04 D15 実装：文字そのものを送る道（keyboardSetUnicodeString）が、ソースのどこにも無い", !sources.contains("keyboardSetUnicodeString"))
@@ -501,7 +538,7 @@ if CommandLine.arguments.count > 3 {
     pinnedLine("| ページを開く | `https://` か `http://` で始まる住所を、既定のブラウザで開く。通信するのはブラウザで、Deskpet は何も送りません | 許可は要りません |")
     pinnedLine("| キー操作 | いま使っているアプリへ、⌘C などのキーを送る | macOS の「アクセシビリティ」の許可が要ります（下の節） |")
     pinnedLine("- 「キー操作」を使うとき、許可がなければ、何を許すのかを説明して、macOS の許可の案内を出します。説明は、起動してから最初の 1 回だけです。**その回は、キーは送られません**（許可したあと、もう一度操作してください）。そのあとは、吹き出しで一言（10 分に 1 回まで。邪魔しないモード中は出ません）か、設定画面の「キー操作の許可」で状態を見られます。")
-    pinnedLine("- **Deskpet はキーを送るだけです。打ったキーの内容や画面の中身は読みません。** アクセシビリティの許可は、他のアプリの画面や操作を調べるためには使いません。")
+    pinnedLine("- **Deskpet はキーを送るだけです。打ったキーの内容や画面の中身は読みません。** アクセシビリティの許可は、キーを送るほかには、あとから足した「入力欄のそばへ行く」（既定オフ。`docs/TYPE_FOLLOW.md`）をオンにしたとき、フォーカスのある入力欄の位置と種類を読むことだけに使います（欄の中の文字や、ほかの画面の中身は読みません）。")
     pinnedLine("- **この許可は強いものです。** 許可すると、Deskpet が、ほかのアプリへキーを送れるようになります。送るのは、ここで設定した組み合わせだけですが、Deskpet が壊れたり乗っ取られたりしたときは、そのぶん影響が広がります。心配なときは、許可せずに、ほかの種類（アプリ・フォルダ・ページ・コマンド）だけをお使いください。")
     pinnedLine("- 送れるのは、次の 3 通りのどれかだけです。文字そのものを打ち込むことはできません。")
     pinnedLine("- 英字・数字のキーは、いま使っている英字入力のキー配列で、その文字が出るキーを探して送ります。QWERTY・ABC では、これまでどおり、QWERTY と同じ位置のキーを送ります（ABC は機械の試験で確かめました。JIS のキーボードの ABC は、**未確認**です）。探しても見つからなければ、キーは送らず、吹き出しで「キーを送れませんでした（いまのキー配列で、そのキーが見つからないことがあります）」と知らせます。矢印・Space・Return・Esc・F キーは、配列に関係なく、同じキーの位置を送ります。")

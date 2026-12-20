@@ -299,7 +299,7 @@ final class MotionKit {
 
         // 回避：マウスが近づいたら離れる（動きを減らす設定・眠っている間・つかまれている間はしない）
         if cached.dodge, !reduced, !down, !hidden, Date() >= dodgeAt, !app.strolling, !scene.sleeping, !app.peek.waiting,
-           !app.perch.inFlight, scene.motion == .idle, scene.rest == .idle {
+           !app.perch.inFlight, !app.typeFollow.holding, scene.motion == .idle, scene.rest == .idle {
             let c = CGPoint(x: f.midX, y: f.midY)
             if hypot(m.x - c.x, m.y - c.y) < max(60, f.width * 0.55), let s = app.petScreen?.visibleFrame {
                 dodgeAt = Date().addingTimeInterval(1.5)
@@ -335,7 +335,7 @@ extension App {
 
     /// キャラを指定の画面（可視領域の右下）へ移す
     func movePet(to screen: NSScreen) {
-        stopStroll(); perch.cancelFlight()
+        stopStroll(); perch.cancelFlight(); typeFollow.cancelFlight()
         applyStage(origin: MotionPure.homeOrigin(visible: screen.visibleFrame, size: petSize))
         clampToScreen(); savePosition()
     }
@@ -356,6 +356,7 @@ extension App {
         let start = petOrigin.x
         let d = abs(x - start)
         guard d > 30, !strolling else { return }
+        typeFollow.cancelFlight()                            // 入力欄のそばへ跳んでいる途中なら止める（同じ位置を 2 つの動きで書き合わない）
         let dir: Double = x > start ? 1 : -1
         let speed = mo.walkSpeed
         let vmax = fast ? speed * 1.8 : speed, ta = 0.3, total = d / vmax + ta

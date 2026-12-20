@@ -36,6 +36,7 @@ extension App {
         away.touched()                                   // 眠っていたら起こす
         peek.leave()                                     // 画面のはしでひょっこり待っていたら、やめて歩いてくる（案 23）
         stopStroll()
+        typeFollow.cancelFlight()                        // 入力欄のそばへ跳んでいる途中・読みかけなら止める（呼んだのに入力欄へ戻されない）
         // マウスが別の画面にあるときは、その画面へ移ってから歩く
         if let s = NSScreen.screens.first(where: { $0.frame.contains(m) }), s != petScreen { movePet(to: s) }
         guard let vis = petScreen?.visibleFrame, vis.maxX - petSize.width >= vis.minX else { return false }
@@ -47,7 +48,7 @@ extension App {
             if !mo.reduced { scene.play(.waving, loops: 1) }
             return true
         case .walk(let x):
-            if mo.reduced { movePet(to: CGPoint(x: x, y: petOrigin.y)); savePosition() }   // 「じっとしている」ときは歩かず、その場で寄る
+            if mo.reduced { typeFollow.cancelFlight(); movePet(to: CGPoint(x: x, y: petOrigin.y)); savePosition() }   // 「じっとしている」ときは歩かず、その場で寄る
             else { walkTo(x: x, fast: true) }
             return true
         }
