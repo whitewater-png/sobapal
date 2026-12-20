@@ -735,8 +735,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, let last = self.lastFrameTime else { return }
             guard CACurrentMediaTime() - last > 0.25 else { return }
             if self.idle.paused { self.idle.watchdog(); return }      // 描かずに待っている最中（起こす時刻を過ぎても止まったままなら起こす）
-            if self.tweens.isEmpty && self.frameHooks.isEmpty && self.view?.pressed != true,
-               (self.mo.concealed || CGDisplayIsAsleep(CGMainDisplayID()) != 0) { return }
+            let dark = self.mo.concealed || CGDisplayIsAsleep(CGMainDisplayID()) != 0
+            if !dark || self.idle.kickPending { self.idle.renderWatchdog() }   // 止めていないのに描かれない（SpriteKit が戻らない）なら立て直す。止めた分は暗くても戻す
+            if self.tweens.isEmpty && self.frameHooks.isEmpty && self.view?.pressed != true, dark { return }
             self.frame(CACurrentMediaTime())
         }
     }

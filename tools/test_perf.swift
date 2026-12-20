@@ -213,6 +213,18 @@ let flags: [WritableKeyPath<IdlePure.Busy, Bool>] = [\.tweens, \.dragging, \.pre
 check(flags.count == 11 && IdlePure.mayPause(enabled: true, busy: IdlePure.Busy()), "何も無ければ止めてよい")
 check(!IdlePure.mayPause(enabled: false, busy: IdlePure.Busy()), "設定がオフなら止めない（今まで通り毎回描く）")
 for (i, f) in flags.enumerated() { var b = IdlePure.Busy(); b[keyPath: f] = true; check(!IdlePure.mayPause(enabled: true, busy: b) && b.any, "理由 #\(i) が 1 つでもあれば止めない") }
+
+// 描画の立て直し（止めていないのに描かれない＝SpriteKit が戻らない固まり）
+let noWake = -Double.infinity
+check(IdlePure.stallLimit == 1.0 && IdlePure.kickGap == 2.0, "立て直し：1 秒描かれなければ・2 秒に 1 回まで")
+check(IdlePure.needsKick(paused: false, now: 10, lastDraw: 8.9, lastWake: noWake, lastKick: -.infinity), "止めていないのに 1.1 秒描かれていなければ立て直す")
+check(!IdlePure.needsKick(paused: false, now: 10, lastDraw: 9.0, lastWake: noWake, lastKick: -.infinity), "ちょうど 1 秒なら、まだ立て直さない")
+check(!IdlePure.needsKick(paused: false, now: 10, lastDraw: 9.5, lastWake: noWake, lastKick: -.infinity), "描かれていれば立て直さない")
+check(!IdlePure.needsKick(paused: true, now: 10, lastDraw: 0, lastWake: noWake, lastKick: -.infinity), "本当に止めている間は立て直さない（電池のため）")
+check(!IdlePure.needsKick(paused: false, now: 10, lastDraw: 0, lastWake: noWake, lastKick: 8.5), "前の立て直しから 2 秒たっていなければ、もう一度はしない")
+check(IdlePure.needsKick(paused: false, now: 10, lastDraw: 0, lastWake: noWake, lastKick: 7.9), "2 秒たてば、もう一度立て直す")
+check(!IdlePure.needsKick(paused: false, now: 10, lastDraw: 8.95, lastWake: 9.98, lastKick: -.infinity), "止めていたのを起こした直後は、止めていた間（ハートビートの 1 秒）を数えない")
+check(IdlePure.needsKick(paused: false, now: 10, lastDraw: 8.0, lastWake: 8.9, lastKick: -.infinity), "起こしてからも 1 秒より長く描かれなければ立て直す")
 // 描画回数の見積もり：表示の更新 20 回/秒のもとで、待機のコマ送り＋呼吸の段だけ描く（実際の描画ではなく、時刻の計算の確認）
 func simulate(_ durs: [Double], seconds: Double, fps: Double = 20) -> Double {
     var idx = 0, next = IdlePure.jittered(durs[0], unit: 0.37), wakeAt = 0.0, draws = 0, tick = 0.0

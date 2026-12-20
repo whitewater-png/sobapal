@@ -68,6 +68,16 @@ enum IdlePure {
     }
     /// 止めてよいか。設定がオフなら止めない（今まで通り毎回描く）
     static func mayPause(enabled: Bool, busy: Busy) -> Bool { enabled && !busy.any }
+
+    // 描画の立て直し：isPaused を false に戻しても、SpriteKit がそのまま 1 回も描かなくなることがある
+    // （2026-12 実測。止める・起こすを繰り返すと、数十回に 1 回ほど。キャラが滑るだけでコマが進まず「固まる」）
+    static let stallLimit = 1.0                      // 止めていないのに、これだけ描かれなければ立て直す
+    static let kickGap = 2.0                         // 立て直しは、この秒数に 1 回まで
+    /// 立て直すか。止めていない（paused でない）・最後に描いた（または止めていたのを起こした）時刻から stallLimit 秒より長い・
+    /// 前の立て直しから kickGap 秒より長い。起こした時刻も数えるのは、止めていた間（最長 heartbeat 秒）を「描かれない」と数えないため
+    static func needsKick(paused: Bool, now: Double, lastDraw: Double, lastWake: Double, lastKick: Double) -> Bool {
+        !paused && now - max(lastDraw, lastWake) > stallLimit && now - lastKick > kickGap
+    }
 }
 // PURE-END
 
@@ -82,6 +92,7 @@ final class IdleGovernor {
     private var wakeTimer: Timer?
     private var wakeAt = 0.0
     private var lastDraw = CACurrentMediaTime()
+    private var lastWake = -Double.infinity              // 止めていたのを最後に起こした時刻（描画の立て直しで、止めていた間を数えないため）
     private var holdUntil = 0.0                          // この時刻まではマウスの動きに合わせて描き続ける
     private var monitors: [Any] = []
     private var nearTimer: Timer?
@@ -105,8 +116,9 @@ final class IdleGovernor {
     func wake() {
         token &+= 1
         wakeTimer?.invalidate(); wakeTimer = nil
+        if kickPending { kickPending = false; if !paused { app?.view?.isPaused = false } }   // 立て直しの途中なら戻す
         guard paused else { return }
-        paused = false; wakeCount += 1
+        paused = false; wakeCount += 1; lastWake = CACurrentMediaTime()
         app?.view?.isPaused = false
     }
 
@@ -129,7 +141,7 @@ final class IdleGovernor {
 
     private func pauseNow(token t: Int) {
         guard enabled, t == token, !paused, let view = app?.view else { return }
-        paused = true; pauseCount += 1
+        paused = true; pauseCount += 1; kickPending = false  // 本当に止める（立て直しの戻しは要らなくなる）
         view.isPaused = true
     }
 
@@ -147,6 +159,29 @@ final class IdleGovernor {
         guard paused, CACurrentMediaTime() > wakeAt + 0.5 else { return }
         wake()
     }
+
+    /// 描画が戻らないときの立て直し（予備のタイマーから。画面がスリープ・隠している間は呼ばれない）。
+    /// 止めていないのに 1 秒より長く 1 回も描かれていなければ、いったん止めて、次の回（予備のタイマーの次の回か wake）で戻す
+    /// （こうすると描き始める。実測）。戻すのを DispatchQueue.main.async にしないのは、主キューの処理の中で入れ子のループ
+    /// （確認ダイアログなど）が回っている間は走らず、止めたまま残るため。予備のタイマーは .common なので、その間も回る
+    private(set) var kickCount = 0                       // 確認用：立て直した回数
+    private(set) var kickPending = false                 // 立て直しで止めて、まだ戻していない
+    private var lastKick = -Double.infinity
+    func renderWatchdog(now: Double = CACurrentMediaTime()) {
+        guard let app, let view = app.view else { return }
+        if kickPending {                                     // 前の回に止めた分を戻す（そのあいだに本当に止めたのなら、止めたまま）
+            kickPending = false
+            if !paused { view.isPaused = false }
+            return
+        }
+        guard app.panel?.isVisible == true, !view.isPaused,
+              IdlePure.needsKick(paused: paused, now: now, lastDraw: lastDraw, lastWake: lastWake, lastKick: lastKick) else { return }
+        lastKick = now; kickCount += 1
+        kickPending = true
+        view.isPaused = true
+    }
+    /// 最後に描いた時刻（確認用）
+    var lastDrawTime: Double { lastDraw }
 
     /// いま描き続ける理由（確認用）
     func busyNow() -> IdlePure.Busy { busy(CACurrentMediaTime()) }
