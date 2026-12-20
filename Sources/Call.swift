@@ -85,6 +85,16 @@ enum CallPure {
         return false
     }
 
+    /// 通話ではないのにマイクを開き続けるアプリ（音声入力・AI エージェントの待ち受けなど）。この識別名で始まるプロセスの入力は、通話の判定に数えない。
+    /// 数えると、そのアプリが動いている間ずっと「通話中」になり、邪魔しないモードで吹き出しが全部預かりになって出なくなる（2026-12-20 Hermes で実際に起きた）。
+    /// 足したいアプリは defaults の quietCallIgnoreApps（文字列の配列）に識別名を書く
+    static let ignoredInputApps = ["com.nousresearch.hermes"]
+
+    static func isIgnoredInputApp(bundleID: String?, extra: [String] = []) -> Bool {
+        guard let id = bundleID, !id.isEmpty else { return false }
+        return (ignoredInputApps + extra).contains { !$0.isEmpty && (id == $0 || id.hasPrefix($0 + ".")) }
+    }
+
     /// マイクとカメラをまとめる。どちらかが使用中なら使用中。両方読めなければ nil
     static func combine(audio: Bool?, camera: Bool?) -> Bool? {
         if audio == true || camera == true { return true }
@@ -164,7 +174,20 @@ enum CallProbe {
         guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size) == noErr else { return nil }
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
         guard size > 0, AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &ids) == noErr else { return nil }
-        return CallPure.processInputVerdict(ids.map { caUInt32($0, kAudioProcessPropertyIsRunningInput) })       // 読めなかったプロセスが半分を超えたら nil（F8）
+        let extra = UserDefaults.standard.stringArray(forKey: "quietCallIgnoreApps") ?? []
+        return CallPure.processInputVerdict(ids.map { id -> UInt32? in
+            // 通話ではないアプリ（Hermes など）の入力は「入力していない」として数える。識別名が読めないプロセスは今までどおり
+            if CallPure.isIgnoredInputApp(bundleID: caBundleID(id), extra: extra) { return 0 }
+            return caUInt32(id, kAudioProcessPropertyIsRunningInput)
+        })       // 読めなかったプロセスが半分を超えたら nil（F8）
+    }
+
+    private static func caBundleID(_ proc: AudioObjectID) -> String? {
+        var a = caAddress(kAudioProcessPropertyBundleID)
+        var size = UInt32(MemoryLayout<CFString?>.size)
+        var s: Unmanaged<CFString>?
+        let st = withUnsafeMutablePointer(to: &s) { AudioObjectGetPropertyData(proc, &a, 0, nil, &size, $0) }
+        return st == noErr ? s?.takeRetainedValue() as String? : nil
     }
 
     // CoreMediaIO

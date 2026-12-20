@@ -57,6 +57,13 @@ check("プロセスの入力: 読めないのが半分を超えたら nil（機�
 check("プロセスの入力: 1 つも読めない・一覧が空なら nil", CallPure.processInputVerdict([nil, nil]) == nil && CallPure.processInputVerdict([]) == nil)
 check("入力の補正: 機器が使用中でなければ、プロセスの値に関わらず使用中でない", CallPure.refineAudio(devices: false, processInput: true) == false)
 check("入力の補正: 機器が不明なら不明", CallPure.refineAudio(devices: nil, processInput: true) == nil)
+// 2026-12-20：Hermes がマイクを開き続けて「通話中」になり、吹き出しが全部預かりになった。通話ではないアプリの入力は数えない
+check("無視するアプリ: Hermes 本体とヘルパーは数えない", CallPure.isIgnoredInputApp(bundleID: "com.nousresearch.hermes") && CallPure.isIgnoredInputApp(bundleID: "com.nousresearch.hermes.helper"))
+check("無視するアプリ: 通話アプリ・名前が似ているだけのものは数える", !CallPure.isIgnoredInputApp(bundleID: "us.zoom.xos") && !CallPure.isIgnoredInputApp(bundleID: "com.nousresearch.hermesx") && !CallPure.isIgnoredInputApp(bundleID: nil) && !CallPure.isIgnoredInputApp(bundleID: ""))
+check("無視するアプリ: 利用者が足した識別名も数えない（空文字は無効）", CallPure.isIgnoredInputApp(bundleID: "com.example.dictation.helper", extra: ["com.example.dictation"]) && !CallPure.isIgnoredInputApp(bundleID: "us.zoom.xos", extra: [""]))
+// 無視するアプリの入力を 0 に置き換えると、Hermes だけがマイクを開いているときは「入力なし」、Zoom が一緒なら「入力あり」
+check("無視するアプリ: Hermes だけが入力 → 通話中にならない", CallPure.refineAudio(devices: true, processInput: CallPure.processInputVerdict([0, 0, 0])) == false)
+check("無視するアプリ: Hermes と通話アプリが入力 → 通話中", CallPure.refineAudio(devices: true, processInput: CallPure.processInputVerdict([0, 1, 0])) == true)
 
 // ===== 案 3 の一部 =====
 check("Zoom: 起動していないときは走査しない", !QuietPure.needsProcessScan(bundleIDs: ["com.apple.finder", "com.google.Chrome"]))
