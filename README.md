@@ -1,69 +1,137 @@
-# deskpet
+# Sobapal（そばパル）for Mac
 
-**30 の変更点** → [新しいところのまとめ（何が起きるか・設定のどこで切れるか・既定。ネット・コマンド・機器を読むものの一覧つき）](docs/CHANGES_30.md)。
+> **あなたの Mac の、すぐそばに。**
+> 入力欄のすぐ横へぴょんと来て、2 本指ひと振りで作業を手伝う、軽くて可愛い macOS デスクトップ相棒アプリ（旧開発名：deskpet）。
 
-**1.1.0** → [AIの設定・キー登録・利用料金・送信範囲](docs/DESKPET_1_1.md)。AI関連はこの説明が優先です。
+![macOS 13+](https://img.shields.io/badge/macOS-13%2B%20(Apple%20Silicon)-14B89A?style=flat-square)
+![Swift + SpriteKit](https://img.shields.io/badge/Swift-SpriteKit-1988E0?style=flat-square)
+![License: MIT](https://img.shields.io/badge/License-MIT-4A6576?style=flat-square)
+![Version 1.2.0](https://img.shields.io/badge/Release-v1.2.0-0E7C68?style=flat-square)
 
-**1.0.0** → [新しい設定と使い方・検証方法](docs/DESKPET_1.md)。以下の旧版の説明よりこちらが優先です。
+![Sobapal Hero](assets/promo/hero.png)
 
-デスクトップにキャラを置く macOS アプリ（Swift + SpriteKit）。macOS 13 以降。
+🎬 **45 秒 紹介動画**: [`assets/promo/Sobapal-Promo-45s-github.mp4`](assets/promo/Sobapal-Promo-45s-github.mp4)（VOICEVOX:春日部つむぎ ナレーション・BGM つき）
 
-## 使い方
-- ビルド: `./build.sh` → `build/deskpet.app`（キャラの絵は `work/sheet.webp` を中に入れる）
-- 入れて起動: `./build.sh install` → `~/Applications/deskpet.app`
-- 開発中に絵だけ差し替えて試す: `build/deskpet.app/Contents/MacOS/deskpet <sheet.webp>`
+---
 
-## できること
-- クリックで手を振る、ドラッグで移動（放すと跳ねる）、ときどき左右に歩く
-- 吹き出しで話す（起動時のあいさつ・クリック・移動・8〜15 分おきのひとこと）。台詞は `assets/lines.json`
-- メニュー（右クリック／メニューバーの足あと）: 手を振って・何か話して・話しかける…・ポモドーロ・メモ・各機能のオン/オフ・会話の設定・ログイン時に起動・終了
-- 前回の位置を覚えている
+## ✨ Sobapal とは？
 
-### 動きをなめらかに（0.4.0）
-- 移動（散歩・跳ぶ・落ちる・窓への追従）は描画のたびに進める。動いている間だけ 60fps、止まっているときは 30fps。画面ロック中など描画が止まる間は 0.1 秒の予備タイマーで進める
-- 散歩は歩き出しと止まりをゆるやかに（台形の速さ）。歩きのコマ送りも速さに合わせる（足が滑って見えない）
-- 足もとの影（跳ぶと小さく薄くなる）、ふだんの呼吸（縦に 0.7%）、コマの長さのゆらぎ、動きの切り替えで前の絵を 0.09 秒重ねる
-- 吹き出しはしっぽの所から弾んで出て、文字は 1 文字ずつ（長くても 1.2 秒で出し切る）
-- なめらか表示（画面全体で描く・実験）: 窓を画面全体の透明な窓にして、中でキャラだけを動かす。窓を動かさないぶん滑らかだが GPU を少し多く使う。影も切れずに出る（ふだんの表示では、跳ぶと影は窓の外に出て見えない）
-- コマ補間: 16 列のシート（元のコマのあいだに 1 枚ずつ）も読める。作り方は下の「キャラの絵」
+**Sobapal（そばパル）** は、Mac のデスクトップに住んで、毎日の作業をすぐそばで見守り・手伝ってくれるちいさなキャラクターアプリです。
 
-### 追加機能（0.4.0）
+ふだんは画面のはしやウィンドウの上でのんびり歩き、なでると照れたり、離席するとうとうと眠ったり。
+でも、いざ作業を始めると **驚くほど頼れる相棒** に変わります。
+
+* **⌨️ 入力欄のすぐ横へぴょんと移動（Type Follow）** — 文字を打ち始めると入力欄の横へ跳んで寄り添い、30 秒打たなければ元の場所へ戻ります。
+* **🫧 入力モード（あ / A / Meltype）を頭上でそっとお知らせ** — 入力ソースを切り替えた瞬間だけ、キャラの頭上に小さなピル型バッジをふわっと表示（イベント駆動・権限不要）。
+* **🕒 2 本指スライドで 8 方向「クロックアクション」** — トラックパッドを 2 本指でスッと動かすだけ（押し込み不要）。前面アプリ別プロファイル（共通 / Safari / Premiere 等）を GUI で編集でき、内蔵操作も 1 振りで実行。
+* **✨ 選択文の 1 振り AI 変換 → 1 クリック差し替え** — 選択中の文章を AI で校正・翻訳・丁寧語化し、吹き出し下の **「差し替え」** ボタン 1 クリックでそのまま上書き。直近 30 件の返答全文は履歴ウィンドウから確認・コピー可能。
+* **🎒 キャラの「ポケット」＆ 完全オフライン OCR** — ファイルをドロップして最大 10 件を一時預かりし、別アプリへ直接ドラッグアウト可能。画像ドロップやクリップボード画像は Apple Vision でオフライン文字起こし。
+* **👀 静かな作業見守り（アンビエント表示）** — Claude Code・Hermes・動画書き出し（ffmpeg / Premiere Pro 等）を複数同時見守り。頭上のマルチドット＆ポモドーロ／5 分前メモの足元リングで、周辺視野だけで進捗を把握。
+* **🍃 軽くて、安心** — 止まっている間は描画を自動で休止し、窓乗り中もアダプティブ省電力監視。**画面収録・入力内容の常時監視は一切行わず**、すべて Mac の中で静かに動きます。
+
+---
+
+## 🫧 Meltype for Mac との相性が抜群な理由
+
+![Sobapal × Meltype](assets/promo/meltype_synergy.png)
+
+日本語と英語の壁を溶かす macOS 入力メソッド **[Meltype for Mac](https://github.com/yksr-melt/Meltype)** と組み合わせると、タイピング体験がぐっと楽しく、速くなります。
+
+| 連携ポイント | 何が起きるか | 嬉しいところ |
+|---|---|---|
+| **Meltype と一緒に動く**（`withMeltype`） | Meltype が動いている間だけ Sobapal が現れ、使っていない間はそっと隠れます（[`docs/WITH_MELTYPE.md`](docs/WITH_MELTYPE.md)） | 入力するときだけ現れ、使わない間の負荷はほぼゼロ |
+| **入力欄のそばへ跳ぶ**（`typeFollow`） | 文字を打ち始めると、入力欄のすぐ横へぴょんと移動（[`docs/TYPE_FOLLOW.md`](docs/TYPE_FOLLOW.md)） | 視線を画面の端へ動かさず、いつも手元に相棒がいる一体感 |
+| **頭上の「あ / A」バッジ** | 入力切替の瞬間だけ、キャラの頭上に「あ Meltype」「A 英数」をふわっと表示 | メニューバー右上を見ずに今の入力状態を確認できる |
+| **2 本指クロック × 1 振り AI 差し替え** | 入力欄の横にいるキャラを 2 本指で動かすだけで、全選択・コピー・貼り付け・AI 校正＆差し替えが完了 | 「打つ（Meltype）→ 整える・貼る（Sobapal）」が指先だけで完結 |
+
+---
+
+## 📦 インストール・使い方
+
+### 要件
+* **macOS 13 (Ventura) 以降** / **Apple Silicon（arm64）**
+* ソースからビルドする場合は Xcode Command Line Tools（`swiftc`）
+
+### ソースからビルドして起動
+```bash
+git clone https://github.com/whitewater-png/deskpet.git
+cd deskpet
+./build.sh install
+```
+* `./build.sh` で `build/deskpet.app` を生成（`work/sheet.webp` があれば同梱）
+* `./build.sh install` で `~/Applications/deskpet.app` に配置して起動
+* 開発中に絵だけ差し替えて試す: `build/deskpet.app/Contents/MacOS/deskpet <sheet.webp>`
+* GitHub Releases の ZIP を解凍した場合は、`deskpet.app` を `~/Applications/` へ移動して起動してください（初回は右クリック →「開く」が必要な場合があります）。
+
+> **データ引き継ぎについて**: 旧版（deskpet 1.0 / 1.1）からの設定・メモ・キープ・キャラ・AI プロファイルを引き継ぐため、内部識別子（`jp.ryo.deskpet`）および保存先（`~/Library/Application Support/deskpet/`）はそのまま維持しています。
+
+---
+
+## 📚 詳しいドキュメント
+
+| ドキュメント | 内容 |
+|---|---|
+| [v1.2.0 リリースノート](docs/RELEASE_NOTES_1_2.md) | 今回の新機能・最適化・アップグレード時の注意点 |
+| [変更履歴（CHANGELOG）](CHANGELOG.md) | バージョンごとの変更まとめ |
+| [30 の変更点まとめ](docs/CHANGES_30.md) | 何が起きるか・設定のどこで切れるか・既定値・ネット/コマンド/機器参照の一覧 |
+| [AI の設定と利用範囲（1.1.0）](docs/DESKPET_1_1.md) | 対応プロバイダ・キーチェーン保存・料金概算・送信範囲 |
+| [クロックアクション](docs/CLOCK_ACTION.md) | 8 方向ジェスチャ・キー操作・安全な確認フローの詳細 |
+| [入力欄のそばへ行く](docs/TYPE_FOLLOW.md) | Type Follow の仕組み・プライバシー保護 |
+| [Meltype と一緒に動く](docs/WITH_MELTYPE.md) | `withMeltype` 連動の詳細 |
+| [Hermes フック連携](docs/HERMES_HOOK.md) | Hermes エージェントの見守り設定手順 |
+| [1.0.0 の設定と使い方](docs/DESKPET_1.md) | 基本操作・ショートカット・検証方法 |
+| [セキュリティとプライバシー](SECURITY.md) | 権限ポリシー・データ保存範囲・脆弱性報告 |
+
+---
+
+## 🧩 機能一覧と既定値
+
+### ふれあい・基本操作
+* クリックで手を振る、ドラッグで移動（放すと跳ねる・投げられる）、ダブルクリックで AI と会話、長押しや頭なでで反応
+* 吹き出しで話す（起動時あいさつ・クリック・移動・8〜15 分おきのひとこと）。台詞は `assets/lines.json`
+* メニュー（右クリック／メニューバーの足あと）からすべての機能・設定へアクセス可能
+
+### v1.2.0 の主な新機能・最適化
 | 機能 | 中身 | 既定 |
 |---|---|---|
-| 邪魔しないモード | 画面共有（Zoom の共有中に出る CptHost で判定）・キャラのいる画面で全画面のアプリ・集中モード（`~/Library/DoNotDisturb/DB/Assertions.json` が読めるとき）の間は黙る。知らせは預かって、終わってからまとめて出す | オン |
-| 離席したら眠る | 5 分さわらないと眠る（作業中は眠らない）。戻ると起き、10 分以上の離席なら「おかえりなさい」。画面ロック・スリープでも眠る | オン |
-| ファイルをキャラに落とす | メニューが出る：できあがるまで見張る／設定した動作／Finder で表示／動作を設定…。動作は `~/Library/Application Support/deskpet/actions.json`（`[{"name","ext","command"}]`、ファイルは `$1` で渡す。無ければ見本を作る・既にあれば上書きしない） | ― |
-| 重い処理を自動で見張る | ffmpeg・HandBrakeCLI・x264/x265・mlx_whisper・Adobe Media Encoder などが重く動き出したら作業中になり、終わると知らせる（自分のユーザーのプロセスだけ・`--run` の子は除く）。名前は defaults `autoWatchNames` で足せる | オフ |
-| 今日の記録 | ポモドーロ・作業時間（Claude Code・見張り）・完了数。メニューに 1 行、18 時過ぎに 1 回まとめて話す | ― |
-| 次の予定を知らせる | カレンダーの予定の 5 分前に知らせる（終日・辞退・キャンセルは除く）。オンにしたときだけカレンダーの許可を求める | オフ |
-| キャラを選ぶ | `~/Library/Application Support/deskpet/characters/` の webp・png から選ぶ。「いつもの」は .app の中の絵 | ― |
+| 入力モード表示（あ / A） | 入力ソース切替時、キャラの頭頂位置とサイズに合わせて「あ / A / Meltype」ピルを 1.6 秒表示（イベント駆動・権限不要） | オン |
+| 2 本指スライド対応＆アプリ別プロファイル | トラックパッドの 2 本指スライド（押し込み不要）でクロックアクションを操作。設定画面から前面アプリ別の 8 方向プロファイルを GUI 編集可能 | クロックアクションに連動 |
+| クロック内蔵アクション | `chat` / `keep-clipboard` / `keep-paste` / `pomodoro` / `memo` / `hide` / `ai-clipboard` / `ai-polish` / `ai-translate` / `ocr-clipboard` / `pocket` を直接割り当て可能 | ― |
+| AI 吹き出しボタン＆1 クリック差し替え | AI 返答吹き出しに「コピー」「キープ」、選択文変換には「差し替え」ボタンを追加。直近 30 件の全文履歴ウィンドウ付き | オン |
+| キャラの「ポケット」 | ドロップしたファイルを最大 10 件まで一時預かりし、フローティング小窓から別アプリへ直接ドラッグアウト（「全部ドラッグ」対応） | ― |
+| ローカル OCR（Apple Vision） | ドロップした画像やクリップボード画像から日本語・英語を完全オフラインで文字起こししてコピー | ― |
+| 頭上マルチドット＆足元リング | 複数セッション（作業中・確認待ち・完了・失敗）を頭上ドットで並列表示（クリックで該当アプリへ復帰）。ポモドーロ／5 分前メモを足元リングで表示 | オン |
+| 省電力最適化 | 窓乗り（Perch）中も静止時は描画休止（IdlePause）が効くアダプティブ監視、非表示中の裏タイマー休止、`Quiet` のイベント駆動間引き | いつも働く |
 
 ### クロックアクション
 | 機能 | 中身 | 既定 |
 |---|---|---|
-| クロックアクション | キャラの上で右ボタンを押したまま、上・右上・右・右下・下・左下・左・左上のどれかへ動かして離すと、決めた操作（アプリ・フォルダ・ページを開く、コマンド、コピー・貼り付けなどのキー操作）が実行される。ダイヤルの表示と、ダイヤル式の設定画面つき。キー操作だけ、アクセシビリティの許可を求める（macOS 側の許可なので、設定のリセットでは変わらない）。詳しくは `docs/CLOCK_ACTION.md` | オフ<!--spec:clockOn=false--> |
+| クロックアクション | キャラの上で右ボタンを押したまま（またはトラックパッドの 2 本指スライドで）、上・右上・右・右下・下・左下・左・左上のどれかへ動かして離すと、決めた操作（アプリ・フォルダ・ページを開く、コマンド、コピー・貼り付けなどのキー操作、内蔵操作）が実行される。ダイヤルの表示と、ダイヤル式の設定画面つき。キー操作だけ、アクセシビリティの許可を求める（macOS 側の許可なので、設定のリセットでは変わらない）。詳しくは `docs/CLOCK_ACTION.md` | オフ<!--spec:clockOn=false--> |
 
 ### 入力欄のそばへ行く
 | 機能 | 中身 | 既定 |
 |---|---|---|
 | 入力欄のそばへ行く | 文字を打ち始めると、キャラが入力欄の横へ跳び、30 秒打たなければ元の場所へ戻る。クロックアクションの「キー操作」で許可してあるときだけ、同じ許可で入力欄の位置と種類を読む（欄の中の文字は読まない。この機能では許可を求めない。`docs/TYPE_FOLLOW.md`） | オフ |
 
-### 追加機能（0.3.0）
+### 既存の主な機能（0.3.0〜1.1.0）
 | 機能 | 中身 | 既定 |
 |---|---|---|
-| マウスを目で追う | 近くのマウスの方へ体を少しかたむける。11 行シートなら視線の絵（0=真上から時計回りに 16 方向）に差し替える。遠くから近づくと小さく弾む | オン |
-| Claude Code・見張りの知らせ | 作業中は work、確認待ちは waiting、終わると跳ねて「終わりました」、失敗で failed。下の「合図の送り方」 | オン |
-| ポモドーロ | 作業 25 分・休憩 5 分。作業中は work の動き、メニューバーに残り時間 | 止まっている |
-| Mac の調子を見る | メモリの逼迫（kern.memorystatus_vm_pressure_level）・CPU が高い・電池 20%／10% を知らせる（同じ種類は 30 分に 1 回）。メニューに今の値 | オン |
-| 窓の上に乗る | 窓の上辺の近くで放すと乗る。ときどき自分で飛び乗る／飛び降りる。窓が動けばついていき、閉じたり隠れたりすると落ちる（権限は不要） | オフ |
-| メモを預ける… | 文と時刻を預けると、その時刻に手を振って知らせる。アプリが止まっていた間の分は起動後に「さっきのメモです」 | ― |
-| メモをキープする… | 時刻なしのテキストメモを最大 7 個まで置いておく（1 個 500 字・装飾なし・複数行可）。メニューの「キープ中のメモ」から見る・コピー・編集・消す。いっぱいのときは追加できず、古いものを自動では消さない。通知はしない。保存は平文なのでパスワードは入れない | ― |
-| 話しかける… | OpenAI 互換の API（LM Studio・Splash など）に話しかけ、返事を吹き出しに出す。「会話の設定…」で場所（既定 `http://127.0.0.1:1234/v1`）とモデル名（空なら最初のモデル） | ― |
+| 邪魔しないモード | 画面共有（Zoom の CptHost で判定）・全画面アプリ・集中モード・通話中（45 秒以上のマイク/カメラ使用）は黙り、終わってからまとめて出す | オン |
+| 離席したら眠る | 5 分無操作で眠り、10 分以上の離席から戻ると「おかえりなさい」 | オン |
+| ファイルをキャラに落とす | ポケットに預ける／画像 OCR／サイズ安定の見張り／`actions.json` のカスタムコマンド（WAV・MP3 抽出、LUFS 計測等の見本つき） | ― |
+| 重い処理を自動で見張る | ffmpeg・HandBrakeCLI・mlx_whisper・Premiere Pro・Media Encoder 等の高負荷を自動見守り（`autoWatchNames` で追加可） | オフ |
+| ポモドーロ・メモ・キープ | 作業 25 分／休憩 5 分、時刻指定メモ（5 分後・済んだボタン）、時刻なしキープ最大 7 件（クリップボード追加＆すぐ貼り付け対応） | ― |
+| 窓の上に乗る（Perch） | 窓の上辺に飛び乗り・吸着追従（静止中は描画休止で省電力） | オフ |
+| Mac の調子・カレンダー・天気 | メモリ逼迫・CPU・電池残量のお知らせ、次の予定 5 分前通知、朝の天気（Open-Meteo、既定オフ） | 項目別 |
+| AI との会話 | OpenRouter / OpenAI / Gemini / Anthropic / DeepSeek / Groq / NVIDIA NIM / LM Studio / Ollama / カスタム対応（キーはログインキーチェーン保存） | ― |
 
-優先順: 考え中（会話） ＞ 確認待ち ＞ 作業中（Claude Code・見張り・ポモドーロ） ＞ ふだん。作業中は散歩しない。
+---
 
-### 合図の送り方（アプリは起動しない。この Mac の同じユーザーの中だけに届く）
-```
+## 🔔 合図の送り方・Claude Code / Hermes 連携
+
+CLI はアプリを起動せず、同じ Mac の同じユーザー内だけに分散通知を送ります。
+
+```bash
 DP=~/Applications/deskpet.app/Contents/MacOS/deskpet
 $DP --signal done "書き出しが終わりました"      # work / waiting / done / failed / idle / say
 $DP --run -- ffmpeg -i in.mov out.mp4          # 終わったら跳ねて知らせる（終了コードで成功・失敗）
@@ -72,8 +140,8 @@ $DP --watch-file ~/Movies/out.mp4              # ファイルができて大き�
 $DP --help-signal
 ```
 
-### Claude Code のフック（~/.claude/settings.json の "hooks" に足す）
-`--hook` は stdin の JSON を読んで合図を送るだけ。何も出力せず、必ず 0 で終わる（Claude Code を止めない）。
+### Claude Code のフック（`~/.claude/settings.json` の `"hooks"` に追加）
+`--hook` は stdin の JSON を読んで合図を送るだけ。何も出力せず必ず 0 で終了します。
 ```json
 {
   "hooks": {
@@ -85,21 +153,36 @@ $DP --help-signal
   }
 }
 ```
-対応: UserPromptSubmit・PreToolUse・PostToolUse → 作業中、Notification → 確認待ち（入力待ちの通知は無視）、Stop → 完了、SessionEnd → 解除、名前に Fail/Error を含むイベント → 失敗。30 分合図が無いセッションは自動で解除。
 
-### 確認用
-- `DESKPET_POMO_SEC=10` ポモドーロを作業 10 秒・休憩 2 秒にする
-- `DESKPET_TEST_MENU=1` で起動すると、分散通知 `jp.ryo.deskpet.test`（userInfo `item`）でメニュー項目を名前の頭で押せる（`chat:文`・`drop:パス`・`perch-jump`・`perch-dump`・`stroll`・`state` も）。ふだんの起動では何もしない
-- `DESKPET_AWAY_SEC=10` 離席の判定を 10 秒にする、`DESKPET_STATS_SUMMARY_SEC=5` 起動 5 秒後に今日のまとめを話す
+---
 
-## キャラの絵
-- シート: 横 8 コマ × 縦 9 行（視線つきは 11 行）、1 コマ 192×208 またはその 2 倍。ChatGPT Pets と同じ並び
-- コマ補間（16 列）: `python3 tools/interpolate_sheet.py IN.webp OUT.webp --hold right,left [--preview P.png]`（ffmpeg の動き補間。崩れたコマは自動で単純な重ね合わせに落とす。歩きは崩れやすいので `--hold` で補間しない。テスト `tools/test_interpolate_sheet.py`）。できた絵は characters/ に置いて「キャラを選ぶ」から使う
-- AI で作る手順: `docs/CHARACTER_PROMPTS.md`、組み立て: `tools/make_sheet.py`（テスト `tools/test_make_sheet.py`）
-- 絵（`work/`）と `build/` は git に入れない
+## 🎨 キャラの絵と台詞のカスタマイズ
 
-## 台詞（lines.json）
-キー: `hello_morning/day/evening/night`（起動時）、`click`、`drag`、`idle`、`morning/day/evening/night`（ときどき）、
-`cc_waiting/done/failed`（知らせ）、`pomo_start/break/back/stop`、`mac_mem/cpu/batt_low/batt_crit`、`memo_ok`、`chat_error`、
-`welcome_back`（離席から戻った）、`stats_summary_tail`（今日のまとめの締め）、`character_changed`（キャラを選んだ）。
-文字列だけを読み、制御文字は除き、80 文字・1 キー 200 件・ファイル 256KB までに制限する。
+* **キャラシート**: `~/Library/Application Support/deskpet/characters/` に WebP または PNG を置くとメニューから切り替えられます。
+  * 構成: 横 8 コマ（または補間 16 コマ）× 縦 9 行（視線つきは 11 行）、1 コマ 192:208 の比率（0.5〜2 倍）
+  * 16 列コマ補間: `python3 tools/interpolate_sheet.py IN.webp OUT.webp --hold right,left`
+  * AI での作成ガイド: [`docs/CHARACTER_PROMPTS.md`](docs/CHARACTER_PROMPTS.md)、組み立て: `tools/make_sheet.py`
+* **台詞（`assets/lines.json`）**: 制御文字を除き、80 文字・1 キー 200 件・ファイル 256 KB までに制限して安全に読み込みます。
+
+---
+
+## 🛠️ 開発・テスト・リリースビルド
+
+詳しくは [`CONTRIBUTING.md`](CONTRIBUTING.md) をご覧ください。
+
+```bash
+# アプリビルド
+./build.sh
+
+# 配布用 ZIP と SHA256SUMS の作成
+./tools/package_release.sh
+
+# 主要テストスイートの一括実行
+for t in test_input_mode test_pocket test_local_ocr test_session_dots test_ambient_ring test_quiet_opt test_hover_history test_perf test_motion test_clock test_clock_editor test_assist test_keep test_ai test_guard test_fx test_touch test_work test_type_follow test_meltype_link test_changes_doc; do
+  bash "tools/${t}.sh" || exit 1
+done
+```
+
+## 📄 ライセンス
+
+[MIT License](LICENSE) © 2026 Melody Whitewater
