@@ -12,6 +12,7 @@ enum AmbientRingLogic {
         case work
         case rest
         case memo
+        case meltypeDownload
     }
 
     /// リングの現在状態。progress は 0.0〜1.0 にクランプされる（残り割合＝1.0 から 0.0 へ減る）
@@ -73,7 +74,8 @@ enum AmbientRingLogic {
         pomoWork: Double?,
         pomoRest: Double?,
         nextMemoRemaining: Double?,
-        nextMemoWindow: Double = 300
+        nextMemoWindow: Double = 300,
+        meltypeDownload: Double? = nil
     ) -> Snapshot? {
         if let w = pomoWork, w.isFinite {
             return Snapshot(kind: .work, progress: w)
@@ -85,6 +87,9 @@ enum AmbientRingLogic {
            nextMemoWindow.isFinite, nextMemoWindow > 0,
            rem >= 0, rem <= nextMemoWindow {
             return Snapshot(kind: .memo, progress: rem / nextMemoWindow)
+        }
+        if let dl = meltypeDownload, dl.isFinite {
+            return Snapshot(kind: .meltypeDownload, progress: dl)
         }
         return nil
     }
@@ -184,6 +189,9 @@ final class AmbientRingNode: SKNode {
         case .memo:
             // 温かなアンバー
             return NSColor(srgbRed: 0.95, green: 0.72, blue: 0.30, alpha: 0.85)
+        case .meltypeDownload:
+            // Meltype ミントティール（Zenzai モデル取得進捗）
+            return NSColor(srgbRed: 0.14, green: 0.76, blue: 0.68, alpha: 0.88)
         }
     }
 

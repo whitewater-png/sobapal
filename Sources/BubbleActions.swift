@@ -8,10 +8,18 @@ enum BubbleNotice: Equatable {
     case calendar(title: String)
     case aiReply(text: String)
     case aiTransform(text: String)
+    case aiTransformRecent(text: String, original: String, source: String)
+    case ocrMeltypeResult(text: String)
+    case meltypeRecommit
+    case meltypeMisspelling
+    case meltypeSuggestion(reading: String, word: String)
 }
 enum BubbleButton: Equatable {
     case snooze5, done, again5
     case replaceSelection, copyText, saveKeep
+    case extractMeltypeTerms
+    case undoRecommit, acceptMisspelling
+    case acceptSuggestion, rejectSuggestion, openSuggestions
 }
 
 enum BubbleActionLogic {
@@ -23,8 +31,15 @@ enum BubbleActionLogic {
         case completeMemo(id: String)
         case newMemo(text: String, after: TimeInterval)
         case replaceSelection(text: String)
+        case replaceRecentSelection(text: String, original: String, source: String)
         case copyToClipboard(text: String)
         case saveToKeep(text: String)
+        case extractMeltypeOCRTerms(text: String)
+        case undoMeltypeRecommit
+        case acceptMeltypeMisspelling
+        case acceptMeltypeSuggestion(reading: String, word: String)
+        case rejectMeltypeSuggestion(reading: String, word: String)
+        case openMeltypeSuggestions
     }
 
     static func buttons(for n: BubbleNotice) -> [BubbleButton] {
@@ -32,7 +47,11 @@ enum BubbleActionLogic {
         case .memo: return [.snooze5, .done]
         case .calendar: return [.again5]
         case .aiReply: return [.copyText, .saveKeep]
-        case .aiTransform: return [.replaceSelection, .copyText, .saveKeep]
+        case .aiTransform, .aiTransformRecent: return [.replaceSelection, .copyText, .saveKeep]
+        case .ocrMeltypeResult: return [.copyText, .saveKeep, .extractMeltypeTerms]
+        case .meltypeRecommit: return [.undoRecommit]
+        case .meltypeMisspelling: return [.acceptMisspelling]
+        case .meltypeSuggestion: return [.acceptSuggestion, .rejectSuggestion, .openSuggestions]
         }
     }
 
@@ -44,6 +63,12 @@ enum BubbleActionLogic {
         case .replaceSelection: return "差し替え"
         case .copyText: return "コピー"
         case .saveKeep: return "キープ"
+        case .extractMeltypeTerms: return "用語集へ"
+        case .undoRecommit: return "元に戻す"
+        case .acceptMisspelling: return "直す"
+        case .acceptSuggestion: return "登録"
+        case .rejectSuggestion: return "見送る"
+        case .openSuggestions: return "全部見る"
         }
     }
 
@@ -58,6 +83,17 @@ enum BubbleActionLogic {
         case (.replaceSelection, .aiTransform(let text)): return .replaceSelection(text: text)
         case (.copyText, .aiTransform(let text)): return .copyToClipboard(text: text)
         case (.saveKeep, .aiTransform(let text)): return .saveToKeep(text: text)
+        case (.replaceSelection, .aiTransformRecent(let text, let orig, let src)): return .replaceRecentSelection(text: text, original: orig, source: src)
+        case (.copyText, .aiTransformRecent(let text, _, _)): return .copyToClipboard(text: text)
+        case (.saveKeep, .aiTransformRecent(let text, _, _)): return .saveToKeep(text: text)
+        case (.copyText, .ocrMeltypeResult(let text)): return .copyToClipboard(text: text)
+        case (.saveKeep, .ocrMeltypeResult(let text)): return .saveToKeep(text: text)
+        case (.extractMeltypeTerms, .ocrMeltypeResult(let text)): return .extractMeltypeOCRTerms(text: text)
+        case (.undoRecommit, .meltypeRecommit): return .undoMeltypeRecommit
+        case (.acceptMisspelling, .meltypeMisspelling): return .acceptMeltypeMisspelling
+        case (.acceptSuggestion, .meltypeSuggestion(let r, let w)): return .acceptMeltypeSuggestion(reading: r, word: w)
+        case (.rejectSuggestion, .meltypeSuggestion(let r, let w)): return .rejectMeltypeSuggestion(reading: r, word: w)
+        case (.openSuggestions, .meltypeSuggestion): return .openMeltypeSuggestions
         default: return nil
         }
     }
@@ -65,20 +101,20 @@ enum BubbleActionLogic {
     /// ボタンは、いま実際に吹き出しが出ているときだけ。隠れている・邪魔しないモードで預かったとき（あとでまとめて出すとき）は文だけ
     static func canShow(concealed: Bool, quiet: Bool, bubbleShowing: Bool) -> Bool { !concealed && !quiet && bubbleShowing }
 
-    /// 吹き出しの状態がこの知らせと噛み合っているか（メモ・予定はロック中の吹き出し、AI返答・変換結果は非ロックの吹き出し）
+    /// 吹き出しの状態がこの知らせと噛み合っているか（メモ・予定はロック中の吹き出し、AI返答・変換結果・Meltype連携は非ロックの吹き出し）
     static func bubbleMatches(notice: BubbleNotice, visible: Bool, locked: Bool) -> Bool {
         guard visible else { return false }
         switch notice {
         case .memo, .calendar: return locked
-        case .aiReply, .aiTransform: return !locked
+        case .aiReply, .aiTransform, .aiTransformRecent, .ocrMeltypeResult, .meltypeRecommit, .meltypeMisspelling, .meltypeSuggestion: return !locked
         }
     }
 
-    /// 別のボタンが既に出ているときに差し替えてよいか（メモ・予定のボタンは残す。AI返答・変換結果のボタンは新しい返答や知らせで差し替える）
+    /// 別のボタンが既に出ているときに差し替えてよいか（メモ・予定のボタンは残す。AI返答・変換結果・Meltype連携のボタンは新しい返答や知らせで差し替える）
     static func canReplace(current: BubbleNotice, with next: BubbleNotice) -> Bool {
         if current == next { return true }
         switch current {
-        case .aiReply, .aiTransform: return true
+        case .aiReply, .aiTransform, .aiTransformRecent, .ocrMeltypeResult, .meltypeRecommit, .meltypeMisspelling, .meltypeSuggestion: return true
         default: return false
         }
     }
@@ -222,14 +258,28 @@ final class BubbleActions: NSObject {
             pb.setString(text, forType: .string)
             let selfFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
             if ClockKeys.trusted, !selfFront, let chord = ClockKey.parse("cmd+v") {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
-                    guard NSWorkspace.shared.frontmostApplication?.processIdentifier != getpid() else { return }
-                    _ = ClockKeys.post(chord)
+                app.meltypeBridge.prepareForPaste {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                        guard NSWorkspace.shared.frontmostApplication?.processIdentifier != getpid() else { return }
+                        _ = ClockKeys.post(chord)
+                    }
                 }
                 reply = app.line("bubble_replace_ok", "差し替えました。")
             } else {
                 reply = app.line("bubble_replace_copy_only", "コピーしました（⌘V で差し替えられます）。")
             }
+        case .replaceRecentSelection(let text, let original, let source):
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(text, forType: .string)
+            app.meltypeBridge.replaceRecentText(original: original, replacement: text, source: source) { [weak app] ok in
+                guard let app, !app.quiet.holding, !app.mo.concealed else { return }
+                let msg = ok
+                    ? app.line("bubble_replace_ok", "差し替えました。")
+                    : "カーソル位置が変わったためコピーしました（⌘V で貼り付けられます）。"
+                app.bubble.say(msg, near: app.petFrame, hold: 3.5)
+            }
+            return true
         case .copyToClipboard(let text):
             let pb = NSPasteboard.general
             pb.clearContents()
@@ -246,6 +296,24 @@ final class BubbleActions: NSObject {
             case .empty:
                 reply = app.line("keep_drop_empty", "文字が入っていなかったので、キープしませんでした。")
             }
+        case .extractMeltypeOCRTerms(let text):
+            app.meltypeBridge.extractAndImportOCRTerms(from: text)
+            return true
+        case .undoMeltypeRecommit:
+            app.meltypeBridge.performUndoRecommit()
+            return true
+        case .acceptMeltypeMisspelling:
+            app.meltypeBridge.performAcceptMisspelling()
+            return true
+        case .acceptMeltypeSuggestion(let reading, let word):
+            app.meltypeBridge.performSuggestionDecision(accept: true, reading: reading, word: word)
+            return true
+        case .rejectMeltypeSuggestion(let reading, let word):
+            app.meltypeBridge.performSuggestionDecision(accept: false, reading: reading, word: word)
+            return true
+        case .openMeltypeSuggestions:
+            app.meltypeBridge.performOpenSuggestions()
+            return true
         }
         if !app.quiet.holding && !app.mo.concealed { app.bubble.say(reply, near: app.petFrame, hold: 3) }
         return true

@@ -79,6 +79,53 @@ extension App {
         studio.updateSnapshot = { [weak self] in
             self?.updater.snapshot ?? UpdaterSnapshot(currentVersion: "1.3.0", phase: .idle, lastChecked: nil, canInstallInPlace: false)
         }
+        studio.meltypeStudio = MeltypeStudioActions(
+            readState: { [weak self] in
+                guard let b = self?.meltypeBridge else { return MeltypeStudioState() }
+                let h = b.health, c = b.config
+                return MeltypeStudioState(
+                    installed: h.installed, running: h.running, bridgeLive: h.bridgeLive,
+                    meltypeVersion: h.meltypeVersion, zenzaiEnabled: h.zenzaiEnabled,
+                    zenzaiStateText: h.zenzaiStateText, zenzaiSuspended: h.zenzaiSuspended,
+                    zenzaiBypassed: h.zenzaiBypassed, liveConversion: h.liveConversion,
+                    detectionLevel: h.detectionLevel, runtimeDomains: h.runtimeDomains,
+                    suggestionsCount: h.suggestionsCount, updateVersion: h.updateVersion,
+                    autoZenzaiSafeMode: c.autoZenzaiSafeMode, zenzaiGpuYield: c.zenzaiGpuYield,
+                    autoDomainRouting: c.autoDomainRouting, bubbleHints: c.bubbleHints,
+                    nativeQuickAdd: c.nativeQuickAdd, ambientSuggestions: c.ambientSuggestions,
+                    recommitReaction: c.recommitReaction, keepDictionarySync: c.keepDictionarySync,
+                    flowProtection: c.flowProtection, appDomainRuleCount: c.appDomains.count
+                )
+            },
+            setFlag: { [weak self] key, val in
+                self?.meltypeBridge.updateConfig { c in
+                    switch key {
+                    case "autoZenzaiSafeMode": c.autoZenzaiSafeMode = val
+                    case "zenzaiGpuYield": c.zenzaiGpuYield = val
+                    case "autoDomainRouting": c.autoDomainRouting = val
+                    case "bubbleHints": c.bubbleHints = val
+                    case "nativeQuickAdd": c.nativeQuickAdd = val
+                    case "ambientSuggestions": c.ambientSuggestions = val
+                    case "recommitReaction": c.recommitReaction = val
+                    case "keepDictionarySync": c.keepDictionarySync = val
+                    case "flowProtection": c.flowProtection = val
+                    default: break
+                    }
+                }
+            },
+            addDomainRule: { [weak self] bid, dom in
+                self?.meltypeBridge.updateConfig { c in
+                    var list = c.appDomains[bid] ?? []
+                    if !list.contains(dom) { list.append(dom) }
+                    c.appDomains[bid] = list.sorted()
+                }
+            },
+            refreshHealth: { [weak self] in self?.meltypeBridge.requestHealthRefresh() },
+            restartMeltype: { [weak self] in self?.meltypeBridge.restartMeltypeToRecoverZenzai() },
+            openDictionary: { [weak self] in self?.meltypeBridge.openMeltypeDictionary() },
+            openDataFolder: { [weak self] in self?.meltypeBridge.openMeltypeDataFolder() },
+            checkUpdate: { [weak self] in self?.meltypeBridge.checkMeltypeUpdateNow() }
+        )
         NotificationCenter.default.addObserver(self, selector: #selector(updaterStateChanged), name: Updater.stateChangedNotification, object: nil)
         companion.start()
         if defaults.bool(forKey:"deskpetHotKeys"), !petKeys.start(self) { defaults.set(false, forKey:"deskpetHotKeys"); inbox.record("ショートカットが他のアプリと重複しています。") }
@@ -143,6 +190,11 @@ extension App {
         chat.transformSelection(mode: modes[idx])
     }
     @objc func runClipboardOCR() { localOCR.recognizeClipboardImage() }
+    @objc func runMeltypeMenuAction(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        meltypeBridge.performClockAction(id)
+    }
+    @objc func restartMeltypeFromMenu() { meltypeBridge.restartMeltypeToRecoverZenzai() }
     func desktopMenu(_ menu:NSMenu) {
         @discardableResult func add(_ title:String,_ action:Selector?,_ m:NSMenu,_ key:String = "") -> NSMenuItem {
             let row = m.addItem(withTitle:title,action:action,keyEquivalent:key); row.target = self; return row
@@ -182,6 +234,27 @@ extension App {
         // LANE-MENU-TOP: assist
         launcher.fillMenu(menu)
         clockAction.fillMenu(menu)                                            // クロックアクションを設定…（Clock.swift）
+        if meltypeBridge.isMeltypeInstalled {
+            let mt = group("Meltype 連携", in: menu)
+            let items: [(String, String)] = [
+                ("クイック語句登録…", "meltype-quick-add"),
+                ("Meltype 辞書・設定を開く…", "meltype-dict"),
+                ("選択語・直前語の「判定を調べる」…", "meltype-judge"),
+                ("選択語・直前語を「英字のまま」で学習", "meltype-learn-en"),
+                ("選択語・直前語を「かなにする」で学習", "meltype-learn-jp"),
+                ("ライブ変換 ON/OFF を切替", "meltype-toggle-live"),
+                ("Zenzai ニューラル変換 ON/OFF を切替", "meltype-toggle-zenzai"),
+                ("自動判定の強さを切替", "meltype-level-cycle"),
+            ]
+            for (title, actionID) in items {
+                let it = add(title, #selector(runMeltypeMenuAction(_:)), mt)
+                it.representedObject = actionID
+            }
+            if meltypeBridge.health.zenzaiSuspended {
+                mt.addItem(.separator())
+                add("Meltype を再起動して Zenzai を復帰", #selector(restartMeltypeFromMenu), mt)
+            }
+        }
         //
         // LANE-MENU-TOP: bond
         //

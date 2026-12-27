@@ -246,8 +246,21 @@ final class Companion: NSObject {
             return BreakLogic.stillValid(action: action, kept: cur, now: self.stamp, mutedToday: app.breakMutedToday, eyeOn: app.eyeBreakOn)
         } : nil
         switch r.action {
-        case .rest: if g.route == .now { app.scene.play(.waving, loops: 1) }; say(pickLine("longwork"), hold: 8, valid: valid)
-        case .eye: say(app.line("eye_break", "20 秒だけ、遠くを見ませんか。"), hold: 8, valid: valid)
+        case .rest:
+            let msg = pickLine("longwork")
+            if g.route == .now && app.meltypeBridge.isWritingFlow {
+                if let msg { app.meltypeBridge.deferBreakCare(message: msg) }
+            } else {
+                if g.route == .now { app.scene.play(.waving, loops: 1) }
+                say(msg, hold: 8, valid: valid)
+            }
+        case .eye:
+            let msg = app.line("eye_break", "20 秒だけ、遠くを見ませんか。")
+            if g.route == .now && app.meltypeBridge.isWritingFlow {
+                app.meltypeBridge.deferBreakCare(message: msg)
+            } else {
+                say(msg, hold: 8, valid: valid)
+            }
         case .none: break
         }
     }

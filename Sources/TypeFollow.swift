@@ -274,6 +274,12 @@ final class TypeFollowBox {
             return
         }
         let t = now()
+        if let snap = app.meltypeBridge.freshCaretSnapshot(now: t), snap.typing || snap.composing {
+            lastTyped = t
+            if let g = closedGate() { skipped = "gate:" + g; return }
+            handleMeltypeCaret(snap, now: t)
+            return
+        }
         if meter.feed(t: t, count: counter()) { lastTyped = t }
         if home != nil, !flying, t - lastTyped >= TypeFollowLogic.backAfter {
             if TypeFollowLogic.shouldReturn(now: t, lastTyped: lastTyped, backOn: backOn && !app.cursorFollow.enabled) { returnHome() } else { forget(); app.savePosition() }
@@ -312,6 +318,43 @@ final class TypeFollowBox {
         if app.peek.waiting { return "peek" }
         if flying { return "flying" }
         return nil
+    }
+
+    /// Meltype IMK から直接届いたキャレット座標・障害物矩形を使って追従する（権限不要・Chrome/Electron 対応）。
+    func notifyMeltypeCaret(_ snap: MeltypeCaretSnapshot) {
+        guard let app, enabled else { return }
+        if TypeFollowLogic.shouldSkipConcealed(concealed: app.mo.concealed, hasHome: home != nil) { return }
+        let t = now()
+        lastTyped = t
+        if closedGate() != nil { return }
+        handleMeltypeCaret(snap, now: t)
+    }
+
+    private func handleMeltypeCaret(_ snap: MeltypeCaretSnapshot, now t: Double) {
+        guard let app, enabled, !secureInput(), gatesOpen(), let caret = snap.rect else { return }
+        let center = CGPoint(x: caret.midX, y: caret.midY)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? app.petScreen else { return }
+        // IMK は画面座標（Cocoa 原点）でキャレット行矩形を返す。障害物（候補バー・格子・意味・ヒント）を避けて最適位置へ配置する
+        let syntheticField = caret.insetBy(dx: -40, dy: -8)
+        guard let dest = MeltypeBridgeGeometry.bestTarget(
+            field: syntheticField,
+            caret: caret,
+            size: app.petSize,
+            visible: screen.visibleFrame,
+            obstacles: snap.obstacles
+        ) else { skipped = "noRoom"; return }
+        let same = TypeFollowLogic.sameField(lastField, syntheticField)
+        lastField = syntheticField
+        guard TypeFollowLogic.shouldMove(now: t, lastMove: lastMove, sameField: same, current: app.petOrigin, target: dest) else { skipped = "notFar"; return }
+        skipped = ""
+        if home == nil { home = Home(origin: app.petOrigin, perched: app.perch.perched) }
+        app.cursorFollow.cancel(resetAnchor: false)
+        if app.strolling { app.stopStroll() }
+        app.perch.detach()
+        lastMove = t; moves += 1
+        jump(to: dest) { [weak app] in
+            app?.cursorFollow.setAnchor()
+        }
     }
 
     private func handle(_ r: TypeFollowRead) {

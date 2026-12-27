@@ -106,6 +106,7 @@ final class DailyStats {
     var keyCountOn: Bool { app?.defaults.object(forKey: "keyCount") as? Bool ?? true }
     /// 設定 typingQuiet（既定オン）。たくさん打っている間はひとりごとを見送る（知らせは止めない）
     var typingBusy: Bool {
+        if app?.meltypeBridge.isWritingFlow == true { return true }
         guard keyCountOn, app?.defaults.object(forKey: "typingQuiet") as? Bool ?? true else { return false }
         return keyCounter.busy()
     }

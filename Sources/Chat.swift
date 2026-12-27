@@ -203,25 +203,52 @@ final class Chat: NSObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
                 guard let self else { return }
                 self.capturing = false
-                let latest = pb.changeCount != beforeCount ? (pb.string(forType: .string) ?? fallback) : fallback
-                self.runTransform(mode: mode, raw: latest)
+                if pb.changeCount != beforeCount,
+                   let copied = pb.string(forType: .string), !copied.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.runTransform(mode: mode, raw: copied, recentTarget: nil)
+                    return
+                }
+                // 選択が無い場合、Meltype 連携が稼働中なら直前に打った 1 文を対象にする（明示操作時のみ、#17）
+                if let bridge = self.app?.meltypeBridge, bridge.isLive {
+                    bridge.requestRecentText { [weak self] recent in
+                        guard let self else { return }
+                        if let recent, !recent.text.isEmpty {
+                            self.runTransform(mode: mode, raw: recent.text, recentTarget: recent)
+                        } else {
+                            self.runTransform(mode: mode, raw: fallback, recentTarget: nil)
+                        }
+                    }
+                } else {
+                    self.runTransform(mode: mode, raw: fallback, recentTarget: nil)
+                }
+            }
+        } else if app.meltypeBridge.isLive {
+            capturing = true
+            app.meltypeBridge.requestRecentText { [weak self] recent in
+                guard let self else { return }
+                self.capturing = false
+                if let recent, !recent.text.isEmpty {
+                    self.runTransform(mode: mode, raw: recent.text, recentTarget: recent)
+                } else {
+                    self.runTransform(mode: mode, raw: fallback, recentTarget: nil)
+                }
             }
         } else {
-            runTransform(mode: mode, raw: fallback)
+            runTransform(mode: mode, raw: fallback, recentTarget: nil)
         }
     }
 
-    private func runTransform(mode: ChatLogic.ClipboardPromptMode, raw: String) {
+    private func runTransform(mode: ChatLogic.ClipboardPromptMode, raw: String, recentTarget: (text: String, source: String)?) {
         guard let app else { return }
         if busy { app.speak("いま考えています。少し待ってくださいね。"); return }
         guard let prompt = ChatLogic.transformPrompt(mode: mode, text: raw) else {
             app.speak("変換する文章を選択するか、コピーしてください。")
             return
         }
-        send(prompt, isTransform: true)
+        send(prompt, isTransform: true, recentTarget: recentTarget)
     }
 
-    private func send(_ text: String, isTransform: Bool = false) {
+    private func send(_ text: String, isTransform: Bool = false, recentTarget: (text: String, source: String)? = nil) {
         guard let app, !busy else { return }
         let hub = app.studio.model.hub
         guard !hub.busy else { app.presentNotice("AI の処理中です。少し待ってください。"); return }
@@ -241,7 +268,11 @@ final class Chat: NSObject {
                     let message = [warning,reply].compactMap { $0 }.joined(separator:"\n")
                     app.bubble.say(message,near:app.petFrame,hold:ChatLogic.hold(for:message))
                     if isTransform {
-                        app.bubbleActions.offer(.aiTransform(text: reply))
+                        if let recentTarget {
+                            app.bubbleActions.offer(.aiTransformRecent(text: reply, original: recentTarget.text, source: recentTarget.source))
+                        } else {
+                            app.bubbleActions.offer(.aiTransform(text: reply))
+                        }
                     } else {
                         app.bubbleActions.offer(.aiReply(text: reply))
                     }
