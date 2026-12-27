@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/assist
 { echo "import Foundation"; echo "import CryptoKit"
-  for f in Companion BreakCare Summon Launcher BubbleActions Morning Weather; do
+  for f in Companion BreakCare Summon Launcher BubbleActions Morning Weather Chat; do
     [ -f Sources/$f.swift ] && awk '/PURE-BEGIN/{p=1;next}/PURE-END/{p=0}p' Sources/$f.swift
   done
   awk '/PURE-BEGIN/{p=1;next}/PURE-END/{p=0}p' Sources/Memo.swift
@@ -20,3 +20,8 @@ grep -q 'BreakLogic.route(action: r.action' Sources/Companion.swift && grep -q '
 grep -q 'SummonLogic.keysActive(registered: refs.count)' Sources/Desktop.swift && grep -q 'SummonLogic.summonReady(registered: refs.count)' Sources/Desktop.swift \
   && grep -q 'SummonLogic.mustRegister(index: i)' Sources/Desktop.swift && echo "OK 18 PetKeys は SummonLogic の判定を通っている" \
   || { echo "NG 18 PetKeys が SummonLogic の判定を通っていない（Desktop.swift）"; exit 1; }
+grep -q 'app.bubbleActions.offer(.aiReply(text: reply))' Sources/Chat.swift \
+  && grep -q 'BubbleActionLogic.bubbleMatches(notice: n' Sources/BubbleActions.swift \
+  && grep -q 'BubbleActionLogic.canReplace(current: cur, with: n)' Sources/BubbleActions.swift \
+  && echo "OK sec3 AI返答の吹き出しボタン配線が通っている" \
+  || { echo "NG sec3 AI返答の吹き出しボタン配線が抜けている"; exit 1; }

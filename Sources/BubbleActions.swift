@@ -3,8 +3,15 @@
 import AppKit
 
 // PURE-BEGIN 純粋な部分（どの知らせにどのボタン・押したときの処理）
-enum BubbleNotice: Equatable { case memo(id: String), calendar(title: String) }
-enum BubbleButton: Equatable { case snooze5, done, again5 }
+enum BubbleNotice: Equatable {
+    case memo(id: String)
+    case calendar(title: String)
+    case aiReply(text: String)
+}
+enum BubbleButton: Equatable {
+    case snooze5, done, again5
+    case copyText, saveKeep
+}
 
 enum BubbleActionLogic {
     /// 「5 分後」＝メモのメニューの「5 分後に再通知」と同じ秒数（MemoLogic.presets の先頭）
@@ -14,14 +21,26 @@ enum BubbleActionLogic {
         case postponeMemo(id: String, seconds: TimeInterval)
         case completeMemo(id: String)
         case newMemo(text: String, after: TimeInterval)
+        case copyToClipboard(text: String)
+        case saveToKeep(text: String)
     }
 
     static func buttons(for n: BubbleNotice) -> [BubbleButton] {
-        switch n { case .memo: return [.snooze5, .done]; case .calendar: return [.again5] }
+        switch n {
+        case .memo: return [.snooze5, .done]
+        case .calendar: return [.again5]
+        case .aiReply: return [.copyText, .saveKeep]
+        }
     }
 
     static func title(_ b: BubbleButton) -> String {
-        switch b { case .snooze5: return "5 分後"; case .done: return "済んだ"; case .again5: return "5 分後にもう一度" }
+        switch b {
+        case .snooze5: return "5 分後"
+        case .done: return "済んだ"
+        case .again5: return "5 分後にもう一度"
+        case .copyText: return "コピー"
+        case .saveKeep: return "キープ"
+        }
     }
 
     /// 押したときの処理。知らせと合わないボタンは nil（何もしない）
@@ -30,12 +49,30 @@ enum BubbleActionLogic {
         case (.snooze5, .memo(let id)): return .postponeMemo(id: id, seconds: snoozeSeconds)
         case (.done, .memo(let id)): return .completeMemo(id: id)
         case (.again5, .calendar(let t)): return .newMemo(text: followUpText(title: t), after: snoozeSeconds)
+        case (.copyText, .aiReply(let text)): return .copyToClipboard(text: text)
+        case (.saveKeep, .aiReply(let text)): return .saveToKeep(text: text)
         default: return nil
         }
     }
 
     /// ボタンは、いま実際に吹き出しが出ているときだけ。隠れている・邪魔しないモードで預かったとき（あとでまとめて出すとき）は文だけ
     static func canShow(concealed: Bool, quiet: Bool, bubbleShowing: Bool) -> Bool { !concealed && !quiet && bubbleShowing }
+
+    /// 吹き出しの状態がこの知らせと噛み合っているか（メモ・予定はロック中の吹き出し、AI返答は非ロックの吹き出し）
+    static func bubbleMatches(notice: BubbleNotice, visible: Bool, locked: Bool) -> Bool {
+        guard visible else { return false }
+        switch notice {
+        case .memo, .calendar: return locked
+        case .aiReply: return !locked
+        }
+    }
+
+    /// 別のボタンが既に出ているときに差し替えてよいか（メモ・予定のボタンは残す。AI返答のボタンは新しい返答や知らせで差し替える）
+    static func canReplace(current: BubbleNotice, with next: BubbleNotice) -> Bool {
+        if current == next { return true }
+        if case .aiReply = current { return true }
+        return false
+    }
 
     static func followUpText(title: String) -> String {
         let t = Lines.clean(title, limit: 40)
@@ -96,10 +133,11 @@ final class BubbleActions: NSObject {
     func offer(_ n: BubbleNotice) -> Bool {
         guard let app else { return false }
         hookBubble()
-        // 別の知らせのボタンが出ているあいだは差し替えない（吹き出しの文は前の知らせも言っているので、前のボタンを残す。新しい知らせは文だけ）
-        if panel.isVisible, let cur = notice, cur != n { return false }
+        // 別の知らせのボタンが出ているあいだは差し替えない（吹き出しの文は前の知らせも言っているので、前のボタンを残す。AI返答のボタンだけは新しい返答や知らせで差し替える）
+        if panel.isVisible, let cur = notice, !BubbleActionLogic.canReplace(current: cur, with: n) { return false }
+        let bubbleShowing = BubbleActionLogic.bubbleMatches(notice: n, visible: app.bubble.isVisible, locked: app.bubble.locked)
         guard BubbleActionLogic.canShow(concealed: app.mo.concealed, quiet: app.quiet.holding,
-                                        bubbleShowing: app.bubble.isVisible && app.bubble.locked) else { hideButtons(); return false }
+                                        bubbleShowing: bubbleShowing) else { hideButtons(); return false }
         notice = n
         current = BubbleActionLogic.buttons(for: n)
         build()
@@ -169,6 +207,22 @@ final class BubbleActions: NSObject {
             reply = app.memos.complete(id: id) ? app.line("bubble_done_ok", "おつかれさまです。") : "そのメモは、もうありません。"
         case .newMemo(let text, let after):
             reply = app.memos.addFollowUp(text: text, after: after) ? app.line("bubble_again_ok", "5 分後に、もう一度知らせます。") : "メモがいっぱいなので、作れませんでした。"
+        case .copyToClipboard(let text):
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(text, forType: .string)
+            reply = app.line("bubble_copy_ok", "コピーしました。")
+        case .saveToKeep(let text):
+            switch app.keeps.addDropped(text) {
+            case .keep:
+                reply = app.line("keep_ok", "キープしました。")
+            case .full:
+                reply = app.line("keep_drop_full", KeepLogic.fullMessage)
+            case .tooLong:
+                reply = app.line("keep_drop_long", "長すぎるので、キープできませんでした（\(KeepLogic.textLimit) 字まで）。")
+            case .empty:
+                reply = app.line("keep_drop_empty", "文字が入っていなかったので、キープしませんでした。")
+            }
         }
         if !app.quiet.holding && !app.mo.concealed { app.bubble.say(reply, near: app.petFrame, hold: 3) }
         return true
