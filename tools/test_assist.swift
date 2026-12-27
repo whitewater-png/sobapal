@@ -285,6 +285,61 @@ do {
         list = MemoLogic.completed(list, id: id)
         check("15 済んだ：その 1 件だけ消える", list.count == 1 && list[0].id == "z")
     }
+    // Section 3: AI 返答の吹き出しボタン（コピー・キープ）
+    let ai: BubbleNotice = .aiReply(text: "おはようございます！")
+    check("15 AI 返答のボタン：「コピー」「キープ」", BubbleActionLogic.buttons(for: ai) == [.copyText, .saveKeep])
+    check("15 AI 返答ボタンの文字", BubbleActionLogic.title(.copyText) == "コピー" && BubbleActionLogic.title(.saveKeep) == "キープ")
+    check("15 AI 返答 コピー → copyToClipboard", BubbleActionLogic.effect(button: .copyText, notice: ai) == .copyToClipboard(text: "おはようございます！"))
+    check("15 AI 返答 キープ → saveToKeep", BubbleActionLogic.effect(button: .saveKeep, notice: ai) == .saveToKeep(text: "おはようございます！"))
+    check("15 AI 返答と他ボタン・他知らせの不整合は nil",
+          BubbleActionLogic.effect(button: .copyText, notice: m) == nil
+          && BubbleActionLogic.effect(button: .saveKeep, notice: c) == nil
+          && BubbleActionLogic.effect(button: .done, notice: ai) == nil
+          && BubbleActionLogic.effect(button: .snooze5, notice: ai) == nil
+          && BubbleActionLogic.effect(button: .again5, notice: ai) == nil)
+    check("15 bubbleMatches：メモ・予定はロック中のみ、AI 返答は非ロック時のみ",
+          BubbleActionLogic.bubbleMatches(notice: m, visible: true, locked: true)
+          && !BubbleActionLogic.bubbleMatches(notice: m, visible: true, locked: false)
+          && BubbleActionLogic.bubbleMatches(notice: c, visible: true, locked: true)
+          && !BubbleActionLogic.bubbleMatches(notice: c, visible: true, locked: false)
+          && BubbleActionLogic.bubbleMatches(notice: ai, visible: true, locked: false)
+          && !BubbleActionLogic.bubbleMatches(notice: ai, visible: true, locked: true)
+          && !BubbleActionLogic.bubbleMatches(notice: ai, visible: false, locked: false))
+    check("15 canReplace：メモ・予定は別知らせで差し替えない、AI 返答は差し替え可",
+          !BubbleActionLogic.canReplace(current: m, with: c)
+          && !BubbleActionLogic.canReplace(current: m, with: ai)
+          && BubbleActionLogic.canReplace(current: m, with: m)
+          && BubbleActionLogic.canReplace(current: ai, with: .aiReply(text: "次の返答"))
+          && BubbleActionLogic.canReplace(current: ai, with: m))
+}
+
+// ---- Section 3: クリップボード文章の AI クイック依頼（ChatLogic） ----
+do {
+    check("sec3 モード名", ChatLogic.ClipboardPromptMode.summarize.title == "要約"
+          && ChatLogic.ClipboardPromptMode.translate.title == "翻訳"
+          && ChatLogic.ClipboardPromptMode.polish.title == "校正")
+    check("sec3 空・空白・制御文字のみは nil",
+          ChatLogic.clipboardPrompt(mode: .summarize, text: "") == nil
+          && ChatLogic.clipboardPrompt(mode: .translate, text: "   \n\t  ") == nil
+          && ChatLogic.clipboardPrompt(mode: .polish, text: "\u{0000}\u{202E}") == nil)
+    let pSum = ChatLogic.clipboardPrompt(mode: .summarize, text: "  今日は晴れです。\r\n散歩しました。  ")
+    check("sec3 要約プロンプト：前後空白除去・改行正規化・指示文を含む",
+          pSum != nil && pSum!.contains("要約") && pSum!.hasSuffix("\n今日は晴れです。\n散歩しました。"), pSum ?? "nil")
+    let pTr = ChatLogic.clipboardPrompt(mode: .translate, text: "Hello\tworld")
+    check("sec3 翻訳プロンプト：タブ保持・指示文を含む",
+          pTr != nil && pTr!.contains("翻訳") && pTr!.hasSuffix("\nHello\tworld"), pTr ?? "nil")
+    let pPol = ChatLogic.clipboardPrompt(mode: .polish, text: "誤字\u{202E}チェック\u{0000}です")
+    check("sec3 校正プロンプト：制御文字除去・指示文を含む",
+          pPol != nil && pPol!.contains("言い換え") && pPol!.hasSuffix("\n誤字チェックです"), pPol ?? "nil")
+    let longText = String(repeating: "あ", count: 3500)
+    let pLong = ChatLogic.clipboardPrompt(mode: .summarize, text: longText)!
+    let body = pLong.split(separator: "\n", maxSplits: 1).last.map(String.init) ?? ""
+    check("sec3 長すぎる文章は \(ChatLogic.clipboardLimit) 文字で安全に切る",
+          body.count == ChatLogic.clipboardLimit && body == String(repeating: "あ", count: ChatLogic.clipboardLimit), "len=\(body.count)")
+    let hugeText = String(repeating: "x", count: 20_000)
+    let pHuge = ChatLogic.clipboardPrompt(mode: .translate, text: hugeText)!
+    let hugeBody = pHuge.split(separator: "\n", maxSplits: 1).last.map(String.init) ?? ""
+    check("sec3 巨大な文章でも \(ChatLogic.clipboardLimit) 文字に収まる", hugeBody.count == ChatLogic.clipboardLimit, "len=\(hugeBody.count)")
 }
 
 

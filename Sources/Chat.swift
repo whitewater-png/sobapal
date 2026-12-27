@@ -28,6 +28,51 @@ enum ChatLogic {
 
     /// 表示秒数：文字数から 8〜20 秒
     static func hold(for text: String) -> TimeInterval { min(20, max(8, 4 + Double(text.count) * 0.2)) }
+
+    enum ClipboardPromptMode: String, CaseIterable, Equatable {
+        case summarize
+        case translate
+        case polish
+
+        var title: String {
+            switch self {
+            case .summarize: return "要約"
+            case .translate: return "翻訳"
+            case .polish: return "校正"
+            }
+        }
+    }
+
+    static let clipboardLimit = 2000
+
+    /// クリップボード文章を安全に整形して AI 依頼用プロンプトを生成する。空なら nil
+    static func clipboardPrompt(mode: ClipboardPromptMode, text: String) -> String? {
+        let unified = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{2028}", with: "\n")
+            .replacingOccurrences(of: "\u{2029}", with: "\n")
+        let bounded = String(unified.prefix(clipboardLimit * 4))
+        let filtered = bounded.filter { ch in
+            ch.unicodeScalars.count <= 8 &&
+            !ch.unicodeScalars.contains { u in
+                let v = u.value
+                let ok = v == 0x0A || v == 0x09 || v == 0x200D
+                return !ok && CharacterSet.controlCharacters.contains(u)
+            }
+        }
+        let trimmed = filtered.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let body = String(trimmed.prefix(clipboardLimit)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return nil }
+        switch mode {
+        case .summarize:
+            return "次の文章を日本語で簡潔に要約してください：\n\(body)"
+        case .translate:
+            return "次の文章が英語なら自然な日本語に、日本語なら自然な英語に翻訳してください：\n\(body)"
+        case .polish:
+            return "次の文章の誤字脱字を直し、読みやすく自然に言い換えてください：\n\(body)"
+        }
+    }
 }
 // PURE-END
 
@@ -107,6 +152,18 @@ final class Chat: NSObject {
     }
 
     // MARK: 送信
+    /// ユーザーが明示的に呼んだときだけクリップボードを読み、AI に依頼する
+    func askClipboard(mode: ChatLogic.ClipboardPromptMode = .summarize) {
+        guard let app else { return }
+        if busy { app.speak("いま考えています。少し待ってくださいね。"); return }
+        let raw = NSPasteboard.general.string(forType: .string) ?? ""
+        guard let prompt = ChatLogic.clipboardPrompt(mode: mode, text: raw) else {
+            app.speak("クリップボードに文章がありません。")
+            return
+        }
+        send(prompt)
+    }
+
     private func send(_ text: String) {
         guard let app, !busy else { return }
         let hub = app.studio.model.hub
@@ -125,6 +182,7 @@ final class Chat: NSObject {
                 if !app.mo.concealed && !app.quiet.holding {
                     let message = [warning,reply].compactMap { $0 }.joined(separator:"\n")
                     app.bubble.say(message,near:app.petFrame,hold:ChatLogic.hold(for:message))
+                    app.bubbleActions.offer(.aiReply(text: reply))
                 }
                 if let warning { app.inbox.record(warning) }
             } catch {
