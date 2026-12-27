@@ -49,6 +49,8 @@ final class MeltypeLinkBox: NSObject {
     private(set) var away = false
     /// 確認用：動いているアプリの識別名の一覧を差し替える
     var probeBundleIDs: (() -> [String?])?
+    /// Meltype 連携ブリッジからイベント駆動で生存通知を受けているか（受けている間はフォールバックポーリングを抑える）
+    private var bridgeEventDriven = false
 
     init(app: App) { self.app = app }
     deinit { stop() }
@@ -78,8 +80,31 @@ final class MeltypeLinkBox: NSObject {
         observers = []
     }
 
+    /// Meltype 連携ブリッジから起動・終了のイベント通知を受ける（#5）
+    func notifyBridgeLifecycle(running isRunning: Bool) {
+        bridgeEventDriven = isRunning
+        guard enabled else { return }
+        running = isRunning
+        if isRunning { lastSeen = Date(); override = false }
+        settle(enabled: true)
+        if timer != nil { scheduleTimer() }
+    }
+
+    /// Meltype の入力セッション（activateServer / deactivateServer）をイベント駆動で反映する（#5）
+    func notifyBridgeSession(active: Bool) {
+        bridgeEventDriven = true
+        guard enabled else { return }
+        if active {
+            running = true
+            lastSeen = Date()
+            override = false
+            settle(enabled: true)
+        }
+    }
+
     private func scheduleTimer() {
-        let interval = MeltypeLinkLogic.pollInterval(enabled: enabled, running: running, away: away, lastSeen: lastSeen, override: override)
+        var interval = MeltypeLinkLogic.pollInterval(enabled: enabled, running: running, away: away, lastSeen: lastSeen, override: override)
+        if bridgeEventDriven && running && enabled { interval = 60 }   // イベント駆動中は保険の 60 秒のみ
         if timer != nil && abs(timerInterval - interval) < 1e-6 { return }
         timer?.invalidate()
         timerInterval = interval

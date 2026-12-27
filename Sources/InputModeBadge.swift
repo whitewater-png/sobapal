@@ -326,6 +326,7 @@ final class InputModeBadgeBox: NSObject {
     private var recheckWork: DispatchWorkItem?
     private var generation = 0
     private(set) var lastBadge: InputModeLogic.Badge?
+    private var lastBridgeBadgeAt: Date = .distantPast
 
     var isShowing: Bool { panel?.isVisible ?? false }
 
@@ -408,8 +409,20 @@ final class InputModeBadgeBox: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
     }
 
+    /// Meltype 連携ブリッジから届いた実効モード（コード自動英数・アプリ別 OFF・Zenzai 状態など）をそのまま頭上へ表示する（#6）
+    func showMeltypeTrueMode(_ badge: InputModeLogic.Badge) {
+        let changed = (badge != lastBadge)
+        lastBadge = badge
+        lastBridgeBadgeAt = Date()
+        guard let app else { return }
+        guard InputModeLogic.shouldShow(concealed: app.mo.concealed, sharing: app.mo.sharing, changed: changed) else { return }
+        show(badge, near: app.petFrame)
+    }
+
     private func handleInputSourceChanged() {
         guard let badge = Self.currentBadge() else { return }
+        // 直前に Meltype ブリッジから正確な実効モードを受け取っている間は、TIS 側の粗い推定で上書きしない
+        if badge.isMeltype && Date().timeIntervalSince(lastBridgeBadgeAt) < 0.35 { return }
         let changed = (badge != lastBadge)
         lastBadge = badge
 

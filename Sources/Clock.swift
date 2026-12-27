@@ -183,7 +183,9 @@ final class ClockBox: NSObject {
         case "settings":
             app?.showStudio()
         default:
-            break
+            if target.hasPrefix("meltype-") {
+                app?.meltypeBridge.performClockAction(target)
+            }
         }
     }
 

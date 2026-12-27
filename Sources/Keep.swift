@@ -163,6 +163,8 @@ final class KeepBox: NSObject {
     var say: ((String) -> Void)?
     var defaultsProvider: (() -> UserDefaults?)?
     var now: () -> Date = { Date() }
+    var onKeepsChanged: (([Keep]) -> Void)?
+    var prepareForPaste: ((@escaping () -> Void) -> Void)?
 
     init(app: App? = nil) { self.app = app; super.init() }
 
@@ -195,6 +197,13 @@ final class KeepBox: NSObject {
     private func save() {
         guard let data = KeepLogic.encode(keeps) else { warn("保存できませんでした"); return }
         storage?.set(data, forKey: Self.key)
+        onKeepsChanged?(keeps)
+    }
+
+    /// 現在のキープ一覧スナップショットを返す（Meltype 辞書同期用）
+    func currentKeepsSnapshot() -> [Keep] {
+        load()
+        return keeps
     }
 
     // MARK: 入力（複数行・プレーンテキスト）
@@ -333,7 +342,14 @@ final class KeepBox: NSObject {
             guard let self else { return }
             switch KeepLogic.quickPastePlan(trusted: self.trusted(), selfIsFront: self.selfIsFront()) {
             case .paste:
-                if !self.sendPaste() {
+                if let prepare = self.prepareForPaste {
+                    prepare { [weak self] in
+                        guard let self else { return }
+                        if !self.sendPaste() {
+                            self.speak(KeepLogic.copiedOnlyMessage)
+                        }
+                    }
+                } else if !self.sendPaste() {
                     self.speak(KeepLogic.copiedOnlyMessage)
                 }
             case .copyOnly:

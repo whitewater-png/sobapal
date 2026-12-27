@@ -111,6 +111,22 @@ final class IdleGovernor {
     private var lastPointer = 0.0, lastPointerTick = CACurrentMediaTime()
     private var lastMouse: CGPoint?
     private(set) var pointerSteps = 0                    // 確認用：マウスの動きで判定を進めた回数
+    private(set) var meltypeYielding = false             // Meltype Zenzai 推論中の GPU 協調休止ヒント
+
+    /// Meltype の Zenzai 推論・変換中に Metal GPU を譲る協調ヒント（#3）。
+    func setMeltypeYield(_ yielding: Bool) {
+        guard yielding != meltypeYielding else { return }
+        meltypeYielding = yielding
+        if yielding && enabled && !paused {
+            if let app, !app.hasTweens, app.view?.dragging != true, app.view?.pressed != true {
+                paused = true; pauseCount += 1; kickPending = false
+                app.view?.isPaused = true
+                app.updateBackupClock()
+            }
+        } else if !yielding && paused {
+            wake()
+        }
+    }
 
     // MARK: 設定（petIdlePause。MotionKit.refresh から）
     func configure(enabled on: Bool) {
@@ -126,6 +142,7 @@ final class IdleGovernor {
     // MARK: 起こす・止める
     /// 見た目が変わるかもしれないとき（絵が替わる・動き出す・設定が変わるなど）に呼ぶ。動いている間は何もしないのと同じ
     func wake() {
+        if meltypeYielding, let app, !app.hasTweens, app.view?.dragging != true, app.view?.pressed != true { return }
         token &+= 1
         wakeTimer?.invalidate(); wakeTimer = nil
         if kickPending { kickPending = false; if !paused { app?.view?.isPaused = false } }   // 立て直しの途中なら戻す

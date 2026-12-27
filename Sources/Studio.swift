@@ -181,6 +181,7 @@ final class StudioModel: ObservableObject {
     var manageCharacters: (() -> Void)?
     var checkUpdates: (() -> Void)?, installUpdate: (() -> Void)?, openReleases: (() -> Void)?
     var updateSnapshot: (() -> UpdaterSnapshot)?
+    var meltypeStudio: MeltypeStudioActions?
 
     init(app: App?, defaults: UserDefaults = .standard) {
         self.app = app; self.defaults = defaults
@@ -635,6 +636,7 @@ struct GeneralPage: View {
             }
         }
         // LANE-STUDIO-GeneralPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
+        MeltypeBridgeCard(m: m)
         UpdateCard(m: m)
         WeatherCard(m: m)
     }
@@ -687,6 +689,7 @@ final class Studio: NSObject, NSWindowDelegate {
     var installUpdate: (() -> Void)? { get { model.installUpdate } set { model.installUpdate = newValue } }
     var openReleases: (() -> Void)? { get { model.openReleases } set { model.openReleases = newValue } }
     var updateSnapshot: (() -> UpdaterSnapshot)? { get { model.updateSnapshot } set { model.updateSnapshot = newValue } }
+    var meltypeStudio: MeltypeStudioActions? { get { model.meltypeStudio } set { model.meltypeStudio = newValue } }
 
     init(app: App) {
         self.app = app

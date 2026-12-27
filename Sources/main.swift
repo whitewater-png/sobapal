@@ -692,6 +692,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var peek = PeekBox(app: self)             // Peek.swift     案23 画面のはしでひょっこり
     //
     // LANE-PROPS: clock
+    lazy var meltypeBridge = MeltypeBridgeBox(app: self) // MeltypeBridge.swift Meltype for Mac 双方向連携ブリッジ
     lazy var meltypeLink = MeltypeLinkBox(app: self)   // MeltypeLink.swift Meltype が動いていない間は隠れる（既定オフ）
     lazy var typeFollow = TypeFollowBox(app: self)     // TypeFollow.swift 文字を打つとき、入力欄のそばへ行く（既定オフ）
     lazy var cursorFollow = CursorFollowBox(app: self) // CursorFollow.swift カーソルについていく（右下に待機・既定オフ）
@@ -979,6 +980,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         signals.start(); pomodoro.start(); macWatch.start(); memos.start()
         inputMode.start()
+        meltypeBridge.start()
+        keeps.onKeepsChanged = { [weak self] items in self?.meltypeBridge.syncKeeps(items) }
+        keeps.prepareForPaste = { [weak self] completion in
+            guard let self, self.meltypeBridge.isLive else { completion(); return }
+            self.meltypeBridge.prepareForPaste(completion: completion)
+        }
+        meltypeBridge.syncKeeps(keeps.currentKeepsSnapshot())
         startDesktop()
         quiet.start(); away.start(); autoWatch.start(); stats.start(); calendar.start(); updater.start()
         // 画面の構成が変わったら（モニタの抜き差し）、画面の中へ戻す
@@ -1052,7 +1060,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.sendAction(action, to: it.target, from: it)
     }
 
-    func applicationWillTerminate(_ n: Notification) { updater.stop(); if panel != nil { savePosition() } }
+    func applicationWillTerminate(_ n: Notification) { meltypeBridge.stop(); updater.stop(); if panel != nil { savePosition() } }
 
     func fatal(_ message: String) -> Never {
         FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -1154,10 +1162,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func openChat() { chat.open() }
     @objc func chatSettings() { chat.settings() }
     @objc func togglePomodoro() { if pomodoro.running { pomodoro.stop() } else { pomodoro.begin() } }
-    /// ポモドーロ・5 分以内メモ進捗を足元アンビエントリングへ反映する
+    /// ポモドーロ・5 分以内メモ・Meltype Zenzai モデル取得進捗を足元アンビエントリングへ反映する
     func refreshAmbientRing() {
         let f = pomodoro.progressFraction
-        let snap = AmbientRingLogic.chooseActive(pomoWork: f.work, pomoRest: f.rest, nextMemoRemaining: memos.nextDueRemaining())
+        let snap = AmbientRingLogic.chooseActive(
+            pomoWork: f.work,
+            pomoRest: f.rest,
+            nextMemoRemaining: memos.nextDueRemaining(),
+            meltypeDownload: meltypeBridge.downloadProgress
+        )
         scene?.updateAmbientRing(snap)
     }
     @objc func askMemo() { memos.ask() }

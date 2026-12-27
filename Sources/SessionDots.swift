@@ -152,6 +152,8 @@ enum SessionDotsLogic {
             base = "コマンド"
         } else if id.hasPrefix("pid-") {
             base = "プロセス見張り"
+        } else if id.hasPrefix("meltype-") {
+            base = "Meltype"
         } else {
             let trimmed = cleanShort(id, limit: 20)
             if trimmed.isEmpty || trimmed == "?" || trimmed == "cli" {
@@ -452,6 +454,14 @@ final class SessionDotsBox: NSObject {
     @objc private func selectSessionItem(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String,
               let entry = entries.first(where: { $0.id == id }) else { return }
+
+        if app?.meltypeBridge.handleSessionDotClick(sessionID: id) == true {
+            if entry.state.isFinished {
+                entries.removeAll { $0.id == id }
+                refreshVisibility()
+            }
+            return
+        }
 
         if let bid = entry.appBundleID, !bid.isEmpty,
            let target = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bid }) {
