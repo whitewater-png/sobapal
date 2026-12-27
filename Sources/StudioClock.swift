@@ -11,6 +11,8 @@ final class ClockEditor: ObservableObject {
     var fileURL: URL = DeskpetPaths.support.appendingPathComponent("clock.json")
 
     @Published private(set) var slots: [LauncherEntry?] = Array(repeating: nil, count: 8)
+    @Published private(set) var appSlots: [String: [LauncherEntry?]] = [:]
+    @Published var selectedAppID: String? = nil
     @Published private(set) var notices: [String] = []
     /// 一覧（clock.json）が、いま読めない。画面に、ボタンが押せない理由を出すために持つ（入力欄には、最後に読めた内容が出ている）
     @Published private(set) var unreadable = false
@@ -37,12 +39,18 @@ final class ClockEditor: ObservableObject {
     var dangerNote: String? { kind == "key" ? ClockLogic.danger(target) : nil }
     var check: (entry: LauncherEntry?, problem: String?) { ClockLogic.check(name: name, kind: kind, target: target) }
     var isBlank: Bool { name.isEmpty && kind.isEmpty && target.isEmpty }
+    var activeProfileSlots: [LauncherEntry?] {
+        if let id = selectedAppID { return appSlots[id] ?? Array(repeating: nil, count: 8) }
+        return slots
+    }
+    var registeredAppIDs: [String] { appSlots.keys.sorted() }
+
     /// 入力が、保存済みの内容とちがう（まだ設定していない）。比べる先は、入力欄と同じ「最後に読めた内容」。
     /// 一覧が読めない間、画面の `slots` は全部空に見えるが、入力欄には最後に読めた内容が出ている。`slots` と比べると、
     /// 触っていない入力欄でも「ちがう」になり、前の内容のまま「この方向に設定」を押して、1 方向だけの一覧に書き換えてしまう。
     /// 読めるときは `slots` と `lastGood` は同じ値なので、これまでの動きは変わらない
-    var dirty: Bool { check.entry != lastGood[selected] }
-    var allEmpty: Bool { slots.allSatisfy { $0 == nil } }
+    var dirty: Bool { check.entry != activeLastGood[selected] }
+    var allEmpty: Bool { activeProfileSlots.allSatisfy { $0 == nil } }
 
     func refreshTrust() { trusted = ClockKeys.trusted }
 
@@ -51,49 +59,117 @@ final class ClockEditor: ObservableObject {
     /// 最後に「読めた」ときの保存済みの内容。一覧が読めない間は、画面には「全部空」と出すが、入力欄や書きかけが、
     /// 外から変わったのか（入れ替える）、読めなかっただけなのか（そのまま）を、この内容と比べて決める
     private var lastGood: [LauncherEntry?] = Array(repeating: nil, count: 8)
+    private var lastGoodAppSlots: [String: [LauncherEntry?]] = [:]
+    /// 追加直後や全方向クリア直後の「空のアプリ別プロファイル」をメモリ上で保持する（clock.json は空のアプリ別プロファイルを書き出さないため）
+    private var pendingEmptyProfiles: Set<String> = []
+
+    private func lastGoodSlots(for appID: String?) -> [LauncherEntry?] {
+        if let id = appID { return lastGoodAppSlots[id] ?? Array(repeating: nil, count: 8) }
+        return lastGood
+    }
+    private var activeLastGood: [LauncherEntry?] { lastGoodSlots(for: selectedAppID) }
+
+    private func mergedWithPending(_ loadedApps: [String: [LauncherEntry?]]) -> [String: [LauncherEntry?]] {
+        var merged = loadedApps
+        for bid in pendingEmptyProfiles where merged[bid] == nil {
+            merged[bid] = Array(repeating: nil, count: 8)
+        }
+        return merged
+    }
 
     /// 一覧が読めないときは、入力欄も書きかけも書き換えない（保存済みが「空」に見えているだけ）。読めるようになったとき、
     /// 最後に読めた内容と同じなら、そのまま残す
     func reload() {
-        let l = ClockStore.read(fileURL), old = lastGood[selected]
-        slots = l.slots; notices = ClockLogic.notices(l); unreadable = l.unreadable
+        let l = ClockStore.read(fileURL), old = activeLastGood[selected]
+        let mergedApps = mergedWithPending(l.appSlots)
+        slots = l.slots; appSlots = mergedApps; notices = ClockLogic.notices(l); unreadable = l.unreadable
         if !l.unreadable {
-            lastGood = l.slots
-            if old != slots[selected] { loadDraft() }
+            lastGood = l.slots; lastGoodAppSlots = mergedApps
+            if old != activeProfileSlots[selected] { loadDraft() }
             dropStaleDrafts()
         }
         refreshTrust()
     }
     /// 保存済みの内容が変わった方向の書きかけは、もう戻さない（捨てる）。外から書き換えて元に戻したときに、古い書きかけが戻ってくるのも防ぐ。
     /// 呼ぶのは、一覧が読めたとき（slots と lastGood が同じ値になった直後）だけ。読めない間は呼ばない（読めない間に、書きかけを捨てないため）
-    private func dropStaleDrafts() { drafts = drafts.filter { $0.value.base == lastGood[$0.key] } }
+    private func dropStaleDrafts() { drafts = drafts.filter { $0.value.base == lastGoodSlots(for: $0.key.appID)[$0.key.dir] } }
 
     // ---- 方向ごとの書きかけ ----
     // 方向を切り替えるとき、入力欄が保存済みの内容とちがえば、その方向の書きかけとして取っておく（メモリの中だけ。ファイルには、
     // 「この方向に設定」を押すまで書かない）。戻ってきたら、書きかけを入力欄へ戻す。取っておいたあとに、その方向の保存済みの内容が
     // 外から変わっていたら、古い書きかけは捨てて、新しい保存済みの内容を出す（選んでいる方向の規則と同じ）。
     // 選んでいる方向の書きかけは、入力欄そのもの（drafts には、選んでいる方向を入れない）
+    private struct DraftKey: Hashable { let appID: String?; let dir: Int }
     private struct Draft { var base: LauncherEntry?; var name: String; var kind: String; var target: String }
-    private var drafts: [Int: Draft] = [:]
+    private var drafts: [DraftKey: Draft] = [:]
 
     private func savedFields(_ i: Int) -> (name: String, kind: String, target: String) {
-        let s = lastGood[i]; return (s?.name ?? "", s?.kind ?? "", s?.target ?? "")
+        let s = activeLastGood[i]; return (s?.name ?? "", s?.kind ?? "", s?.target ?? "")
     }
     /// 入力欄が、保存済みの内容とちがう（全部空にしたことも含む。「まだ使えない」書きかけも含む）
     var fieldsChanged: Bool { let s = savedFields(selected); return name != s.name || kind != s.kind || target != s.target }
     /// 選んでいる方向のほかに、まだ設定していない書きかけがある方向の数（保存済みの内容が外から変わった方向は、数えない）
-    var otherDraftCount: Int { drafts.filter { $0.key != selected && $0.value.base == lastGood[$0.key] }.count }
-    func hasDraft(_ i: Int) -> Bool { i == selected ? fieldsChanged : (drafts[i].map { $0.base == lastGood[i] } ?? false) }
+    var otherDraftCount: Int {
+        drafts.filter { $0.key.appID == selectedAppID && $0.key.dir != selected && $0.value.base == activeLastGood[$0.key.dir] }.count
+    }
+    func hasDraft(_ i: Int) -> Bool {
+        i == selected ? fieldsChanged : (drafts[DraftKey(appID: selectedAppID, dir: i)].map { $0.base == activeLastGood[i] } ?? false)
+    }
+
+    private func stashCurrentDraft() {
+        let key = DraftKey(appID: selectedAppID, dir: selected)
+        if fieldsChanged { drafts[key] = Draft(base: activeLastGood[selected], name: name, kind: kind, target: target) } else { drafts[key] = nil }
+    }
 
     func select(_ i: Int) {
         guard (0..<8).contains(i) else { return }
         reload()                                              // ページを開いたまま、外から書き換えられていないか見る（0.2 ms ほど）。古い書きかけを、ここで捨てる
-        if fieldsChanged { drafts[selected] = Draft(base: lastGood[selected], name: name, kind: kind, target: target) } else { drafts[selected] = nil }
+        stashCurrentDraft()
         selected = i; loadDraft(); message = nil
     }
+
+    /// 編集対象プロファイルを切り替える（nil ＝ 共通、非 nil ＝ 特定アプリの bundleIdentifier）
+    func selectProfile(_ bundleID: String?) {
+        let trimmed = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetID = (trimmed?.isEmpty == false) ? trimmed : nil
+        reload()
+        stashCurrentDraft()
+        selectedAppID = targetID
+        loadDraft()
+        message = nil
+    }
+
+    /// 新しいアプリプロファイル（空の 8 方向）を追加して選択状態にし保存する
+    func addAppProfile(_ bundleID: String) {
+        let bid = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !bid.isEmpty else { return }
+        reload()
+        stashCurrentDraft()
+        let current = ClockStore.read(fileURL)
+        if current.appSlots[bid] == nil {
+            pendingEmptyProfiles.insert(bid)
+        }
+        selectedAppID = bid
+        commit(current.slots, appSlots: current.appSlots, ok: "「\(Self.appDisplayName(for: bid))」のプロファイルを追加しました")
+    }
+
+    /// アプリプロファイルを削除して共通へ戻し保存する
+    func removeAppProfile(_ bundleID: String) {
+        let bid = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !bid.isEmpty else { return }
+        pendingEmptyProfiles.remove(bid)
+        drafts = drafts.filter { $0.key.appID != bid }
+        let current = ClockStore.read(fileURL)
+        var nextApps = current.appSlots
+        nextApps.removeValue(forKey: bid)
+        if selectedAppID == bid { selectedAppID = nil }
+        commit(current.slots, appSlots: nextApps, ok: "「\(Self.appDisplayName(for: bid))」の設定を削除しました")
+    }
+
     /// 選んでいる方向の入力欄を、書きかけ（あれば）か、保存済みの内容にする。書きかけは、ここで入力欄へ移す
     private func loadDraft() {
-        if let d = drafts.removeValue(forKey: selected), d.base == lastGood[selected] {
+        let key = DraftKey(appID: selectedAppID, dir: selected)
+        if let d = drafts.removeValue(forKey: key), d.base == activeLastGood[selected] {
             name = d.name; kind = d.kind; target = d.target; return
         }
         let s = savedFields(selected)
@@ -104,37 +180,92 @@ final class ClockEditor: ObservableObject {
     func apply() {
         let r = check
         guard let entry = r.entry else { message = (r.problem ?? "この内容は使えません", false); return }
-        var next = ClockStore.read(fileURL).slots; next[selected] = entry       // 保存の直前に読み直す（開いたあとに外から書き換えられた方向を消さない）
-        commit(next, ok: "\(dirTitle)に「\(entry.name)」を設定しました")
+        let current = ClockStore.read(fileURL)                // 保存の直前に読み直す（開いたあとに外から書き換えられた方向を消さない）
+        if let id = selectedAppID {
+            var nextApps = current.appSlots
+            var list = nextApps[id] ?? Array(repeating: nil, count: 8)
+            list[selected] = entry
+            nextApps[id] = list
+            pendingEmptyProfiles.remove(id)
+            commit(current.slots, appSlots: nextApps, ok: "\(dirTitle)に「\(entry.name)」を設定しました")
+        } else {
+            var next = current.slots; next[selected] = entry
+            commit(next, appSlots: current.appSlots, ok: "\(dirTitle)に「\(entry.name)」を設定しました")
+        }
     }
     func clear() {
-        var next = ClockStore.read(fileURL).slots; next[selected] = nil
-        commit(next, ok: "\(dirTitle)を空にしました")
+        let current = ClockStore.read(fileURL)
+        if let id = selectedAppID {
+            var nextApps = current.appSlots
+            var list = nextApps[id] ?? Array(repeating: nil, count: 8)
+            list[selected] = nil
+            if list.allSatisfy({ $0 == nil }) {
+                nextApps.removeValue(forKey: id)
+                pendingEmptyProfiles.insert(id)
+            } else {
+                nextApps[id] = list
+            }
+            commit(current.slots, appSlots: nextApps, ok: "\(dirTitle)を空にしました（共通を継承します）")
+        } else {
+            var next = current.slots; next[selected] = nil
+            commit(next, appSlots: current.appSlots, ok: "\(dirTitle)を空にしました")
+        }
     }
     /// 全部空のときだけ、見本の 8 個を入れる。画面を開いたあとに、外から足された内容を消さないよう、入れる直前にファイルを読み直して確かめる
     func loadSample() {
         let current = ClockStore.read(fileURL)
         guard current.slots.allSatisfy({ $0 == nil }) else {
-            let old = lastGood[selected]
-            slots = current.slots; lastGood = current.slots; notices = ClockLogic.notices(current); unreadable = current.unreadable
-            if old != slots[selected] { loadDraft() }            // 入力途中の内容は、見本を入れないときは消さない（中身が外から変わったときだけ入れ替える）
+            let old = activeLastGood[selected]
+            let mergedApps = mergedWithPending(current.appSlots)
+            slots = current.slots; appSlots = mergedApps
+            lastGood = current.slots; lastGoodAppSlots = mergedApps
+            notices = ClockLogic.notices(current); unreadable = current.unreadable
+            if old != activeProfileSlots[selected] { loadDraft() }            // 入力途中の内容は、見本を入れないときは消さない（中身が外から変わったときだけ入れ替える）
             dropStaleDrafts()
             message = ("すでに設定があるので、見本は入れませんでした（いまの内容を表示しました）", false)
             return
         }
         let loses = fieldsChanged || otherDraftCount > 0       // 見本は全部の方向に入るので、入力の途中の内容は、どの方向のものも消える
-        commit(ClockLogic.sample, ok: "見本を入れました（上＝コピー、下＝貼り付け）" + (loses ? "。入力の途中だった内容は、見本に入れ替わりました" : ""))
+        commit(ClockLogic.sample, appSlots: current.appSlots, ok: "見本を入れました（上＝コピー、下＝貼り付け）" + (loses ? "。入力の途中だった内容は、見本に入れ替わりました" : ""))
     }
 
     /// 書いて、読み戻して、合っていることを確かめる。読めなかった項目があったときは、別のファイルに残したことを伝える
-    private func commit(_ next: [LauncherEntry?], ok text: String) {
+    private func commit(_ next: [LauncherEntry?], appSlots nextAppSlots: [String: [LauncherEntry?]], ok text: String) {
         let before = ClockStore.read(fileURL)
         let hadBroken = before.unreadable || before.invalid > 0 || before.unknown > 0
-        guard ClockStore.write(next, to: fileURL) else { message = ("保存できませんでした（\(fileURL.path)）", false); return }
+        guard ClockStore.write(next, appSlots: nextAppSlots, to: fileURL) else { message = ("保存できませんでした（\(fileURL.path)）", false); return }
         let back = ClockStore.read(fileURL)
-        guard back.slots == next else { message = ("保存しましたが、保存した内容を読み直したら、ちがっていました。ファイルを見てください", false); reload(); return }
-        slots = back.slots; lastGood = back.slots; notices = ClockLogic.notices(back); unreadable = back.unreadable; loadDraft(); dropStaleDrafts()
+        let expectedApps = nextAppSlots.filter { $0.value.contains(where: { $0 != nil }) }
+        guard back.slots == next && back.appSlots == expectedApps else { message = ("保存しましたが、保存した内容を読み直したら、ちがっていました。ファイルを見てください", false); reload(); return }
+        let mergedApps = mergedWithPending(back.appSlots)
+        slots = back.slots; appSlots = mergedApps; lastGood = back.slots; lastGoodAppSlots = mergedApps
+        notices = ClockLogic.notices(back); unreadable = back.unreadable; loadDraft(); dropStaleDrafts()
         message = (text + (hadBroken ? "。読めなかった中身は、同じフォルダの clock.broken-… に残してあります" : ""), true)
+    }
+
+    /// bundleIdentifier からアプリの表示名を引く（起動中 → インストール済み → bundleID そのまま）
+    static func appDisplayName(for bundleID: String) -> String {
+        if let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID }),
+           let name = running.localizedName, !name.isEmpty {
+            return name
+        }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            let name = url.deletingPathExtension().lastPathComponent
+            if !name.isEmpty { return name }
+        }
+        return bundleID
+    }
+
+    /// 起動中の通常アプリ（.regular）の bundleIdentifier と表示名の一覧
+    static func runningRegularApps() -> [(bundleID: String, name: String)] {
+        var seen = Set<String>()
+        var result: [(bundleID: String, name: String)] = []
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            guard let bid = app.bundleIdentifier, !bid.isEmpty, seen.insert(bid).inserted else { continue }
+            let name = (app.localizedName?.isEmpty == false) ? app.localizedName! : bid
+            result.append((bundleID: bid, name: name))
+        }
+        return result.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     func usePreset(_ p: (name: String, chord: String)) {
@@ -189,7 +320,9 @@ struct ClockPage: View {
                 KeyToggleRow(m: m, key: "clockOn", title: "右ボタンを押したまま 8 方向", detail: "動かして離すと、決めた操作を実行します。中央の円の中で離すと、何も起きません", last: true)
             }
             Card("ダイヤル", footer: "方向をクリックして、操作を決めます。アプリ・フォルダ・ページ・コマンドは「よく使うもの」と同じ決まりです（コマンドは、実行の前に 1 本ずつ全文を見せて確認します）。") {
-                VStack(spacing: 14) {
+                VStack(spacing: 12) {
+                    ClockProfileBar(e: e)
+                    Divider()
                     ClockDialPicker(e: e)
                     ClockSlotForm(e: e)
                 }
@@ -206,6 +339,53 @@ struct ClockPage: View {
             }
         }
         .onAppear { e.reload() }
+    }
+}
+
+/// 編集対象プロファイル（共通 / 前面アプリ別）の切替・追加・削除バー
+struct ClockProfileBar: View {
+    @ObservedObject var e: ClockEditor
+    var body: some View {
+        let running = ClockEditor.runningRegularApps().filter { e.appSlots[$0.bundleID] == nil }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("編集対象").font(.system(size: 12)).foregroundColor(.secondary)
+                Picker("", selection: Binding(
+                    get: { e.selectedAppID ?? "" },
+                    set: { e.selectProfile($0.isEmpty ? nil : $0) }
+                )) {
+                    Text("共通（すべて）").tag("")
+                    ForEach(e.registeredAppIDs, id: \.self) { bid in
+                        Text("\(ClockEditor.appDisplayName(for: bid))（\(bid)）").tag(bid)
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(maxWidth: 230)
+                Menu("起動中のアプリを追加…") {
+                    if running.isEmpty {
+                        Text("追加できる起動中のアプリがありません")
+                    } else {
+                        ForEach(running, id: \.bundleID) { app in
+                            Button("\(app.name)（\(app.bundleID)）") { e.addAppProfile(app.bundleID) }
+                        }
+                    }
+                }
+                .controlSize(.small)
+                .fixedSize()
+                if let bid = e.selectedAppID {
+                    Button("このアプリ設定を削除") { e.removeAppProfile(bid) }
+                        .controlSize(.small)
+                }
+                Spacer(minLength: 0)
+            }
+            if e.selectedAppID != nil {
+                Text("このアプリが前面にあるときだけ上書きされます。未設定の方向は共通を継承します。")
+                    .font(.system(size: 11)).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -238,8 +418,10 @@ struct ClockDialPicker: View {
     }
 
     @ViewBuilder private func label(_ i: Int) -> some View {
-        let s = e.slots[i], on = i == e.selected
-        Text(s?.name ?? ClockLogic.dirNames[i])
+        let s = e.activeProfileSlots[i], on = i == e.selected
+        let inherited = (e.selectedAppID != nil && s == nil) ? e.slots[i] : nil
+        let title = s?.name ?? inherited?.name ?? ClockLogic.dirNames[i]
+        Text(title)
             .font(.system(size: 11, weight: on ? .bold : .medium))
             .foregroundColor(on ? .white : (s == nil ? .secondary : .primary))
             .padding(.horizontal, 9).padding(.vertical, 4)
@@ -277,7 +459,13 @@ struct ClockSlotForm: View {
             HStack {
                 Text("\(e.dirTitle)の操作").font(.system(size: 13, weight: .semibold))
                 Spacer()
-                if e.allEmpty { Button("見本を入れる") { e.loadSample() }.controlSize(.small) }
+                if e.selectedAppID == nil && e.allEmpty { Button("見本を入れる") { e.loadSample() }.controlSize(.small) }
+            }
+            if e.selectedAppID != nil && e.activeProfileSlots[e.selected] == nil {
+                let baseName = e.slots[e.selected]?.name
+                Text(baseName.map { "未設定（共通を継承：\($0)）" } ?? "未設定（共通を継承）")
+                    .font(.system(size: 11)).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             field("方向") {
                 Picker("", selection: Binding(get: { e.selected }, set: { e.select($0) })) {
@@ -342,7 +530,7 @@ struct ClockSlotForm: View {
             if !e.isBlank, let p = r.problem { Text(p).font(.system(size: 11)).foregroundColor(.red).fixedSize(horizontal: false, vertical: true) }
             HStack(spacing: 10) {
                 Button("この方向に設定") { e.apply() }.disabled(r.entry == nil || !e.dirty)
-                Button("この方向を空にする") { e.clear() }.disabled(e.slots[e.selected] == nil)
+                Button("この方向を空にする") { e.clear() }.disabled(e.activeProfileSlots[e.selected] == nil)
                 Spacer()
             }
             if e.unreadable {                           // 読めない間は、入力欄が最後に読めた内容のまま、ダイヤルは空に見える。ボタンが押せない理由をここに出す
