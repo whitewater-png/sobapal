@@ -452,6 +452,9 @@ final class PetView: SKView {
     var clockNow: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }      // 確認用：時計（取りこぼしの猶予を測る）
     private var rightUpSince: TimeInterval?                          // 右ボタンが離れているのを、最初に見た時刻（離す合図が少し遅れて届くことがあるので、すぐには取りこぼしと決めない）
     private(set) var rightPressed = false                            // 右ボタンを押している間（クリック透過を切り替えない）
+    private(set) var trackpadClock = false                           // トラックパッドの 2 本指スライド中（クリック透過を切り替えない）
+    private var trackpadOrigin = CGPoint.zero
+    private var trackpadOffset = CGVector.zero
     private(set) var dragging = false
     private(set) var pressed = false               // このキャラを押している間（クリック透過を切り替えない）
     private var grab = CGPoint.zero, start: CGPoint = .zero
@@ -522,6 +525,47 @@ pressWork?.cancel()
         rightPressed = false; rightUpSince = nil
         // ほとんど動かさずに離した＝ふつうの右クリック。クロックが入っているときは、離したときにメニューを出す
         if onClockUp?(clockPointer(e)) == .menu, let m = menuProvider?() { m.popUp(positioning: nil, at: convert(e.locationInWindow, from: nil), in: self) }
+    }
+    override func scrollWheel(with e: NSEvent) {
+        // トラックパッドの 2 本指スライド（精密スクロール・慣性除く）でもクロックアクションを動かせるようにする
+        guard e.hasPreciseScrollingDeltas, e.momentumPhase == [] else { return }
+        guard clockEnabled?() == true, !pressed, !dragging, !rightPressed, onClockDown != nil else { return }
+        switch e.phase {
+        case .began:
+            trackpadClock = true
+            trackpadOrigin = NSEvent.mouseLocation
+            trackpadOffset = .zero
+            onClockDown?(trackpadOrigin)
+            if e.scrollingDeltaX != 0 || e.scrollingDeltaY != 0 {
+                let d = ClockTrackpad.fingerDelta(deltaX: e.scrollingDeltaX, deltaY: e.scrollingDeltaY, inverted: e.isDirectionInvertedFromDevice)
+                trackpadOffset = ClockTrackpad.accumulate(trackpadOffset, add: d)
+                onClockMove?(CGPoint(x: trackpadOrigin.x + trackpadOffset.dx, y: trackpadOrigin.y + trackpadOffset.dy))
+            }
+        case .changed:
+            if !trackpadClock {
+                trackpadClock = true
+                trackpadOrigin = NSEvent.mouseLocation
+                trackpadOffset = .zero
+                onClockDown?(trackpadOrigin)
+            }
+            let d = ClockTrackpad.fingerDelta(deltaX: e.scrollingDeltaX, deltaY: e.scrollingDeltaY, inverted: e.isDirectionInvertedFromDevice)
+            trackpadOffset = ClockTrackpad.accumulate(trackpadOffset, add: d)
+            onClockMove?(CGPoint(x: trackpadOrigin.x + trackpadOffset.dx, y: trackpadOrigin.y + trackpadOffset.dy))
+        case .ended:
+            guard trackpadClock else { return }
+            trackpadClock = false
+            let endPt = CGPoint(x: trackpadOrigin.x + trackpadOffset.dx, y: trackpadOrigin.y + trackpadOffset.dy)
+            trackpadOffset = .zero
+            // 2 本指スライド終了時は、方向を選んでいれば実行・中央円内ならキャンセル（意図しないメニュー表示はしない）
+            _ = onClockUp?(endPt)
+        case .cancelled:
+            guard trackpadClock else { return }
+            trackpadClock = false
+            trackpadOffset = .zero
+            onClockAbort?()
+        default:
+            break
+        }
     }
 
     // 体の上のマウスの動きを知る。描かないで待っている間は、描画のたびの確認が来ないので、窓が自分で受け取って IdleGovernor へ渡す
@@ -818,7 +862,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let p = panel, let view else { return }
         // このキャラを押している間は切り替えない（途中で通すと mouseUp が届かず、つかんだままになる）
         view.releaseIfUp()
-        if view.dragging || view.pressed || view.rightPressed { return }       // 右ボタンを押している間も同じ（途中で通すと、離す合図が届かない）
+        if view.dragging || view.pressed || view.rightPressed || view.trackpadClock { return }       // 右ボタン・2 本指クロック中も同じ（途中で通すと、離す合図が届かない）
         if mo.pass { if !p.ignoresMouseEvents { p.ignoresMouseEvents = true }; return }   // クリック透過
         let m = mouse ?? NSEvent.mouseLocation, f = petFrame          // mouse は確認用（マウス位置を与えて試す）
         let k = petSize.height / petHeight

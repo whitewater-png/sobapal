@@ -895,5 +895,31 @@ do {
           && afterSave.appSlots == pl.appSlots)
 }
 
+// ---- R：トラックパッド 2 本指移動（ClockTrackpad） ----
+do {
+    let dRightNat = ClockTrackpad.fingerDelta(deltaX: 10, deltaY: 0, inverted: true)
+    let dUpNat = ClockTrackpad.fingerDelta(deltaX: 0, deltaY: -10, inverted: true)
+    check("R トラックパッド（ナチュラル ON）：右・上の指移動が +x・+y になる",
+          dRightNat.dx > 0 && dRightNat.dy == 0 && dUpNat.dx == 0 && dUpNat.dy > 0)
+    let dRightStd = ClockTrackpad.fingerDelta(deltaX: -10, deltaY: 0, inverted: false)
+    let dUpStd = ClockTrackpad.fingerDelta(deltaX: 0, deltaY: 10, inverted: false)
+    check("R トラックパッド（ナチュラル OFF）：右・上の指移動が +x・+y になる",
+          dRightStd.dx > 0 && dRightStd.dy == 0 && dUpStd.dx == 0 && dUpStd.dy > 0)
+    let dNan = ClockTrackpad.fingerDelta(deltaX: .nan, deltaY: .infinity, inverted: true)
+    check("R トラックパッド：NaN / 無限大はゼロになる", dNan == .zero)
+    let big = ClockTrackpad.accumulate(CGVector(dx: 100, dy: 0), add: CGVector(dx: 500, dy: 0))
+    check("R トラックパッド：累積は maxRadius 以内に収まる",
+          abs(hypot(big.dx, big.dy) - ClockTrackpad.maxRadius) < 0.01 && big.dx > 0)
+    var g = ClockGesture()
+    let origin = CGPoint(x: 300, y: 300)
+    g.down(origin)
+    var off = CGVector.zero
+    off = ClockTrackpad.accumulate(off, add: ClockTrackpad.fingerDelta(deltaX: 0, deltaY: -30, inverted: true))
+    let o1 = g.move(CGPoint(x: origin.x + off.dx, y: origin.y + off.dy))
+    let o2 = g.up(CGPoint(x: origin.x + off.dx, y: origin.y + off.dy))
+    check("R トラックパッド：2 本指で上へ動かして離すと、ダイヤルが出て上（0）が実行される",
+          o1 == .showDial && o2 == .fire(0))
+}
+
 print("ok=\(ok) ng=\(ng)")
 exit(ng == 0 ? 0 : 1)

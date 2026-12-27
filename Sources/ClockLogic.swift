@@ -138,6 +138,29 @@ struct ClockGesture: Equatable {
     mutating func abort() -> Out { let was = phase; phase = .idle; dir = nil; return was == .idle ? .none : .cancel }
 }
 
+/// トラックパッドの 2 本指移動（scrollWheel）をクロックアクションの仮想ポインタへ変換する純粋ロジック
+enum ClockTrackpad {
+    static let gain: CGFloat = 1.4              // 軽い 2 本指スライドでダイヤルが開いて方向を選べる感度
+    static let maxRadius: CGFloat = 180         // 仮想ポインタが中心から離れすぎない上限
+
+    /// スクロール増分 → 指の物理移動方向（右が +x、上が +y）。ナチュラルスクロール ON/OFF の両方に対応
+    static func fingerDelta(deltaX: CGFloat, deltaY: CGFloat, inverted: Bool) -> CGVector {
+        guard deltaX.isFinite, deltaY.isFinite else { return .zero }
+        let s: CGFloat = inverted ? 1 : -1
+        return CGVector(dx: deltaX * s * gain, dy: -deltaY * s * gain)
+    }
+
+    /// 累積ベクトルへ加算し、maxRadius 以内に収める
+    static func accumulate(_ cur: CGVector, add: CGVector) -> CGVector {
+        let nx = cur.dx + add.dx, ny = cur.dy + add.dy
+        let r = hypot(nx, ny)
+        guard r.isFinite else { return cur }
+        guard r > maxRadius, r > 0 else { return CGVector(dx: nx, dy: ny) }
+        let k = maxRadius / r
+        return CGVector(dx: nx * k, dy: ny * k)
+    }
+}
+
 enum ClockLogic {
     static let dirIDs = ["up", "upRight", "right", "downRight", "down", "downLeft", "left", "upLeft"]     // 真上から時計回り
     static let dirNames = ["上", "右上", "右", "右下", "下", "左下", "左", "左上"]
