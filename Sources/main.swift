@@ -146,6 +146,7 @@ final class PetScene: SKScene {
     private let ghost = SKSpriteNode()             // 動きの切り替えで前の絵を少しだけ重ねる
     var ghostAlpha: CGFloat { ghost.alpha }
     let shadow: SKShapeNode
+    let ambientRing = AmbientRingNode()
     private let zzz = SKLabelNode(text: "z")
     private(set) var motion = Motion.idle
     private(set) var col = 0
@@ -196,6 +197,7 @@ final class PetScene: SKScene {
         addChild(animator)
         shadow.fillColor = .black; shadow.strokeColor = .clear; shadow.zPosition = -1
         pet.addChild(shadow)
+        pet.addChild(ambientRing)
         for s in [body, ghost] {
             s.anchorPoint = CGPoint(x: 0.5, y: 0)      // 足もとを支点に（つぶす演出が自然になる）
             s.size = size
@@ -349,7 +351,18 @@ final class PetScene: SKScene {
         shadow.position = CGPoint(x: 0, y: base + 2 - max(0, airHeight))
         shadow.setScale(0.55 + 0.45 * k)
         shadow.alpha = shadowOn ? 0.17 * k : 0
+        ambientRing.position = shadow.position
         onWake?()
+    }
+
+    /// 足元のアンビエント進捗リングを更新する（ステップが変わったときだけ描き直す）
+    func updateAmbientRing(_ snapshot: AmbientRingLogic.Snapshot?) {
+        let rx = petSize.width * 0.30
+        let ry: CGFloat = 6.5
+        if ambientRing.apply(snapshot, radiusX: rx, radiusY: ry, reducedMotion: still) {
+            ambientRing.position = shadow.position
+            onWake?()
+        }
     }
 
     /// 呼吸の振れ幅・周期・キャラの高さ（画素）。update と、次に段が変わる時刻の計算で同じ値を使う
@@ -637,6 +650,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var meltypeLink = MeltypeLinkBox(app: self)   // MeltypeLink.swift Meltype が動いていない間は隠れる（既定オフ）
     lazy var typeFollow = TypeFollowBox(app: self)     // TypeFollow.swift 文字を打つとき、入力欄のそばへ行く（既定オフ）
     lazy var clockAction = ClockBox(app: self)     // Clock.swift    右ボタンを押したまま 8 方向（クロックアクション。既定オフ。名前を clock にすると、標準の clock() を隠してしまう）
+    lazy var inputMode = InputModeBadgeBox(app: self)  // InputModeBadge.swift 入力モード（あ / A / Meltype）アンビエント表示
+    lazy var pocket = PocketBox(app: self)             // Pocket.swift   キャラのポケット（一時ファイル預かり & ドラッグアウト）
+    lazy var localOCR = LocalOCRBox(app: self)         // LocalOCR.swift 完全ローカル Apple Vision OCR
+    lazy var sessionDots = SessionDotsBox(app: self)   // SessionDots.swift 複数セッションの頭上マルチドット
+    lazy var aiHistory = AIHistoryBox(app: self)       // AIHistory.swift AI 返答全文履歴ビュー
     //
     var onStroke: (() -> Void)?                    // 頭なで・長押し（親が起動後にセット）
     var onPress: (() -> Void)?
@@ -786,6 +804,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         updateRate()
         bubble.follow(petFrame)
+        inputMode.follow(petFrame)
+        pocket.follow(petFrame)
+        sessionDots.follow(petFrame)
         mo.tick(dt)
         gazeTick(dt)
         hitTest()
@@ -890,6 +911,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = makeMenu()
 
         signals.start(); pomodoro.start(); macWatch.start(); memos.start()
+        inputMode.start()
         startDesktop()
         quiet.start(); away.start(); autoWatch.start(); stats.start(); calendar.start()
         // 画面の構成が変わったら（モニタの抜き差し）、画面の中へ戻す
@@ -1065,6 +1087,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func openChat() { chat.open() }
     @objc func chatSettings() { chat.settings() }
     @objc func togglePomodoro() { if pomodoro.running { pomodoro.stop() } else { pomodoro.begin() } }
+    /// ポモドーロ進捗を足元アンビエントリングへ反映する
+    func refreshAmbientRing() {
+        let f = pomodoro.progressFraction
+        let snap = AmbientRingLogic.chooseActive(pomoWork: f.work, pomoRest: f.rest, nextMemoRemaining: nil)
+        scene?.updateAmbientRing(snap)
+    }
     @objc func askMemo() { memos.ask() }
     @objc func askKeep() { keeps.ask() }
     @objc func toggleGaze() { gazeOn.toggle(); if !gazeOn { scene.gaze = nil; scene.body.zRotation = 0; scene.onWake?() } }

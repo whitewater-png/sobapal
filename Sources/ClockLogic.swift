@@ -150,6 +150,10 @@ enum ClockLogic {
         ("memo", "メモを預ける", "メモを預ける"),
         ("hide", "しばらく隠れる", "30分隠れる"),
         ("ai-clipboard", "AIに送る", "クリップボードの文章を AI に送る"),
+        ("ai-polish", "選択文を校正", "選択中の文章を AI で校正して差し替え候補を出す"),
+        ("ai-translate", "選択文を翻訳", "選択中の文章を AI で翻訳して差し替え候補を出す"),
+        ("ocr-clipboard", "画像からOCR", "クリップボードの画像から文字を読み取ってコピー"),
+        ("pocket", "ポケット開閉", "一時ファイル預かりポケットを表示／隠す"),
     ]
     static let deskpetActionIDs: [String] = deskpetActions.map { $0.id }
     static func deskpetActionTitle(_ id: String) -> String { deskpetActions.first { $0.id == id }?.name ?? "" }

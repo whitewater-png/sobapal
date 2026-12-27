@@ -233,6 +233,7 @@ final class Chat: NSObject {
             defer { self.busy = false; app.updateRest() }
             do {
                 let (reply, warning) = try await hub.respond(user:text,system:system)
+                app.aiHistory.record(prompt: text, reply: reply)
                 app.bond.add(.chat)                                    // 案 28：AI と話せた +2
                 if !app.view.dragging { app.scene.play(.waving,loops:1) }
                 // A conversation isn't an inbox notification. Avoid retaining it in menus.

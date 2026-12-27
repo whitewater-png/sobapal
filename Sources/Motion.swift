@@ -245,7 +245,9 @@ final class MotionKit {
                 keep(text,hold:max(10,app.bubble.lockedRemaining),lock:true)
             }
             app.bubble.hide(); panel.orderOut(nil)
+            app.pocket.hidePanel()
         }
+        app.sessionDots.refreshVisibility()
     }
     /// 隠れている間の知らせは捨てずに預かる
     func keep(_ text: String, hold: TimeInterval?, lock: Bool, valid: (() -> Bool)? = nil) {

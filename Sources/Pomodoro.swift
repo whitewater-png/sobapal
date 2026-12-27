@@ -126,10 +126,20 @@ final class Pomodoro {
         let now = Date()
         state = st.paused == nil ? st.pausing(at: now) : st.resuming(at: now)
         renderBar()
+        app?.refreshAmbientRing()
     }
 
     var running: Bool { state != nil }
     var isFocus: Bool { state?.phase == .work && state?.paused == nil }
+    /// アンビエントリング用の残り割合（0.0〜1.0）
+    var progressFraction: (work: Double?, rest: Double?) {
+        guard let st = state else { return (nil, nil) }
+        let rem = st.remaining(at: Date())
+        switch st.phase {
+        case .work: return (plan.work > 0 ? rem / plan.work : nil, nil)
+        case .rest: return (nil, plan.rest > 0 ? rem / plan.rest : nil)
+        }
+    }
 
     var menuTitle: String {
         let now = Date()
@@ -154,6 +164,7 @@ final class Pomodoro {
         app.speak(app.line("pomo_start", "はじめましょう。25 分、隣で一緒にがんばりますね。").replacingOccurrences(of:"25 分",with:"\(Int(plan.work) / 60) 分"))
         app.updateRest()
         renderBar()
+        app.refreshAmbientRing()
     }
 
     func stop() {
@@ -164,6 +175,7 @@ final class Pomodoro {
         app.speak(app.line("pomo_stop", "ポモドーロを止めました。"))
         app.updateRest()
         restoreBar()
+        app.refreshAmbientRing()
     }
 
     private func tick() {
@@ -182,6 +194,7 @@ final class Pomodoro {
             app.updateRest()
         }
         renderBar()
+        app.refreshAmbientRing()
     }
 
     // MARK: メニューバー

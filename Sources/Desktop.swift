@@ -126,6 +126,13 @@ extension App {
         guard modes.indices.contains(idx) else { return }
         chat.askClipboard(mode: modes[idx])
     }
+    @objc func transformSelectionAI(_ sender: NSMenuItem) {
+        let modes: [ChatLogic.ClipboardPromptMode] = [.polish, .translate, .polite]
+        let idx = sender.tag
+        guard modes.indices.contains(idx) else { return }
+        chat.transformSelection(mode: modes[idx])
+    }
+    @objc func runClipboardOCR() { localOCR.recognizeClipboardImage() }
     func desktopMenu(_ menu:NSMenu) {
         @discardableResult func add(_ title:String,_ action:Selector?,_ m:NSMenu,_ key:String = "") -> NSMenuItem {
             let row = m.addItem(withTitle:title,action:action,keyEquivalent:key); row.target = self; return row
@@ -136,12 +143,20 @@ extension App {
         if petHidden { add("キャラクターを呼び戻す",#selector(bringBack),menu) }
         if defaults.bool(forKey:"petPass") { add("クリック透過を解除",#selector(togglePass),menu) }
         add("話しかける…",#selector(openChat),menu)
-        let clipAI = group("クリップボードを AI に聞く",in:menu)
+        let clipAI = group("クリップボード／選択文を AI に聞く",in:menu)
         for (i, mode) in ([ChatLogic.ClipboardPromptMode.summarize, .translate, .polish]).enumerated() {
-            add(mode.title,#selector(askClipboardAI(_:)),clipAI).tag = i
+            add("クリップボード：" + mode.title,#selector(askClipboardAI(_:)),clipAI).tag = i
         }
+        clipAI.addItem(.separator())
+        for (i, mode) in ([ChatLogic.ClipboardPromptMode.polish, .translate, .polite]).enumerated() {
+            add("選択文を差し替え：" + mode.title,#selector(transformSelectionAI(_:)),clipAI).tag = i
+        }
+        clipAI.addItem(.separator())
+        add("クリップボード画像から文字を読み取る（OCR）",#selector(runClipboardOCR),clipAI)
+        aiHistory.fillMenu(menu)
         add("メモを預ける…",#selector(askMemo),menu); memos.fillMenu(menu)
         add("メモをキープする…",#selector(askKeep),menu); keeps.fillMenu(menu)
+        pocket.fillMenu(menu)
         add(pomodoro.menuTitle,#selector(togglePomodoro),menu)
         if pomodoro.running { add(pomodoro.pauseMenuTitle,#selector(pauseTimer),menu) }
         inbox.fillMenu(menu)

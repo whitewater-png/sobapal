@@ -286,6 +286,9 @@ final class SignalCenter {
         default:                                       // say
             if !text.isEmpty { app.speak(text) }
         }
+        if kind != "say" {
+            app.sessionDots.record(session: session, kind: kind, text: text, appBundleID: info?["app"] as? String)
+        }
         app.updateRest()
         app.awake.reevaluate()
     }

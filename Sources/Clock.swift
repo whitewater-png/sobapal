@@ -172,6 +172,14 @@ final class ClockBox: NSObject {
                 return
             }
             app?.chat.askClipboard(mode: .summarize)
+        case "ai-polish":
+            app?.chat.transformSelection(mode: .polish)
+        case "ai-translate":
+            app?.chat.transformSelection(mode: .translate)
+        case "ocr-clipboard":
+            app?.localOCR.recognizeClipboardImage()
+        case "pocket":
+            app?.pocket.togglePanel()
         default:
             break
         }

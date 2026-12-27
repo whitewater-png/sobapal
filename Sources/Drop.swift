@@ -180,12 +180,16 @@ final class DropBox {
         head.isEnabled = false
         menu.addItem(head)
 
+        add(menu, "ポケットに預ける") { [weak app] in app?.pocket.stash(files) }
         add(menu, "サイズが落ち着いたら知らせる（推定）") { [weak self] in files.forEach { self?.startWatch($0) } }
 
         // 動作は 1 件だけ落としたときに出す（$1 に渡すのは 1 つだけなので）
         if !multi {
             let folder = isFolder(first)
             let ext = first.pathExtension
+            if !folder && LocalOCRLogic.isImage(url: first) {
+                add(menu, "文字を読み取る（OCR）") { [weak app] in app?.localOCR.recognize(url: first) }
+            }
             if !folder { add(menu, "ファイル情報を見る") { [weak self] in self?.inspect(first) } }
             for a in loadActions() where a.matches(ext: ext, isFolder: folder) {
                 add(menu, Lines.clean(a.name, limit: 40)) { [weak self] in self?.run(a, on: first) }
