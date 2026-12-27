@@ -12,8 +12,6 @@ https://github.com/user-attachments/assets/01d0f658-438b-4bbb-bd37-fef5017dd9b4
 ![License: MIT](https://img.shields.io/badge/License-MIT-4A6576?style=flat-square)
 ![Version 1.2.0](https://img.shields.io/badge/Release-v1.2.0-0E7C68?style=flat-square)
 
-![Sobapal Hero](assets/promo/hero.png)
-
 🎬 **45 秒 紹介動画**: [`assets/promo/Sobapal-Promo-45s-github.mp4`](assets/promo/Sobapal-Promo-45s-github.mp4)（VOICEVOX:春日部つむぎ ナレーション・BGM つき）
 
 ---
