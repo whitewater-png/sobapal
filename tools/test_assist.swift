@@ -311,6 +311,30 @@ do {
           && BubbleActionLogic.canReplace(current: m, with: m)
           && BubbleActionLogic.canReplace(current: ai, with: .aiReply(text: "次の返答"))
           && BubbleActionLogic.canReplace(current: ai, with: m))
+    // Sec D: AI 変換結果の吹き出しボタン（差し替え・コピー・キープ）
+    let tr: BubbleNotice = .aiTransform(text: "お世話になっております。")
+    check("secD AI 変換のボタン：「差し替え」「コピー」「キープ」",
+          BubbleActionLogic.buttons(for: tr) == [.replaceSelection, .copyText, .saveKeep])
+    check("secD 差し替えボタンの文字", BubbleActionLogic.title(.replaceSelection) == "差し替え")
+    check("secD AI 変換の effect（差し替え・コピー・キープ）",
+          BubbleActionLogic.effect(button: .replaceSelection, notice: tr) == .replaceSelection(text: "お世話になっております。")
+          && BubbleActionLogic.effect(button: .copyText, notice: tr) == .copyToClipboard(text: "お世話になっております。")
+          && BubbleActionLogic.effect(button: .saveKeep, notice: tr) == .saveToKeep(text: "お世話になっております。"))
+    check("secD 差し替えボタンは通常 AI 返答・メモ・予定には効かない",
+          BubbleActionLogic.effect(button: .replaceSelection, notice: ai) == nil
+          && BubbleActionLogic.effect(button: .replaceSelection, notice: m) == nil
+          && BubbleActionLogic.effect(button: .replaceSelection, notice: c) == nil
+          && BubbleActionLogic.effect(button: .done, notice: tr) == nil)
+    check("secD bubbleMatches：AI 変換は非ロック時のみ",
+          BubbleActionLogic.bubbleMatches(notice: tr, visible: true, locked: false)
+          && !BubbleActionLogic.bubbleMatches(notice: tr, visible: true, locked: true)
+          && !BubbleActionLogic.bubbleMatches(notice: tr, visible: false, locked: false))
+    check("secD canReplace：AI 変換は差し替え可・メモは上書きしない",
+          !BubbleActionLogic.canReplace(current: m, with: tr)
+          && BubbleActionLogic.canReplace(current: tr, with: .aiTransform(text: "次の変換"))
+          && BubbleActionLogic.canReplace(current: tr, with: ai)
+          && BubbleActionLogic.canReplace(current: tr, with: m)
+          && BubbleActionLogic.canReplace(current: ai, with: tr))
 }
 
 // ---- Section 3: クリップボード文章の AI クイック依頼（ChatLogic） ----
@@ -340,6 +364,30 @@ do {
     let pHuge = ChatLogic.clipboardPrompt(mode: .translate, text: hugeText)!
     let hugeBody = pHuge.split(separator: "\n", maxSplits: 1).last.map(String.init) ?? ""
     check("sec3 巨大な文章でも \(ChatLogic.clipboardLimit) 文字に収まる", hugeBody.count == ChatLogic.clipboardLimit, "len=\(hugeBody.count)")
+    // Sec D: polite モード・transformPrompt
+    check("secD 丁寧語モード名", ChatLogic.ClipboardPromptMode.polite.title == "丁寧語")
+    let pPolite = ChatLogic.clipboardPrompt(mode: .polite, text: "これやっといて")
+    check("secD clipboardPrompt polite モード",
+          pPolite != nil && pPolite!.contains("丁寧") && pPolite!.hasSuffix("\nこれやっといて"), pPolite ?? "nil")
+    check("secD transformPrompt 空・空白・制御文字のみは nil",
+          ChatLogic.transformPrompt(mode: .polish, text: "") == nil
+          && ChatLogic.transformPrompt(mode: .polite, text: " \n\t ") == nil
+          && ChatLogic.transformPrompt(mode: .summarize, text: "\u{0000}\u{202E}") == nil)
+    let tPol = ChatLogic.transformPrompt(mode: .polish, text: "  誤字\u{202E}なおす\r\nテスト  ")
+    check("secD transformPrompt polish：140字制限・本文のみ指示・整形済み本文",
+          tPol != nil && tPol!.contains("140文字") && tPol!.contains("本文だけ") && tPol!.hasSuffix("\n誤字なおす\nテスト"), tPol ?? "nil")
+    let tPolite = ChatLogic.transformPrompt(mode: .polite, text: "明日までに送って")
+    check("secD transformPrompt polite：丁寧語・140字制限・本文のみ指示",
+          tPolite != nil && tPolite!.contains("丁寧") && tPolite!.contains("140文字") && tPolite!.hasSuffix("\n明日までに送って"), tPolite ?? "nil")
+    let tSum = ChatLogic.transformPrompt(mode: .summarize, text: "長い説明文です")
+    check("secD transformPrompt summarize：要約・140字制限",
+          tSum != nil && tSum!.contains("要約") && tSum!.contains("140文字") && tSum!.hasSuffix("\n長い説明文です"), tSum ?? "nil")
+    let tTr = ChatLogic.transformPrompt(mode: .translate, text: "Good morning")
+    check("secD transformPrompt translate：翻訳・140字制限",
+          tTr != nil && tTr!.contains("翻訳") && tTr!.contains("140文字") && tTr!.hasSuffix("\nGood morning"), tTr ?? "nil")
+    let tLong = ChatLogic.transformPrompt(mode: .polish, text: String(repeating: "あ", count: 3500))!
+    let tLongBody = tLong.split(separator: "\n", maxSplits: 1).last.map(String.init) ?? ""
+    check("secD transformPrompt も \(ChatLogic.clipboardLimit) 文字で安全に切る", tLongBody.count == ChatLogic.clipboardLimit, "len=\(tLongBody.count)")
 }
 
 
