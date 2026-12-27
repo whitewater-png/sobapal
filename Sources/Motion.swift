@@ -66,22 +66,33 @@ enum MotionPure {
     /// 画面の選択・切断のときの置き場所（可視領域の右下）
     static func homeOrigin(visible r: CGRect, size: CGSize) -> CGPoint { CGPoint(x: r.maxX - size.width - 40, y: r.minY) }
 
-    /// 頭なで：頭の上でマウスを左右に動かし、40pt 以上の往復を 1.6 秒以内に 2 回折り返したら成立（成立後 8 秒は無反応）
+    /// 頭なで：頭の上でマウスを左右に動かし、minLeg（既定 18pt）以上の往復を 1.6 秒以内に 2 回折り返したら成立（成立後 4.5 秒はクールダウン）。
+    /// なでている途中で一瞬（0.25 秒以内）頭の端からはみ出しても折り返し回数を維持する
     struct StrokeDetector {
+        static let minLeg: Double = 18.0
+        static let window: Double = 1.6
+        static let cooldown: Double = 4.5
+        static let outGrace: Double = 0.25
         private var lastX: Double?, dir = 0.0, leg = 0.0, revs: [Double] = [], cool = -1.0
+        private var outSince: Double? = nil
         mutating func feed(x: Double, inHead: Bool, t: Double) -> Bool {
-            guard inHead else { lastX = nil; dir = 0; leg = 0; revs = []; return false }
+            if !inHead {
+                if outSince == nil { outSince = t }
+                if t - (outSince ?? t) > Self.outGrace { lastX = nil; dir = 0; leg = 0; revs = [] }
+                return false
+            }
+            outSince = nil
             guard let lx = lastX else { lastX = x; return false }
             let dx = x - lx
             guard abs(dx) >= 2 else { return false }       // 手ぶれは無視
             lastX = x
             let d: Double = dx > 0 ? 1 : -1
             if d == dir { leg += abs(dx) } else {
-                if dir != 0 { if leg >= 40 { revs.append(t) } else { revs = [] } }
+                if dir != 0 { if leg >= Self.minLeg { revs.append(t) } else { revs = [] } }
                 dir = d; leg = abs(dx)
             }
-            revs = revs.filter { t - $0 <= 1.6 }
-            if revs.count >= 2, t >= cool { cool = t + 8; revs = []; return true }
+            revs = revs.filter { t - $0 <= Self.window }
+            if revs.count >= 2, t >= cool { cool = t + Self.cooldown; revs = []; return true }
             return false
         }
     }
@@ -291,11 +302,9 @@ final class MotionKit {
         fading = abs(target - fade) > 0.004
         if fading { app.idle.wake() }
 
-        // 頭なで：頭（上 4 割）の、絵のある所の上でマウスを左右に動かす
-        let k = CGFloat(app.petSize.height / petHeight)
-        let head = CGRect(x: f.minX, y: f.minY + f.height * 0.6, width: f.width, height: f.height * 0.4)
+        // 頭なで：頭〜顔（上半分＋左右の髪まわりまで余裕を持たせた領域）の上でマウスを左右に動かす
+        let head = CGRect(x: f.minX + f.width * 0.10, y: f.minY + f.height * 0.45, width: f.width * 0.80, height: f.height * 0.50)
         let inHead = head.contains(m) && !down && !view.dragging && !hidden
-            && scene.hits(CGPoint(x: (m.x - f.minX) / k, y: (m.y - f.minY) / k))
         if stroke.feed(x: Double(m.x), inHead: inHead, t: CACurrentMediaTime()) {
             if !reduced { scene.squash(0.05) }
             app.onStroke?()

@@ -90,6 +90,16 @@ for i in 0..<200 {                      // 10 秒続けてもクールダウン�
 }
 check(fired >= 1 && fired <= 2, "クールダウン \(fired)")
 
+// 小さな頭幅（片道 24pt 往復）と、折り返しで一瞬外へ出ても成立すること
+var s6 = MotionPure.StrokeDetector(); fired = 0; t = 0
+for i in 0..<20 {
+    let x = Double(i / 4 % 2 == 0 ? i % 4 : 4 - i % 4) * 8
+    let briefOut = (i == 4 || i == 8)   // 折り返し点で 0.05 秒だけ端からはみ出る
+    if s6.feed(x: x, inHead: !briefOut, t: t) { fired += 1 }
+    t += 0.05
+}
+check(fired == 1, "小さな頭幅＆一瞬のはみ出しでも成立 \(fired)")
+
 check(MotionPure.longPress >= 0.4 && MotionPure.longPress <= 1.0, "長押しの時間")
 print(failed == 0 ? "OK" : "\(failed) failed")
 exit(failed == 0 ? 0 : 1)
