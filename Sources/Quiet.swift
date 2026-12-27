@@ -46,6 +46,15 @@ enum QuietPure {
         }
         return false
     }
+
+    /// 全画面判定（CGWindowListCopyWindowInfo）を実行すべきか。
+    /// 非表示中（concealed == true）はスキップ。前面アプリ/Space が変わったときは即時走査、変化がない間は everyN 回に 1 回へ間引く
+    static func shouldScanWindows(frontChanged: Bool, tickIndex: Int, concealed: Bool, everyN: Int = 3) -> Bool {
+        if concealed { return false }
+        if frontChanged { return true }
+        let n = max(1, everyN)
+        return tickIndex % n == 0
+    }
 }
 // PURE-END
 
@@ -85,6 +94,15 @@ final class QuietMode {
     private var flushWork: DispatchWorkItem?
     private var timer: Timer?
     private var busy = false
+    private var frontDirty = true
+    private var windowTick = 0
+    private var lastFullscreen = false
+    private var workspaceObservers: [NSObjectProtocol] = []
+
+    deinit {
+        let nc = NSWorkspace.shared.notificationCenter
+        for obs in workspaceObservers { nc.removeObserver(obs) }
+    }
 
     var holding: Bool { enabled && reason != nil }
     var pendingCount: Int { pending.filter { $0.valid?() ?? true }.count }       // 預かっている知らせの数（案 22：頭の上の「！」）。出す前に捨てられるもの（休憩の声かけ）は数えない
@@ -96,6 +114,18 @@ final class QuietMode {
 
     func start() {
         timer?.invalidate()
+        let nc = NSWorkspace.shared.notificationCenter
+        for obs in workspaceObservers { nc.removeObserver(obs) }
+        workspaceObservers = [
+            NSWorkspace.didActivateApplicationNotification,
+            NSWorkspace.activeSpaceDidChangeNotification,
+        ].map { name in
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.frontDirty = true
+                self?.refreshSoon()
+            }
+        }
+        frontDirty = true
         timer = app?.every(4) { [weak self] in self?.refresh() }
         refresh()
     }
@@ -170,7 +200,7 @@ final class QuietMode {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: w)
     }
     /// 確認用：いますぐ見直す
-    func refreshNow() { refresh() }
+    func refreshNow() { frontDirty = true; refresh() }
     /// 確認用：黙っている理由を外から与える（nil で解除）。次の見直し（refresh）で本物の判定に戻る
     func setReasonForTest(_ r: String?) { reason = r }
 
@@ -178,8 +208,16 @@ final class QuietMode {
         let shareHide = app?.defaults.object(forKey: "petShareHide") as? Bool ?? false
         guard enabled || shareHide else { reason = nil; update(); app?.mo.sharing = false; call.reset(); return }
         guard !busy, let app else { return }
-        // 画面まわりはメインで読む（軽い）
-        let fullscreen = fullScreenFront(app)
+        // 画面まわりはメインで読む。非表示中（shareHide オフ）はスキップし、前面変化が無い間は 3 回に 1 回（12 秒おき）へ間引く
+        let scanWin = QuietPure.shouldScanWindows(frontChanged: frontDirty, tickIndex: windowTick, concealed: app.mo.concealed && !shareHide)
+        if scanWin {
+            lastFullscreen = fullScreenFront(app)
+            frontDirty = false
+            windowTick = 1
+        } else {
+            windowTick &+= 1
+        }
+        let fullscreen = lastFullscreen
         // 全プロセスの走査は Zoom が起動しているときだけ（案 3）。一覧はメインで読む
         let scanZoom = zoomRunning()
         let watchCall = enabled && callEnabled

@@ -57,6 +57,11 @@ enum FxPure {
         guard may else { return Marks() }
         return Marks(exclaim: quietHolding && pending > 0, sweat: sweatUntil.map { now < $0 } ?? false)
     }
+
+    /// 非表示中かつマーク・季節小物・音楽揺れがすべて停止済みなら 5 秒おきの見直しを省く
+    static func shouldSkipTick5(concealed: Bool, marks: Marks, hasSeasonProp: Bool, musicSwaying: Bool) -> Bool {
+        concealed && marks == Marks() && !hasSeasonProp && !musicSwaying
+    }
 }
 
 /// 長い作業が終わったら紙吹雪（案 26）：60 秒以上・1 日 10 回まで・失敗では出さない
@@ -242,6 +247,9 @@ final class EffectsBox: NSObject {
     }
     @objc private func prefsChanged() { refreshMarks(); app?.season.refresh(); app?.music.poll() }
     private func tick5() {
+        if let app, FxPure.shouldSkipTick5(concealed: app.mo.concealed, marks: showing, hasSeasonProp: app.season.current != .none, musicSwaying: app.music.swaying) {
+            return
+        }
         refreshMarks()
         app?.season.refresh()
         app?.season.tickPetals()

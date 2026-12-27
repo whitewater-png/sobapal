@@ -100,6 +100,9 @@ enum TypeFollowLogic {
         return current
     }
 
+    /// 非表示中かつ元の場所（home == nil）なら、キー回数取得と入力判定を省く
+    static func shouldSkipConcealed(concealed: Bool, hasHome: Bool) -> Bool { concealed && !hasHome }
+
     /// 「打っている」を、キーを押した回数（OS の通し番号）の差から決める。typingWindow 秒に typingKeys 回以上
     struct TypingMeter {
         private var prev: UInt32?
@@ -248,6 +251,11 @@ final class TypeFollowBox {
         guard enabled else {
             meter.reset()
             if home != nil, !flying { if backOn { returnHome() } else { forget(); app.savePosition() } }
+            return
+        }
+        if TypeFollowLogic.shouldSkipConcealed(concealed: app.mo.concealed, hasHome: home != nil) {
+            meter.reset()
+            skipped = "gate:concealed"
             return
         }
         let t = now()
