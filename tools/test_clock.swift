@@ -785,7 +785,7 @@ do {
 
 // ---- Q：Deskpet 内蔵アクション（kind: deskpet）と前面アプリ別プロファイル（apps） ----
 do {
-    let expectedIDs = ["chat", "keep-clipboard", "keep-paste", "pomodoro", "memo", "hide", "ai-clipboard", "ai-polish", "ai-translate", "ocr-clipboard", "pocket"]
+    let expectedIDs = ["chat", "keep-clipboard", "keep-paste", "pomodoro", "memo", "hide", "ai-clipboard", "ai-polish", "ai-translate", "ocr-clipboard", "pocket", "settings"]
     check("Q 内蔵アクション：許可された 7 種類の ID がすべて揃い、名前は 12 文字以内・説明もある",
           ClockLogic.deskpetActionIDs == expectedIDs
           && ClockLogic.deskpetActions.allSatisfy { !$0.name.isEmpty && $0.name.count <= ClockLogic.nameLimit && !$0.detail.isEmpty })

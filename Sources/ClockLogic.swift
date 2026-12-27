@@ -177,6 +177,7 @@ enum ClockLogic {
         ("ai-translate", "選択文を翻訳", "選択中の文章を AI で翻訳して差し替え候補を出す"),
         ("ocr-clipboard", "画像からOCR", "クリップボードの画像から文字を読み取ってコピー"),
         ("pocket", "ポケット開閉", "一時ファイル預かりポケットを表示／隠す"),
+        ("settings", "設定を開く", "Sobapal の設定画面を開く"),
     ]
     static let deskpetActionIDs: [String] = deskpetActions.map { $0.id }
     static func deskpetActionTitle(_ id: String) -> String { deskpetActions.first { $0.id == id }?.name ?? "" }

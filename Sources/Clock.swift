@@ -180,6 +180,8 @@ final class ClockBox: NSObject {
             app?.localOCR.recognizeClipboardImage()
         case "pocket":
             app?.pocket.togglePanel()
+        case "settings":
+            app?.showStudio()
         default:
             break
         }
