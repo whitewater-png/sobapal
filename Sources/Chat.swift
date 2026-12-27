@@ -33,20 +33,21 @@ enum ChatLogic {
         case summarize
         case translate
         case polish
+        case polite
 
         var title: String {
             switch self {
             case .summarize: return "要約"
             case .translate: return "翻訳"
             case .polish: return "校正"
+            case .polite: return "丁寧語"
             }
         }
     }
 
     static let clipboardLimit = 2000
 
-    /// クリップボード文章を安全に整形して AI 依頼用プロンプトを生成する。空なら nil
-    static func clipboardPrompt(mode: ClipboardPromptMode, text: String) -> String? {
+    private static func sanitizeClipboardText(_ text: String) -> String? {
         let unified = text.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
             .replacingOccurrences(of: "\u{2028}", with: "\n")
@@ -63,7 +64,12 @@ enum ChatLogic {
         let trimmed = filtered.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let body = String(trimmed.prefix(clipboardLimit)).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { return nil }
+        return body.isEmpty ? nil : body
+    }
+
+    /// クリップボード文章を安全に整形して AI 依頼用プロンプトを生成する。空なら nil
+    static func clipboardPrompt(mode: ClipboardPromptMode, text: String) -> String? {
+        guard let body = sanitizeClipboardText(text) else { return nil }
         switch mode {
         case .summarize:
             return "次の文章を日本語で簡潔に要約してください：\n\(body)"
@@ -71,6 +77,23 @@ enum ChatLogic {
             return "次の文章が英語なら自然な日本語に、日本語なら自然な英語に翻訳してください：\n\(body)"
         case .polish:
             return "次の文章の誤字脱字を直し、読みやすく自然に言い換えてください：\n\(body)"
+        case .polite:
+            return "次の文章をビジネス向けの丁寧な日本語に言い換えてください：\n\(body)"
+        }
+    }
+
+    /// 選択テキスト差し替え用に、元の文意を保ちつつ変換結果の本文だけを 140 文字以内で返すプロンプトを生成する。空なら nil
+    static func transformPrompt(mode: ClipboardPromptMode, text: String) -> String? {
+        guard let body = sanitizeClipboardText(text) else { return nil }
+        switch mode {
+        case .summarize:
+            return "次の文章の元の意味を保ったまま簡潔に要約し、前置きや説明は書かずに変換結果の本文だけを140文字以内で返してください：\n\(body)"
+        case .translate:
+            return "次の文章が英語なら自然な日本語に、日本語なら自然な英語に元の意味を保って翻訳し、前置きや説明は書かずに変換結果の本文だけを140文字以内で返してください：\n\(body)"
+        case .polish:
+            return "次の文章の元の意味を保ったまま誤字脱字を直し読みやすく整え、前置きや説明は書かずに変換結果の本文だけを140文字以内で返してください：\n\(body)"
+        case .polite:
+            return "次の文章の元の意味を保ったままビジネス向けの丁寧な日本語に言い換え、前置きや説明は書かずに変換結果の本文だけを140文字以内で返してください：\n\(body)"
         }
     }
 }
@@ -86,6 +109,7 @@ final class ChatPanel: NSPanel {
 final class Chat: NSObject {
     weak var app: App?
     private(set) var busy = false
+    private var capturing = false
     private var panel: ChatPanel?
     private var input: ChatInputView?
     init(app: App) { self.app = app; super.init() }
@@ -155,7 +179,7 @@ final class Chat: NSObject {
     /// ユーザーが明示的に呼んだときだけクリップボードを読み、AI に依頼する
     func askClipboard(mode: ChatLogic.ClipboardPromptMode = .summarize) {
         guard let app else { return }
-        if busy { app.speak("いま考えています。少し待ってくださいね。"); return }
+        if busy || capturing { app.speak("いま考えています。少し待ってくださいね。"); return }
         let raw = NSPasteboard.general.string(forType: .string) ?? ""
         guard let prompt = ChatLogic.clipboardPrompt(mode: mode, text: raw) else {
             app.speak("クリップボードに文章がありません。")
@@ -164,7 +188,40 @@ final class Chat: NSObject {
         send(prompt)
     }
 
-    private func send(_ text: String) {
+    /// 選択テキスト（アクセシビリティ許可時は ⌘C で取得、未許可時は現在のクリップボード）を AI 変換し、差し替え可能な吹き出しで返す
+    func transformSelection(mode: ChatLogic.ClipboardPromptMode = .polish) {
+        guard let app else { return }
+        if busy || capturing { app.speak("いま考えています。少し待ってくださいね。"); return }
+        guard !app.studio.model.hub.busy else { app.presentNotice("AI の処理中です。少し待ってください。"); return }
+        let pb = NSPasteboard.general
+        let fallback = pb.string(forType: .string) ?? ""
+        let selfFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
+        if ClockKeys.trusted, !selfFront, let chord = ClockKey.parse("cmd+c") {
+            let beforeCount = pb.changeCount
+            capturing = true
+            _ = ClockKeys.post(chord)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                guard let self else { return }
+                self.capturing = false
+                let latest = pb.changeCount != beforeCount ? (pb.string(forType: .string) ?? fallback) : fallback
+                self.runTransform(mode: mode, raw: latest)
+            }
+        } else {
+            runTransform(mode: mode, raw: fallback)
+        }
+    }
+
+    private func runTransform(mode: ChatLogic.ClipboardPromptMode, raw: String) {
+        guard let app else { return }
+        if busy { app.speak("いま考えています。少し待ってくださいね。"); return }
+        guard let prompt = ChatLogic.transformPrompt(mode: mode, text: raw) else {
+            app.speak("変換する文章を選択するか、コピーしてください。")
+            return
+        }
+        send(prompt, isTransform: true)
+    }
+
+    private func send(_ text: String, isTransform: Bool = false) {
         guard let app, !busy else { return }
         let hub = app.studio.model.hub
         guard !hub.busy else { app.presentNotice("AI の処理中です。少し待ってください。"); return }
@@ -182,7 +239,11 @@ final class Chat: NSObject {
                 if !app.mo.concealed && !app.quiet.holding {
                     let message = [warning,reply].compactMap { $0 }.joined(separator:"\n")
                     app.bubble.say(message,near:app.petFrame,hold:ChatLogic.hold(for:message))
-                    app.bubbleActions.offer(.aiReply(text: reply))
+                    if isTransform {
+                        app.bubbleActions.offer(.aiTransform(text: reply))
+                    } else {
+                        app.bubbleActions.offer(.aiReply(text: reply))
+                    }
                 }
                 if let warning { app.inbox.record(warning) }
             } catch {

@@ -25,3 +25,7 @@ grep -q 'app.bubbleActions.offer(.aiReply(text: reply))' Sources/Chat.swift \
   && grep -q 'BubbleActionLogic.canReplace(current: cur, with: n)' Sources/BubbleActions.swift \
   && echo "OK sec3 AI返答の吹き出しボタン配線が通っている" \
   || { echo "NG sec3 AI返答の吹き出しボタン配線が抜けている"; exit 1; }
+grep -q 'app.bubbleActions.offer(.aiTransform(text: reply))' Sources/Chat.swift \
+  && grep -q 'case .replaceSelection(let text):' Sources/BubbleActions.swift \
+  && echo "OK secD 選択テキストAI変換・差し替え配線が通っている" \
+  || { echo "NG secD 選択テキストAI変換・差し替え配線が抜けている"; exit 1; }

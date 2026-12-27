@@ -7,10 +7,11 @@ enum BubbleNotice: Equatable {
     case memo(id: String)
     case calendar(title: String)
     case aiReply(text: String)
+    case aiTransform(text: String)
 }
 enum BubbleButton: Equatable {
     case snooze5, done, again5
-    case copyText, saveKeep
+    case replaceSelection, copyText, saveKeep
 }
 
 enum BubbleActionLogic {
@@ -21,6 +22,7 @@ enum BubbleActionLogic {
         case postponeMemo(id: String, seconds: TimeInterval)
         case completeMemo(id: String)
         case newMemo(text: String, after: TimeInterval)
+        case replaceSelection(text: String)
         case copyToClipboard(text: String)
         case saveToKeep(text: String)
     }
@@ -30,6 +32,7 @@ enum BubbleActionLogic {
         case .memo: return [.snooze5, .done]
         case .calendar: return [.again5]
         case .aiReply: return [.copyText, .saveKeep]
+        case .aiTransform: return [.replaceSelection, .copyText, .saveKeep]
         }
     }
 
@@ -38,6 +41,7 @@ enum BubbleActionLogic {
         case .snooze5: return "5 分後"
         case .done: return "済んだ"
         case .again5: return "5 分後にもう一度"
+        case .replaceSelection: return "差し替え"
         case .copyText: return "コピー"
         case .saveKeep: return "キープ"
         }
@@ -51,6 +55,9 @@ enum BubbleActionLogic {
         case (.again5, .calendar(let t)): return .newMemo(text: followUpText(title: t), after: snoozeSeconds)
         case (.copyText, .aiReply(let text)): return .copyToClipboard(text: text)
         case (.saveKeep, .aiReply(let text)): return .saveToKeep(text: text)
+        case (.replaceSelection, .aiTransform(let text)): return .replaceSelection(text: text)
+        case (.copyText, .aiTransform(let text)): return .copyToClipboard(text: text)
+        case (.saveKeep, .aiTransform(let text)): return .saveToKeep(text: text)
         default: return nil
         }
     }
@@ -58,20 +65,22 @@ enum BubbleActionLogic {
     /// ボタンは、いま実際に吹き出しが出ているときだけ。隠れている・邪魔しないモードで預かったとき（あとでまとめて出すとき）は文だけ
     static func canShow(concealed: Bool, quiet: Bool, bubbleShowing: Bool) -> Bool { !concealed && !quiet && bubbleShowing }
 
-    /// 吹き出しの状態がこの知らせと噛み合っているか（メモ・予定はロック中の吹き出し、AI返答は非ロックの吹き出し）
+    /// 吹き出しの状態がこの知らせと噛み合っているか（メモ・予定はロック中の吹き出し、AI返答・変換結果は非ロックの吹き出し）
     static func bubbleMatches(notice: BubbleNotice, visible: Bool, locked: Bool) -> Bool {
         guard visible else { return false }
         switch notice {
         case .memo, .calendar: return locked
-        case .aiReply: return !locked
+        case .aiReply, .aiTransform: return !locked
         }
     }
 
-    /// 別のボタンが既に出ているときに差し替えてよいか（メモ・予定のボタンは残す。AI返答のボタンは新しい返答や知らせで差し替える）
+    /// 別のボタンが既に出ているときに差し替えてよいか（メモ・予定のボタンは残す。AI返答・変換結果のボタンは新しい返答や知らせで差し替える）
     static func canReplace(current: BubbleNotice, with next: BubbleNotice) -> Bool {
         if current == next { return true }
-        if case .aiReply = current { return true }
-        return false
+        switch current {
+        case .aiReply, .aiTransform: return true
+        default: return false
+        }
     }
 
     static func followUpText(title: String) -> String {
@@ -207,6 +216,20 @@ final class BubbleActions: NSObject {
             reply = app.memos.complete(id: id) ? app.line("bubble_done_ok", "おつかれさまです。") : "そのメモは、もうありません。"
         case .newMemo(let text, let after):
             reply = app.memos.addFollowUp(text: text, after: after) ? app.line("bubble_again_ok", "5 分後に、もう一度知らせます。") : "メモがいっぱいなので、作れませんでした。"
+        case .replaceSelection(let text):
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(text, forType: .string)
+            let selfFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
+            if ClockKeys.trusted, !selfFront, let chord = ClockKey.parse("cmd+v") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                    guard NSWorkspace.shared.frontmostApplication?.processIdentifier != getpid() else { return }
+                    _ = ClockKeys.post(chord)
+                }
+                reply = app.line("bubble_replace_ok", "差し替えました。")
+            } else {
+                reply = app.line("bubble_replace_copy_only", "コピーしました（⌘V で差し替えられます）。")
+            }
         case .copyToClipboard(let text):
             let pb = NSPasteboard.general
             pb.clearContents()
