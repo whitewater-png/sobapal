@@ -79,5 +79,26 @@ check("ZWJ をはさんでも結合文字は4つまで", KeepLogic.clean(abuse1)
 check("タグ文字の長い連なりは8つまで", KeepLogic.clean("x" + String(repeating: "\u{E0061}", count: 3000)).unicodeScalars.count == 9)
 check("scalar 総数に上限（500×8）", KeepLogic.clean("👩" + String(repeating: "\u{200D}👩", count: 2000), limit: Int.max).unicodeScalars.count <= KeepLogic.scalarCap)
 check("長い ZWJ 列でも通常の本文は影響なし", KeepLogic.clean(String(repeating: "あ", count: 800), limit: Int.max).count == 800)
+
+// latest
+check("latest：空なら nil", KeepLogic.latest([]) == nil)
+check("latest：1件ならその1件", KeepLogic.latest([Keep(id: "only", text: "ひとつ", created: now)])?.id == "only")
+check("latest：複数件なら末尾（最新追加）を返す", KeepLogic.latest(list)?.id == "id7")
+check("latest：同じ秒でも末尾を返す", KeepLogic.latest(sameSec)?.id == "a")
+
+// validateAdd
+check("validateAdd：空は .empty", KeepLogic.validateAdd(" \n\t ", existingCount: 0) == .empty)
+check("validateAdd：501字は .tooLong", KeepLogic.validateAdd(String(repeating: "あ", count: 501), existingCount: 0) == .tooLong)
+check("validateAdd：500字ちょうどは .ok", KeepLogic.validateAdd(String(repeating: "あ", count: 500), existingCount: 0) == .ok(String(repeating: "あ", count: 500)))
+check("validateAdd：7件到達時は .full", KeepLogic.validateAdd("あたらしい", existingCount: 7) == .full)
+check("validateAdd：6件なら .ok（前後の空白を除く）", KeepLogic.validateAdd("  メモ  ", existingCount: 6) == .ok("メモ"))
+check("validateAdd：長すぎは満杯より先に .tooLong", KeepLogic.validateAdd(String(repeating: "あ", count: 501), existingCount: 7) == .tooLong)
+
+// quickPastePlan
+check("quickPastePlan：許可あり＆他アプリ前面 → .paste", KeepLogic.quickPastePlan(trusted: true, selfIsFront: false) == .paste)
+check("quickPastePlan：許可なし＆他アプリ前面 → .copyOnly", KeepLogic.quickPastePlan(trusted: false, selfIsFront: false) == .copyOnly)
+check("quickPastePlan：許可あり＆Deskpet 前面 → .copyOnly", KeepLogic.quickPastePlan(trusted: true, selfIsFront: true) == .copyOnly)
+check("quickPastePlan：許可なし＆Deskpet 前面 → .copyOnly", KeepLogic.quickPastePlan(trusted: false, selfIsFront: true) == .copyOnly)
+
 print("\(ok) OK / \(ng) NG")
 exit(ng == 0 ? 0 : 1)

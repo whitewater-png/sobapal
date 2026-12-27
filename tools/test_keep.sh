@@ -9,3 +9,5 @@ mkdir -p build/kp
   cat tools/test_keep.swift; } > build/kp/main.swift
 swiftc -O build/kp/main.swift -o build/test_keep 2>&1 | head -30
 build/test_keep
+swiftc -O Sources/Keep.swift tools/test_keep_box.swift -o build/test_keep_box 2>&1 | head -30
+build/test_keep_box
