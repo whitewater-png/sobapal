@@ -11,6 +11,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -target arm64-apple-macos13.0 Sources/*.swift -o "$APP/Contents/MacOS/deskpet"
 cp Resources/Info.plist "$APP/Contents/"
+if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"; fi
 cp assets/lines.json "$APP/Contents/Resources/"
 if [ -f "$SHEET" ]; then cp "$SHEET" "$APP/Contents/Resources/sheet.webp"
 else echo "注意: キャラの絵 $SHEET がありません（起動すると、絵が無いと表示されます）"; fi

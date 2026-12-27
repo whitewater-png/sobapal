@@ -73,6 +73,13 @@ extension App {
         studio.petHidden = { [weak self] in self?.petHidden ?? false }
         studio.moveToScreen = { [weak self] screen in self?.movePet(to:screen) }
         studio.manageCharacters = { [weak self] in self?.companion.manage() }
+        studio.checkUpdates = { [weak self] in self?.updater.checkNow(userInitiated: true) }
+        studio.installUpdate = { [weak self] in self?.updater.promptAndInstall() }
+        studio.openReleases = { [weak self] in self?.updater.openReleasesPage() }
+        studio.updateSnapshot = { [weak self] in
+            self?.updater.snapshot ?? UpdaterSnapshot(currentVersion: "1.3.0", phase: .idle, lastChecked: nil, canInstallInPlace: false)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(updaterStateChanged), name: Updater.stateChangedNotification, object: nil)
         companion.start()
         if defaults.bool(forKey:"deskpetHotKeys"), !petKeys.start(self) { defaults.set(false, forKey:"deskpetHotKeys"); inbox.record("ショートカットが他のアプリと重複しています。") }
         // LANE-START: perf
@@ -99,6 +106,9 @@ extension App {
         }
     }
     @objc func preferencesChanged() { quiet.refreshSharingIfChanged(); refreshAppearance() }
+    @objc func updaterStateChanged() { studio.model.refresh() }
+    @objc func checkForUpdates() { updater.checkNow(userInitiated: true) }
+    @objc func installAvailableUpdate() { updater.promptAndInstall() }
     @objc func showStudio() { studio.show() }
     @objc func showGuide() {
         let a = NSAlert(); a.messageText = "Deskpet へようこそ"
@@ -142,6 +152,10 @@ extension App {
         }
         if petHidden { add("キャラクターを呼び戻す",#selector(bringBack),menu) }
         if defaults.bool(forKey:"petPass") { add("クリック透過を解除",#selector(togglePass),menu) }
+        if let rel = updater.latestRelease {
+            add("アップデートがあります（v\(rel.version)）…",#selector(installAvailableUpdate),menu)
+            menu.addItem(.separator())
+        }
         add("話しかける…",#selector(openChat),menu)
         let clipAI = group("クリップボード／選択文を AI に聞く",in:menu)
         for (i, mode) in ([ChatLogic.ClipboardPromptMode.summarize, .translate, .polish]).enumerated() {
@@ -217,6 +231,7 @@ extension App {
         menu.addItem(.separator())
         mo.fillMenu(menu)
         add("設定…",#selector(showStudio),menu,",")
+        add("アップデートを確認…",#selector(checkForUpdates),menu)
         let help = group("使い方とショートカット",in:menu)
         add("はじめての Deskpet…",#selector(showGuide),help)
         add("全アプリでショートカットを使う",#selector(switchKeys),help).state = petKeys.active ? .on : .off

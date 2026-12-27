@@ -1,5 +1,5 @@
 // 入力欄のそばへ行く（docs/TYPE_FOLLOW.md・計画は docs/TYPE_FOLLOW_PLAN.md）。設定 typeFollow（既定オフ）
-// 文字を打ち始めると、フォーカスのある入力欄の横へ跳び、30 秒打たなければ元の場所へ戻る（typeFollowBack、既定オン）。
+// 文字を打ち始めると、フォーカスのある入力位置（キャレット）の右下、または入力欄の横へ寄り、30 秒打たなければ元の場所へ戻る（typeFollowBack、既定オン。カーソル追従オン中はその場に残る）。
 // 「打っている」は OS のキーを押した回数の差だけで決める（何を打ったかは読まない。キーの横取りもしない）。
 // 入力欄の位置は、アクセシビリティで読む。読む属性は TypeFollowLogic.axAllowed の中だけ（欄の中の文字は読まない）。
 // 許可はこの機能では求めない。クロックアクションの「キー操作」で許可してあるとき（ClockKeys.trusted）だけ読む。
@@ -10,19 +10,21 @@ import Carbon.HIToolbox                        // IsSecureEventInputEnabled（�
 // PURE-BEGIN
 enum TypeFollowLogic {
     // 数はここだけ（実機で見て直す）
-    static let tick = 1.0                     // 見張りの間隔（秒）
+    static let tick = 0.5                     // 見張りの間隔（秒）
     static let typingWindow = 2.0             // この秒数のあいだに
     static let typingKeys = 3                 // これだけ押したら「打っている」
-    static let moveGap = 1.5                  // 動くのは、この秒数に 1 回まで
-    static let farEnough: CGFloat = 120       // 同じ欄では、これより離れたときだけ動く
+    static let moveGap = 1.2                  // 動くのは、この秒数に 1 回まで
+    static let farEnough: CGFloat = 90        // 同じ欄では、これより離れたときだけ動く
     static let backAfter = 30.0               // 最後に打ってから、この秒数で戻る
     static let placedSlack: CGFloat = 2       // 置いた場所から、これより動いていたら、ほかの何かが動かした
     static let gap: CGFloat = 16              // 入力欄の外の横に置くときの間隔
-    static let caretGap: CGFloat = 40         // 欄の内側に置くとき、文字を打つ位置からの間隔
+    static let caretRightGap: CGFloat = 44    // 打つ位置の右下に置くときの横間隔（変換候補や入力文字と重なりにくくする）
+    static let caretBelowGap: CGFloat = 24    // 打つ位置の右下に置くときの縦間隔
+    static let caretGap: CGFloat = 40         // 後方互換用の間隔定数
     static let caretMax: CGFloat = 200        // 打つ位置の四角が、これより大きければ使わない
     static let caretSlack: CGFloat = 40       // 打つ位置の四角は、欄をこれだけ広げた範囲に入るときだけ使う
-    static let flightTime = 0.75              // 跳ぶ時間（窓のふちへ跳ぶのと同じ）
-    static let arc: CGFloat = 90              // 跳ぶ高さ
+    static let flightTime = 0.65              // 跳ぶ時間
+    static let arc: CGFloat = 72              // 跳ぶ高さ
 
     /// アクセシビリティの名前で、ソースに書いてよいものの全部（tools/test_type_follow.swift が Sources 全体を見張る）。
     /// 欄の中の文字を返す属性（値・選んだ文字・範囲の文字など）は入れない
@@ -49,21 +51,30 @@ enum TypeFollowLogic {
         return c
     }
 
-    /// 置き場所（キャラの左下）。右横 → 左横 → 内側の打つ位置の右上 → 左上。どれも入らなければ nil。
-    /// 足もとは打つ位置の下はし（無ければ欄の下はし）。打つ位置より下へは置かない（変換候補の窓が出るため）
+    /// 置き場所（キャラの左下）。
+    /// 打つ位置（キャレット）が取れるときは、キャレットの右下 → 右横（上寄せ）→ 左下 → 左横（上寄せ）を優先する（操作・文字読みの邪魔にならない位置）。
+    /// 取れないとき（またはキャレット基準で入らないとき）は、入力欄の右横 → 左横。どれも入らなければ nil
     static func target(field f: CGRect, caret c: CGRect?, size s: CGSize, visible v: CGRect) -> CGPoint? {
         guard f.width > 0, f.height > 0, s.width > 0, s.height > 0, v.width >= s.width, v.height >= s.height else { return nil }
+        func fits(_ p: CGPoint) -> Bool {
+            p.x >= v.minX && p.x + s.width <= v.maxX && p.y >= v.minY && p.y + s.height <= v.maxY
+        }
+        if let c {
+            let belowY = c.minY - caretBelowGap - s.height
+            let sideY = min(max(c.minY, v.minY), v.maxY - s.height)
+            let caretCandidates: [CGPoint] = [
+                CGPoint(x: c.maxX + caretRightGap, y: belowY),           // 1. キャレットの右下
+                CGPoint(x: c.maxX + caretRightGap, y: sideY),            // 2. 下端で入らないときは右横（上寄せ）
+                CGPoint(x: c.minX - caretRightGap - s.width, y: belowY), // 3. 右端で入らないときは左下
+                CGPoint(x: c.minX - caretRightGap - s.width, y: sideY),  // 4. 右下隅では左横（上寄せ）
+            ]
+            for p in caretCandidates where fits(p) { return p }
+        }
         let y = min(max(c?.minY ?? f.minY, v.minY), v.maxY - s.height)
-        let right = f.maxX + gap
-        if right + s.width <= v.maxX && right >= v.minX { return CGPoint(x: right, y: y) }
-        let left = f.minX - gap - s.width
-        if left >= v.minX && left + s.width <= v.maxX { return CGPoint(x: left, y: y) }
-        guard let c else { return nil }
-        let cy = min(max(c.minY, v.minY), v.maxY - s.height)
-        let inRight = c.maxX + caretGap
-        if inRight + s.width <= min(f.maxX, v.maxX) && inRight >= v.minX { return CGPoint(x: inRight, y: cy) }
-        let inLeft = c.minX - caretGap - s.width
-        if inLeft >= max(f.minX, v.minX) && inLeft + s.width <= v.maxX { return CGPoint(x: inLeft, y: cy) }
+        let right = CGPoint(x: f.maxX + gap, y: y)
+        if fits(right) { return right }
+        let left = CGPoint(x: f.minX - gap - s.width, y: y)
+        if fits(left) { return left }
         return nil
     }
 
@@ -213,6 +224,10 @@ final class TypeFollowBox {
     var flying: Bool { app?.isAnimating("typefollow") ?? false }
     /// そばにいる・跳んでいる最中（散歩と窓のふちへの飛び乗りを休む）
     var holding: Bool { home != nil || flying }
+    /// 直近 seconds 秒以内にタイピングを検知しているか（カーソル追従との連携用）
+    func recentlyTyped(within seconds: Double) -> Bool { enabled && (now() - lastTyped) < seconds }
+    /// カーソル追従へ引き継ぐとき：戻る先を忘れてその流れに任せる
+    func handOffToCursor() { forget() }
 
     func start() {
         timer?.invalidate()
@@ -261,7 +276,7 @@ final class TypeFollowBox {
         let t = now()
         if meter.feed(t: t, count: counter()) { lastTyped = t }
         if home != nil, !flying, t - lastTyped >= TypeFollowLogic.backAfter {
-            if TypeFollowLogic.shouldReturn(now: t, lastTyped: lastTyped, backOn: backOn) { returnHome() } else { forget(); app.savePosition() }
+            if TypeFollowLogic.shouldReturn(now: t, lastTyped: lastTyped, backOn: backOn && !app.cursorFollow.enabled) { returnHome() } else { forget(); app.savePosition() }
             return
         }
         guard t - lastTyped < TypeFollowLogic.tick + 0.5 else { return }
@@ -317,10 +332,13 @@ final class TypeFollowBox {
         guard TypeFollowLogic.shouldMove(now: t, lastMove: lastMove, sameField: same, current: app.petOrigin, target: dest) else { skipped = "notFar"; return }
         skipped = ""
         if home == nil { home = Home(origin: app.petOrigin, perched: app.perch.perched) }
+        app.cursorFollow.cancel(resetAnchor: false)            // カーソル追従と位置を書き合わないように止める
         if app.strolling { app.stopStroll() }
         app.perch.detach()                                     // 窓のふちに乗っていたら、落とさずに乗るのをやめる
         lastMove = t; moves += 1
-        jump(to: dest, done: nil)
+        jump(to: dest) { [weak app] in
+            app?.cursorFollow.setAnchor()                      // 着地時のマウス位置を基準にして、入力中は勝手に離れないようにする
+        }
     }
 
     private func returnHome() {

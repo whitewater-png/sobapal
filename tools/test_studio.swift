@@ -15,6 +15,8 @@ check(d["bubbleSeconds"] as? Double == 6 && d["bubbleFont"] as? Double == 14 && 
 check(StudioPrefs.clamp("petScale", 5.0) as? Double == 1.8 && StudioPrefs.clamp("petOpacity", 0.0) as? Double == 0.25, "clamp double")
 check(StudioPrefs.clamp("workMinutes", 500) as? Int == 90 && StudioPrefs.clamp("restMinutes", 0) as? Int == 1 && StudioPrefs.clamp("petMood", 9) as? Int == 5, "clamp int")
 check(StudioPrefs.moodNames.count == 6 && StudioPrefs.moodNames[0] == "いつも通り" && StudioPrefs.moodNames[5] == "無口", "気質名")
+check(StudioPrefs.walkSpeedSteps.count == 5 && StudioPrefs.walkSpeedLevel(for: 1.0) == 2 && StudioPrefs.walkSpeedLevel(for: 0.5) == 0 && StudioPrefs.walkSpeedLevel(for: 2.0) == 4, "歩く速さ 5 段階")
+check(StudioPrefs.walkSpeedLevel(for: 1.35) == 3 && StudioPrefs.walkSpeedValue(forLevel: 0) == 0.5 && StudioPrefs.walkSpeedValue(forLevel: 4) == 2.0, "歩く速さの丸め・変換")
 
 // 2 リセットは新規キーだけ
 let suite = "deskpet.studio.test.\(getpid())"

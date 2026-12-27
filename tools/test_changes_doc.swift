@@ -77,14 +77,17 @@ let base: Set<String> = ["petScale", "petOpacity", "petPass", "petFade", "petDod
 let added = Set(StudioPrefs.specs.map { $0.key }).subtracting(base)
 // 30 案の文書でなく、別の文書（docs/CLOCK_ACTION.md）に書く設定キー。表の突き合わせは、その文書の節で別に行う
 let otherDocKeys: Set<String> = ["clockOn", "clockInvertY"]
-// 入力欄のそばへ行く（docs/TYPE_FOLLOW.md）に書く設定キー。表の突き合わせは、下の「入力欄のそばへ行く」の節で行う
-let typeDocKeys: Set<String> = ["typeFollow", "typeFollowBack"]
+// 入力欄のそばへ行く・カーソルについていく（docs/TYPE_FOLLOW.md）に書く設定キー。表の突き合わせは、下の「入力欄のそばへ行く」の節で行う
+let typeDocKeys: Set<String> = ["typeFollow", "typeFollowBack", "cursorFollow"]
 check("入力欄のそばへ行くの設定キーが、実際に設定の一覧（specs）にある", typeDocKeys.isSubset(of: added), "\(typeDocKeys.subtracting(added))")
 check("別の文書に書く設定キーが、実際に設定の一覧（specs）にある（古い例外を残さない）", otherDocKeys.isSubset(of: added), "\(otherDocKeys.subtracting(added))")
 // Meltype と一緒に動く（docs/WITH_MELTYPE.md）に書く設定キー。文書の中身は tools/test_meltype_link.swift で見る
 let meltypeDocKeys: Set<String> = ["withMeltype"]
 check("Meltype と一緒に動くの設定キーが、実際に設定の一覧（specs）にある", meltypeDocKeys.isSubset(of: added), "\(meltypeDocKeys.subtracting(added))")
-let mine = added.subtracting(otherDocKeys).subtracting(typeDocKeys).subtracting(meltypeDocKeys)
+// 自動アップデート（docs/AUTO_UPDATE.md）に書く設定キー。表の突き合わせは下の節で行う
+let updateDocKeys: Set<String> = ["autoUpdate"]
+check("自動アップデートの設定キーが、実際に設定の一覧（specs）にある", updateDocKeys.isSubset(of: added), "\(updateDocKeys.subtracting(added))")
+let mine = added.subtracting(otherDocKeys).subtracting(typeDocKeys).subtracting(meltypeDocKeys).subtracting(updateDocKeys)
 check("新しい設定キー（\(mine.count) 個。別の文書の分を除く）が全部、表に書かれている", mine.isSubset(of: documented), "書かれていない: \(mine.subtracting(documented).sorted())")
 check("新しい設定キーが 19 個以上ある（30 案の追加分）", mine.count >= 19, "\(mine.count)")
 
@@ -148,10 +151,11 @@ for (trigger, say, why) in [
 }
 if sources.contains("--run") { check("P6 `--run` は打ったコマンドをそのまま起動する、と書かれている", doc.contains("`--run` は、利用者が打ったコマンドをそのまま起動します")) }
 check("P6 「Deskpet がコマンドを実行する機能ではありません」という言い切りが残っていない", !doc.contains("Deskpet がコマンドを実行する機能ではありません"))
-// ネットに出る道（URLSession）は、Weather（新しい）のほかは元からの AIClient だけ
+// ネットに出る道（URLSession）は、Weather・AIClient・Updater だけ
 let netFiles = ((try? FileManager.default.contentsOfDirectory(atPath: srcDir)) ?? []).filter { $0.hasSuffix(".swift") }
     .filter { (try? String(contentsOfFile: srcDir + "/" + $0, encoding: .utf8))?.contains("URLSession") == true }.sorted()
-check("ネットに出る道は Weather と AIClient だけ（\(netFiles)）。増えたら文書の「ネットに出るもの」も見直す", Set(netFiles).isSubset(of: ["Weather.swift", "AIClient.swift", "AIModels.swift"]))
+check("ネットに出る道は Weather・AIClient・Updater だけ（\(netFiles)）。増えたら文書の「ネットに出るもの」も見直す", Set(netFiles).isSubset(of: ["Weather.swift", "AIClient.swift", "AIModels.swift", "Updater.swift"]))
+check("CHANGES_30 のネットの節に自動アップデート（docs/AUTO_UPDATE.md）が書かれている", doc.contains("docs/AUTO_UPDATE.md") && doc.contains("SHA256SUMS.txt"))
 
 // ---- T11・K06・K09・W08・S-15：あとから足したクロックアクションと、この文書の言い切りの境目 ----
 // クロックアクションのコマンドは、Launcher と同じ道（launcher.run）を通る。通るかぎり、コマンド節の追記（同じ確認・同じ許可の記録）が要る
@@ -236,6 +240,34 @@ do {
     }
     check("入力欄の文書：欄の中の文字は読まない・この機能では許可を求めない・パスワードの欄では読まない、と書いてある",
           tfDoc.contains("欄の中の文字や、選んでいる文字は読みません") && tfDoc.contains("許可は、この機能では求めません") && tfDoc.contains("パスワードの欄にいるとき"))
+}
+
+// ---- 自動アップデート（docs/AUTO_UPDATE.md）：既定・切り替える場所・SHA-256 検証・通信先 ----
+do {
+    let upURL = URL(fileURLWithPath: "docs/AUTO_UPDATE.md")
+    let upDoc = (try? String(contentsOf: upURL, encoding: .utf8)) ?? ""
+    check("自動アップデートの文書（docs/AUTO_UPDATE.md）を読めた", !upDoc.isEmpty)
+    let urows: [[String]] = upDoc.components(separatedBy: "\n").compactMap { line in
+        guard line.hasPrefix("|") else { return nil }
+        let cells = line.split(separator: "|", omittingEmptySubsequences: false).dropFirst().dropLast().map { $0.trimmingCharacters(in: .whitespaces) }
+        return cells.count == 4 && cells.contains { $0.contains("<!--spec:") } ? Array(cells) : nil
+    }
+    for key in updateDocKeys.sorted() {
+        let hits = urows.filter { $0.contains { $0.contains("<!--spec:\(key)=") } }
+        check("自動アップデート文書：設定 \(key) が表に 1 行ある", hits.count == 1)
+        guard let hit = hits.first, let actual = defaults[key] as? Bool else { check("自動アップデート文書：\(key) は真偽の設定", false); continue }
+        let cell = hit[3], value = actual ? "true" : "false"
+        let visible = marker.stringByReplacingMatches(in: cell, range: NSRange(location: 0, length: (cell as NSString).length), withTemplate: "")
+        check("自動アップデート文書：\(key) の既定は \(value)（設定の一覧と同じ）", cell.contains("<!--spec:\(key)=\(value)-->"))
+        check("自動アップデート文書：\(key) の「既定」の言葉が \(actual ? "オン" : "オフ") と合う（\(visible)）", actual ? (visible.contains("オン") && !visible.contains("オフ")) : (visible.contains("オフ") && !visible.contains("オン")))
+        let place = hit[2]
+        check("自動アップデート文書：\(key) の切り替える場所が、設定のページ名「一般」で始まる", place.hasPrefix("一般"))
+        for name in place.components(separatedBy: "「").dropFirst().map({ $0.components(separatedBy: "」").first! }) where !name.isEmpty {
+            check("自動アップデート文書：「\(name)」は画面の文字としてソースにある", sources.contains("\"\(name)\""))
+        }
+    }
+    check("自動アップデート文書：SHA-256 検証・https 限定・個人情報不送信が書かれている",
+          upDoc.contains("SHA256SUMS.txt") && upDoc.contains("https") && upDoc.contains("個人情報は送りません"))
 }
 
 // ---- クロックアクション（docs/CLOCK_ACTION.md）：既定・切り替える場所・許可の言い方 ----

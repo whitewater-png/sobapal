@@ -10,7 +10,7 @@ https://github.com/user-attachments/assets/01d0f658-438b-4bbb-bd37-fef5017dd9b4
 
 ![Swift + SpriteKit](https://img.shields.io/badge/Swift-SpriteKit-1988E0?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/License-MIT-4A6576?style=flat-square)
-![Version 1.2.0](https://img.shields.io/badge/Release-v1.2.0-0E7C68?style=flat-square)
+![Version 1.3.0](https://img.shields.io/badge/Release-v1.3.0-0E7C68?style=flat-square)
 
 🎬 **45 秒 紹介動画** :VOICEVOX:春日部つむぎ ナレーション・BGM つき）
 
@@ -73,13 +73,15 @@ cd sobapal
 
 | ドキュメント | 内容 |
 |---|---|
-| [v1.2.0 リリースノート](docs/RELEASE_NOTES_1_2.md) | 今回の新機能・最適化・アップグレード時の注意点 |
+| [v1.3.0 リリースノート](docs/RELEASE_NOTES_1_3.md) | 自動アップデート・カーソル追従・新アイコン＆デフォルトキャラ刷新 |
+| [v1.2.0 リリースノート](docs/RELEASE_NOTES_1_2.md) | v1.2.0 の新機能・最適化・アップグレード時の注意点 |
 | [変更履歴（CHANGELOG）](CHANGELOG.md) | バージョンごとの変更まとめ |
 | [30 の変更点まとめ](docs/CHANGES_30.md) | 何が起きるか・設定のどこで切れるか・既定値・ネット/コマンド/機器参照の一覧 |
 | [AI の設定と利用範囲（1.1.0）](docs/DESKPET_1_1.md) | 対応プロバイダ・キーチェーン保存・料金概算・送信範囲 |
 | [クロックアクション](docs/CLOCK_ACTION.md) | 8 方向ジェスチャ・キー操作・安全な確認フローの詳細 |
 | [入力欄のそばへ行く](docs/TYPE_FOLLOW.md) | Type Follow の仕組み・プライバシー保護 |
 | [Meltype と一緒に動く](docs/WITH_MELTYPE.md) | `withMeltype` 連動の詳細 |
+| [自動アップデート](docs/AUTO_UPDATE.md) | GitHub Releases の自動確認・SHA-256 検証・安全差し替えの仕組み |
 | [Hermes フック連携](docs/HERMES_HOOK.md) | Hermes エージェントの見守り設定手順 |
 | [1.0.0 の設定と使い方](docs/DESKPET_1.md) | 基本操作・ショートカット・検証方法 |
 | [セキュリティとプライバシー](SECURITY.md) | 権限ポリシー・データ保存範囲・脆弱性報告 |
@@ -93,7 +95,7 @@ cd sobapal
 * 吹き出しで話す（起動時あいさつ・クリック・移動・8〜15 分おきのひとこと）。台詞は `assets/lines.json`
 * メニュー（右クリック／メニューバーの足あと）からすべての機能・設定へアクセス可能
 
-### v1.2.0 の主な新機能・最適化
+### v1.2.0〜v1.3.0 の主な新機能・最適化
 | 機能 | 中身 | 既定 |
 |---|---|---|
 | 入力モード表示（あ / A） | 入力ソース切替時、キャラの頭頂位置とサイズに合わせて「あ / A / Meltype」ピルを 1.6 秒表示（イベント駆動・権限不要） | オン |
@@ -104,6 +106,8 @@ cd sobapal
 | ローカル OCR（Apple Vision） | ドロップした画像やクリップボード画像から日本語・英語を完全オフラインで文字起こししてコピー | ― |
 | 頭上マルチドット＆足元リング | 複数セッション（作業中・確認待ち・完了・失敗）を頭上ドットで並列表示（クリックで該当アプリへ復帰）。ポモドーロ／5 分前メモを足元リングで表示 | オン |
 | 省電力最適化 | 窓乗り（Perch）中も静止時は描画休止（IdlePause）が効くアダプティブ監視、非表示中の裏タイマー休止、`Quiet` のイベント駆動間引き | いつも働く |
+| 自動アップデート | 起動時・1 日 1 回 GitHub Releases の最新版を自動確認し、SHA-256 検証つきでワンクリック差し替え＆再起動（[`docs/AUTO_UPDATE.md`](docs/AUTO_UPDATE.md)） | オン |
+| カーソルについていく | マウスカーソルの右下へ少し遅れてついてきて待機（画面端では自動で回避、タイピング中は入力欄を優先。[`docs/TYPE_FOLLOW.md`](docs/TYPE_FOLLOW.md)） | オフ |
 
 ### クロックアクション
 | 機能 | 中身 | 既定 |
@@ -180,7 +184,7 @@ $DP --help-signal
 ./tools/package_release.sh
 
 # 主要テストスイートの一括実行
-for t in test_input_mode test_pocket test_local_ocr test_session_dots test_ambient_ring test_quiet_opt test_hover_history test_perf test_motion test_clock test_clock_editor test_assist test_keep test_ai test_guard test_fx test_touch test_work test_type_follow test_meltype_link test_changes_doc; do
+for t in test_updater test_cursor_follow test_input_mode test_pocket test_local_ocr test_session_dots test_ambient_ring test_quiet_opt test_hover_history test_perf test_motion test_clock test_clock_editor test_assist test_keep test_ai test_guard test_fx test_touch test_work test_type_follow test_meltype_link test_changes_doc; do
   bash "tools/${t}.sh" || exit 1
 done
 ```

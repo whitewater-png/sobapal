@@ -694,12 +694,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // LANE-PROPS: clock
     lazy var meltypeLink = MeltypeLinkBox(app: self)   // MeltypeLink.swift Meltype が動いていない間は隠れる（既定オフ）
     lazy var typeFollow = TypeFollowBox(app: self)     // TypeFollow.swift 文字を打つとき、入力欄のそばへ行く（既定オフ）
+    lazy var cursorFollow = CursorFollowBox(app: self) // CursorFollow.swift カーソルについていく（右下に待機・既定オフ）
     lazy var clockAction = ClockBox(app: self)     // Clock.swift    右ボタンを押したまま 8 方向（クロックアクション。既定オフ。名前を clock にすると、標準の clock() を隠してしまう）
     lazy var inputMode = InputModeBadgeBox(app: self)  // InputModeBadge.swift 入力モード（あ / A / Meltype）アンビエント表示
     lazy var pocket = PocketBox(app: self)             // Pocket.swift   キャラのポケット（一時ファイル預かり & ドラッグアウト）
     lazy var localOCR = LocalOCRBox(app: self)         // LocalOCR.swift 完全ローカル Apple Vision OCR
     lazy var sessionDots = SessionDotsBox(app: self)   // SessionDots.swift 複数セッションの頭上マルチドット
     lazy var aiHistory = AIHistoryBox(app: self)       // AIHistory.swift AI 返答全文履歴ビュー
+    lazy var updater = Updater(app: self)              // Updater.swift   GitHub Releases の自動確認・安全な差し替え
     //
     var onStroke: (() -> Void)?                    // 頭なで・長押し（親が起動後にセット）
     var onPress: (() -> Void)?
@@ -807,7 +809,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 動いている間だけ 60fps、止まっているときは 30fps（電池のため）
     func updateRate() {
         guard let view else { return }
-        let want = MotionPure.fps(active: !tweens.isEmpty || view.dragging, eco: mo.eco)
+        let want = MotionPure.fps(active: !tweens.isEmpty || view.dragging || cursorFollow.moving, eco: mo.eco)
         if view.preferredFramesPerSecond != want { view.preferredFramesPerSecond = want }
     }
 
@@ -873,6 +875,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         gazeTick(dt)
         hitTest()
         touchTick(dt)                              // 案 19・23：ホバーの吹き出し・画面のはしでひょっこり（Touch.swift）
+        cursorFollow.tick()                        // カーソルについていく（右下に待機）
     }
 
     /// 透明な所はクリックを下のアプリへ通す。強い権限は不要（マウス位置を読むだけ）
@@ -926,11 +929,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.onPress = { [weak self] in self?.away.touched(); self?.scene.squash(0.06); self?.onPress?() }
         view.onDragStart = { [weak self] in
             guard let self else { return }
-            self.away.touched(); self.perch.cancelFlight(); self.stopStroll(); self.scene.play(.jumping); self.updateRate()
+            self.away.touched(); self.perch.cancelFlight(); self.cursorFollow.cancel(); self.stopStroll(); self.scene.play(.jumping); self.updateRate()
             self.touchDragStart()                  // 案 24・23・19：傾き・待ちをやめる・ホバーを消す
         }
         view.onDragEnd = { [weak self] in
             guard let self else { return }
+            self.cursorFollow.setAnchor()
             if self.touchDragEnd() { self.say("drag"); self.updateRate(); return }   // 案 24・23：投げた／はしでひょっこり（着地・保存はあちら）
             self.clampToScreen(); self.perch.afterDrop(); self.savePosition()
             self.scene.play(.jumping, loops: 1); self.say("drag"); self.updateRate()
@@ -940,7 +944,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.menuProvider = { [weak self] in self?.makeMenu() ?? NSMenu() }
         view.clockEnabled = { [weak self] in self?.clockAction.enabled ?? false }            // クロックアクション（Clock.swift）
         view.clockInvertY = { [weak self] in self?.defaults.bool(forKey: "clockInvertY") ?? false }
-        view.onClockDown = { [weak self] p in self?.away.touched(); self?.stopStroll(); self?.clockAction.begin(at: p) }
+        view.onClockDown = { [weak self] p in self?.away.touched(); self?.cursorFollow.cancel(resetAnchor: false); self?.stopStroll(); self?.clockAction.begin(at: p) }
         view.onClockMove = { [weak self] p in self?.clockAction.move(to: p) }
         view.onClockUp = { [weak self] p in self?.clockAction.end(at: p) ?? .none }
         view.onClockAbort = { [weak self] in self?.clockAction.abort() }
@@ -976,7 +980,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         signals.start(); pomodoro.start(); macWatch.start(); memos.start()
         inputMode.start()
         startDesktop()
-        quiet.start(); away.start(); autoWatch.start(); stats.start(); calendar.start()
+        quiet.start(); away.start(); autoWatch.start(); stats.start(); calendar.start(); updater.start()
         // 画面の構成が変わったら（モニタの抜き差し）、画面の中へ戻す
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -1048,7 +1052,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.sendAction(action, to: it.target, from: it)
     }
 
-    func applicationWillTerminate(_ n: Notification) { if panel != nil { savePosition() } }
+    func applicationWillTerminate(_ n: Notification) { updater.stop(); if panel != nil { savePosition() } }
 
     func fatal(_ message: String) -> Never {
         FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -1223,8 +1227,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func stroll(force: Bool = false) {
-        // 作業中（rest が idle 以外）・眠っている間は席を離れない
-        guard !strolling, !mo.reduced, !mo.concealed, !view.dragging, !perch.inFlight, !typeFollow.holding, scene.motion == .idle, scene.rest == .idle,
+        // 作業中（rest が idle 以外）・眠っている間・カーソル追従中は席を離れない
+        guard !strolling, !mo.reduced, !mo.concealed, !view.dragging, !perch.inFlight, !typeFollow.holding, !cursorFollow.enabled, scene.motion == .idle, scene.rest == .idle,
               !scene.sleeping, !peek.waiting, let s = petScreen?.visibleFrame else { return }   // ひょっこり待ち中（案 23）は散歩しない
         if !force && perch.strollTurn() { return }        // 窓に飛び乗る・飛び降りる番だった
         let range = perch.strollRange(default: s.minX...(s.maxX - petSize.width))

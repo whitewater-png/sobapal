@@ -37,6 +37,8 @@ extension App {
         peek.leave()                                     // 画面のはしでひょっこり待っていたら、やめて歩いてくる（案 23）
         stopStroll()
         typeFollow.cancelFlight()                        // 入力欄のそばへ跳んでいる途中・読みかけなら止める（呼んだのに入力欄へ戻されない）
+        cursorFollow.cancel(resetAnchor: false)
+        cursorFollow.setAnchor(m)
         // マウスが別の画面にあるときは、その画面へ移ってから歩く
         if let s = NSScreen.screens.first(where: { $0.frame.contains(m) }), s != petScreen { movePet(to: s) }
         guard let vis = petScreen?.visibleFrame, vis.maxX - petSize.width >= vis.minX else { return false }

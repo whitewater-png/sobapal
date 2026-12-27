@@ -284,6 +284,7 @@ extension App {
         mo.syncIfNeeded()
         mo.tick(dt, mouse: mouse); gazeTick(dt, mouse: mouse); hitTest(at: mouse)
         touchTick(dt, mouse: mouse)                            // 案 19・23：ホバーの吹き出し・画面のはしでひょっこり（Touch.swift）
+        cursorFollow.tick(mouse: mouse)                        // 描画停止中でもマウス移動で追従を起こす
         if view.pressed || view.dragging { idle.wake() }       // 押された・つかまれたら、描いて動きに付き合う
     }
 }

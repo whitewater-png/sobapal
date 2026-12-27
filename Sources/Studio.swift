@@ -42,10 +42,35 @@ enum StudioPrefs {
         ("clockInvertY", .bool(false)),   // 2 本指スライドの上下を逆にする（外部のスクロール反転アプリ併用時用・既定オフ）
         //
         // LANE-SPECS: typefollow
-        ("typeFollow", .bool(false)), ("typeFollowBack", .bool(true)),   // 入力欄のそばへ行く（キャラの居場所が変わるので、既定はオフ。docs/TYPE_FOLLOW.md）
+        ("typeFollow", .bool(false)), ("typeFollowBack", .bool(true)), ("cursorFollow", .bool(false)),   // 入力欄のそばへ行く・カーソルについていく（キャラの居場所が変わるので、既定はオフ。docs/TYPE_FOLLOW.md）
+        //
+        // LANE-SPECS: update
+        ("autoUpdate", .bool(true)),   // 自動アップデート確認（起動時と 1 日 1 回、GitHub Releases を確認。docs/AUTO_UPDATE.md）
         //
     ]
     static let moodNames = ["いつも通り", "おっとり", "元気", "甘えん坊", "しっかり者", "無口"]
+    /// 歩く速さの 5 段階（散歩・カーソル追従の両方に反映。保存先は既存の walkSpeed: 0.5...2.0）
+    static let walkSpeedSteps: [(value: Double, label: String)] = [
+        (0.5, "すごくゆっくり"),
+        (0.75, "ゆっくり"),
+        (1.0, "ふつう"),
+        (1.4, "はやい"),
+        (2.0, "とてもはやい"),
+    ]
+    /// 現在の walkSpeed（任意の Double）に最も近い 5 段階の番号（0...4）
+    static func walkSpeedLevel(for value: Double) -> Int {
+        guard value.isFinite else { return 2 }
+        var best = 2, bestDiff = Double.infinity
+        for (i, s) in walkSpeedSteps.enumerated() {
+            let d = abs(s.value - value)
+            if d < bestDiff { bestDiff = d; best = i }
+        }
+        return best
+    }
+    static func walkSpeedValue(forLevel level: Int) -> Double {
+        let i = min(max(level, 0), walkSpeedSteps.count - 1)
+        return walkSpeedSteps[i].value
+    }
     static let nameLimit = 20
     static let notification = Notification.Name("DeskpetPreferences")
 
@@ -81,7 +106,7 @@ enum StudioPrefs {
 
 /// 「文字を打つとき、入力欄のそばへ行く」の説明（許可の状態で変える。TypeFollow.swift）
 enum TypeFollowText {
-    static let base = "打ち始めると、入力欄の横へ跳びます。クロックアクションの「キー操作」と同じ許可で、入力欄の位置と種類だけを読みます（欄の中の文字は読みません）。パスワードの欄と、「じっとしている」の間は動きません。アプリによっては位置が分からず、動かないことがあります"
+    static let base = "打ち始めると、入力している位置の右下（入らなければ横や上）へ寄ります。クロックアクションの「キー操作」と同じ許可で、入力欄の位置と種類だけを読みます（欄の中の文字は読みません）。パスワードの欄と、「じっとしている」の間は動きません。アプリによっては位置が分からず、動かないことがあります"
     static let noPermission = "いまは許可が無いので動きません（「クロックアクション」のページの「キー操作の許可」から許可できます）"
     static func detail(trusted: Bool) -> String { trusted ? base : base + "。" + noPermission }
 }
@@ -154,6 +179,8 @@ final class StudioModel: ObservableObject {
     var hidePet: ((Int) -> Void)?, revealPet: (() -> Void)?, petHidden: (() -> Bool)?
     var moveToScreen: ((NSScreen) -> Void)?
     var manageCharacters: (() -> Void)?
+    var checkUpdates: (() -> Void)?, installUpdate: (() -> Void)?, openReleases: (() -> Void)?
+    var updateSnapshot: (() -> UpdaterSnapshot)?
 
     init(app: App?, defaults: UserDefaults = .standard) {
         self.app = app; self.defaults = defaults
@@ -329,6 +356,32 @@ struct SliderRow: View {
         }
     }
 }
+struct WalkSpeedRow: View {
+    @ObservedObject var m: StudioModel
+    var last = false
+    var body: some View {
+        let level = StudioPrefs.walkSpeedLevel(for: m.double("walkSpeed"))
+        Row(title: "歩く速さ", detail: "散歩やカーソル追従の速さを 5 段階で選べます（1 ゆっくり 〜 5 はやい）", last: last) {
+            HStack(spacing: 10) {
+                Picker("", selection: Binding(
+                    get: { StudioPrefs.walkSpeedLevel(for: m.double("walkSpeed")) },
+                    set: { m.set("walkSpeed", StudioPrefs.walkSpeedValue(forLevel: $0)) }
+                )) {
+                    ForEach(0..<StudioPrefs.walkSpeedSteps.count, id: \.self) { i in
+                        Text("\(i + 1)").tag(i)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 150)
+                Text(StudioPrefs.walkSpeedSteps[level].label)
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .frame(width: 84, alignment: .trailing)
+            }
+        }
+    }
+}
 struct StepRow: View {
     @ObservedObject var m: StudioModel
     let key: String, title: String, detail: String?, range: ClosedRange<Int>
@@ -475,12 +528,13 @@ struct MotionPage: View {
     @ObservedObject var m: StudioModel
     var body: some View {
         Card("散歩") {
-            SliderRow(m: m, key: "walkSpeed", title: "歩く速さ", detail: nil, range: 0.5...2, step: 0.1) { String(format: "×%.1f", $0) }
+            WalkSpeedRow(m: m)
             SliderRow(m: m, key: "walkRate", title: "散歩の頻度", detail: "0 にすると散歩しません", range: 0...2, step: 0.1) { String(format: "×%.1f", $0) }
             KeyToggleRow(m: m, key: "petStill", title: "じっとしている", detail: "歩き回らず、その場に居ます")
             ToggleRow(m: m, id: "perch")
             KeyToggleRow(m: m, key: "typeFollow", title: "文字を打つとき、入力欄のそばへ行く", detail: TypeFollowText.detail(trusted: ClockKeys.trusted))
-            KeyToggleRow(m: m, key: "typeFollowBack", title: "打ち終わったら元の場所へ戻る", detail: "30 秒打たなければ戻ります。切ると、入力欄のそばに残ります")
+            KeyToggleRow(m: m, key: "typeFollowBack", title: "打ち終わったら元の場所へ戻る", detail: "30 秒打たなければ戻ります。切ると、入力欄のそばに残ります（カーソル追従中はその場に残ります）")
+            KeyToggleRow(m: m, key: "cursorFollow", title: "カーソルについていく（右下に待機）", detail: "マウスを動かすと少し遅れて右下へついてきます。操作や文字を読む邪魔にならないよう、画面端では反対側へ避けます")
             KeyToggleRow(m: m, key: "petDodge", title: "マウスが近づくとよける", detail: nil, last: true)
         }
         Card("おしゃべり") {
@@ -581,6 +635,7 @@ struct GeneralPage: View {
             }
         }
         // LANE-STUDIO-GeneralPage（自分のカードを 1 行で足す。10 個を超えるなら Group で包む）
+        UpdateCard(m: m)
         WeatherCard(m: m)
     }
 }
@@ -628,6 +683,10 @@ final class Studio: NSObject, NSWindowDelegate {
     var petHidden: (() -> Bool)? { get { model.petHidden } set { model.petHidden = newValue } }
     var moveToScreen: ((NSScreen) -> Void)? { get { model.moveToScreen } set { model.moveToScreen = newValue } }
     var manageCharacters: (() -> Void)? { get { model.manageCharacters } set { model.manageCharacters = newValue } }
+    var checkUpdates: (() -> Void)? { get { model.checkUpdates } set { model.checkUpdates = newValue } }
+    var installUpdate: (() -> Void)? { get { model.installUpdate } set { model.installUpdate = newValue } }
+    var openReleases: (() -> Void)? { get { model.openReleases } set { model.openReleases = newValue } }
+    var updateSnapshot: (() -> UpdaterSnapshot)? { get { model.updateSnapshot } set { model.updateSnapshot = newValue } }
 
     init(app: App) {
         self.app = app

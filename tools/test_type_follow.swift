@@ -7,20 +7,23 @@ typealias L = TypeFollowLogic
 let pet = CGSize(width: 120, height: 130)
 let screen = CGRect(x: 0, y: 0, width: 1440, height: 875)           // visibleFrame（下に Dock・上にメニューバーの分を除いたもの）
 
-// ---- 置き場所（右横 → 左横 → 内側の右上 → 左上 → なし） ----
+// ---- 置き場所（キャレットあり：右下 → 右横 → 左下 → 左横／キャレットなし：欄の右横 → 左横 → なし） ----
 let small = CGRect(x: 300, y: 400, width: 400, height: 24)
-check(L.target(field: small, caret: nil, size: pet, visible: screen) == CGPoint(x: 716, y: 400), "右横：欄の右はし＋16、足もとは欄の下はし")
+check(L.target(field: small, caret: nil, size: pet, visible: screen) == CGPoint(x: 716, y: 400), "キャレットなし右横：欄の右はし＋16、足もとは欄の下はし")
 let nearRight = CGRect(x: 1000, y: 400, width: 400, height: 24)      // 右に 120+16 が入らない
-check(L.target(field: nearRight, caret: nil, size: pet, visible: screen) == CGPoint(x: 1000 - 16 - 120, y: 400), "右に入らなければ左横")
+check(L.target(field: nearRight, caret: nil, size: pet, visible: screen) == CGPoint(x: 1000 - 16 - 120, y: 400), "キャレットなし：右に入らなければ左横")
 let wide = CGRect(x: 0, y: 100, width: 1440, height: 700)            // 窓いっぱいの本文欄
 let caret = CGRect(x: 500, y: 600, width: 1, height: 18)
-check(L.target(field: wide, caret: caret, size: pet, visible: screen) == CGPoint(x: 541, y: 600), "外に入らなければ、内側の打つ位置の右上（足もとは打つ位置の下はし）")
-let caretRight = CGRect(x: 1350, y: 600, width: 1, height: 18)
-check(L.target(field: wide, caret: caretRight, size: pet, visible: screen) == CGPoint(x: 1350 - 40 - 120, y: 600), "右上に入らなければ、内側の左上")
+check(L.target(field: wide, caret: caret, size: pet, visible: screen) == CGPoint(x: 545, y: 600 - 24 - 130), "キャレットあり：まずキャレットの右下（右＋44・下 24）")
+let caretLow = CGRect(x: 500, y: 100, width: 1, height: 18)          // 下端で右下に入らない
+check(L.target(field: wide, caret: caretLow, size: pet, visible: screen) == CGPoint(x: 545, y: 100), "下端で右下に入らなければ、キャレットの右横（上寄せ）")
+let caretRight = CGRect(x: 1350, y: 600, width: 1, height: 18)       // 右端で右に入らない
+check(L.target(field: wide, caret: caretRight, size: pet, visible: screen) == CGPoint(x: 1350 - 44 - 120, y: 600 - 24 - 130), "右端で右に入らなければ、キャレットの左下")
+let caretBottomRight = CGRect(x: 1350, y: 100, width: 1, height: 18) // 右下隅
+check(L.target(field: wide, caret: caretBottomRight, size: pet, visible: screen) == CGPoint(x: 1350 - 44 - 120, y: 100), "右下隅ではキャレットの左横（上寄せ）")
 check(L.target(field: wide, caret: nil, size: pet, visible: screen) == nil, "外に入らず、打つ位置も無ければ動かない")
-let tinyField = CGRect(x: 0, y: 100, width: 1440, height: 700)
-let caretMid = CGRect(x: 100, y: 600, width: 1, height: 18)          // 左上は欄の左はしより外、右上は入る
-check(L.target(field: tinyField, caret: caretMid, size: pet, visible: screen)?.x == 141, "内側の右上が入るなら右上")
+let smallCaret = CGRect(x: 360, y: 402, width: 1, height: 18)        // 小さな入力欄でもキャレットがあればその右下
+check(L.target(field: small, caret: smallCaret, size: pet, visible: screen) == CGPoint(x: 361 + 44, y: 402 - 24 - 130), "小さな欄でも打つ位置が分かればその右下")
 let noRoom = CGRect(x: 0, y: 100, width: 200, height: 700)
 let screenNarrow = CGRect(x: 0, y: 0, width: 200, height: 875)
 check(L.target(field: noRoom, caret: CGRect(x: 80, y: 300, width: 1, height: 18), size: pet, visible: screenNarrow) == nil, "どこにも入らなければ nil")
@@ -33,8 +36,8 @@ check(L.target(field: CGRect(x: 0, y: 0, width: 0, height: 0), caret: nil, size:
 // 2 枚目の画面（左にある：x が負）
 let leftScreen = CGRect(x: -1920, y: 0, width: 1920, height: 1050)
 check(L.target(field: CGRect(x: -1500, y: 500, width: 300, height: 24), caret: nil, size: pet, visible: leftScreen) == CGPoint(x: -1184, y: 500), "左の画面（x が負）でも右横")
-// 打つ位置より下へ置かない（内側のとき、足もと＝打つ位置の下はし）
-if let p = L.target(field: wide, caret: caret, size: pet, visible: screen) { check(p.y >= caret.minY, "内側でも、打つ位置より下へは置かない") }
+// キャレットの右下配置では、キャラの上端がキャレットの下端より下（文字や入力行に重ならない）
+if let p = L.target(field: wide, caret: caret, size: pet, visible: screen) { check(p.y + pet.height <= caret.minY - L.caretBelowGap && p.x >= caret.maxX + L.caretRightGap, "キャレットの右下に余白を保って配置される") }
 
 // ---- 座標の変換（主画面の高さで上下を返す）。PerchGeo.cocoa を使う ----
 let axField = CGRect(x: 300, y: 200, width: 400, height: 24)          // AX：主画面の左上が原点・下向き
@@ -62,10 +65,10 @@ check(!L.eligible(role: "AXTextField", subrole: "AXSecureTextField"), "パスワ
 check(!L.eligible(role: "AXButton", subrole: nil) && !L.eligible(role: nil, subrole: nil), "ボタンや役割なしは使わない")
 
 // ---- 動くか ----
-check(!L.shouldMove(now: 10, lastMove: 9, sameField: false, current: .zero, target: CGPoint(x: 500, y: 0)), "前に動いてから 1.5 秒以内は動かない")
-check(L.shouldMove(now: 10.5, lastMove: 9, sameField: false, current: .zero, target: CGPoint(x: 5, y: 0)), "1.5 秒たって、欄が変わったら動く（近くても）")
-check(!L.shouldMove(now: 20, lastMove: 9, sameField: true, current: .zero, target: CGPoint(x: 120, y: 0)), "同じ欄で 120pt ちょうどは動かない")
-check(L.shouldMove(now: 20, lastMove: 9, sameField: true, current: .zero, target: CGPoint(x: 121, y: 0)), "同じ欄で 120pt より離れたら動く")
+check(!L.shouldMove(now: 10, lastMove: 9, sameField: false, current: .zero, target: CGPoint(x: 500, y: 0)), "前に動いてから 1.2 秒以内は動かない")
+check(L.shouldMove(now: 10.25, lastMove: 9, sameField: false, current: .zero, target: CGPoint(x: 5, y: 0)), "1.2 秒たって、欄が変わったら動く（近くても）")
+check(!L.shouldMove(now: 20, lastMove: 9, sameField: true, current: .zero, target: CGPoint(x: 90, y: 0)), "同じ欄で 90pt ちょうどは動かない")
+check(L.shouldMove(now: 20, lastMove: 9, sameField: true, current: .zero, target: CGPoint(x: 91, y: 0)), "同じ欄で 90pt より離れたら動く")
 check(L.sameField(small, small.offsetBy(dx: 1, dy: 0)) && !L.sameField(small, small.offsetBy(dx: 2, dy: 0)) && !L.sameField(nil, small), "同じ欄：1pt 以内")
 
 // ---- 戻るか・保存する場所 ----
