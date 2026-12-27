@@ -54,8 +54,8 @@
 
 ### ソースからビルドして起動
 ```bash
-git clone https://github.com/whitewater-png/deskpet.git
-cd deskpet
+git clone https://github.com/whitewater-png/sobapal.git
+cd sobapal
 ./build.sh install
 ```
 * `./build.sh` で `build/deskpet.app` を生成（`work/sheet.webp` があれば同梱）
