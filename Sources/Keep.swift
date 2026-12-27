@@ -99,7 +99,41 @@ enum KeepLogic {
 
     static func submenuTitle(count: Int) -> String { "キープ中のメモ（\(count)/\(maxCount)）" }
 
+    /// 最新のキープ（保存順＝追加順なので末尾）
+    static func latest(_ keeps: [Keep]) -> Keep? { keeps.last }
+
+    enum AddValidation: Equatable {
+        case ok(String)
+        case empty
+        case tooLong
+        case full
+    }
+
+    /// 追加前の検証（空・長すぎ・件数上限）
+    static func validateAdd(_ raw: String, existingCount: Int) -> AddValidation {
+        let t = clean(raw, limit: Int.max)
+        if t.isEmpty { return .empty }
+        if t.count > textLimit { return .tooLong }
+        if !canAdd(count: existingCount) { return .full }
+        return .ok(t)
+    }
+
+    enum QuickPastePlan: Equatable {
+        case paste
+        case copyOnly
+    }
+
+    /// クイック貼り付けの実行方針（アクセシビリティ許可あり かつ Deskpet 自身が前面でないときだけ ⌘V を送る）
+    static func quickPastePlan(trusted: Bool, selfIsFront: Bool) -> QuickPastePlan {
+        (trusted && !selfIsFront) ? .paste : .copyOnly
+    }
+
     static let fullMessage = "キープのメモがいっぱいです（\(maxCount)個）。どれか消してから足してくださいね。"
+    static let emptyMessage = "空のメモは保存しません。"
+    static let clipboardEmptyMessage = "クリップボードに文章がありません。"
+    static let tooLongMessage = "\(textLimit)字を超えているためキープできません。"
+    static let noKeepMessage = "キープ中のメモがありません。"
+    static let copiedOnlyMessage = "コピーしました（⌘V で貼り付けられます）。"
 }
 // PURE-END
 
@@ -109,17 +143,45 @@ final class KeepBox: NSObject {
     private var warnedRaw: Data?
     static let key = "keeps"
 
-    init(app: App) { self.app = app; super.init() }
+    // テスト・確認用に差し替える口
+    var readClipboard: () -> String? = { NSPasteboard.general.string(forType: .string) }
+    var writeClipboard: (String) -> Void = { text in
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+    }
+    var trusted: () -> Bool = { ClockKeys.trusted }
+    var selfIsFront: () -> Bool = { NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() }
+    var sendPaste: () -> Bool = {
+        guard let chord = ClockKey.parse("cmd+v") else { return false }
+        return ClockKeys.post(chord)
+    }
+    var pasteDelay: TimeInterval = 0.08
+    var schedulePaste: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+    var say: ((String) -> Void)?
+    var defaultsProvider: (() -> UserDefaults?)?
+    var now: () -> Date = { Date() }
+
+    init(app: App? = nil) { self.app = app; super.init() }
+
+    private var storage: UserDefaults? { defaultsProvider?() ?? app?.defaults }
+
+    private func speak(_ text: String) {
+        if let say { say(text); return }
+        app?.speak(text)
+    }
 
     private func warn(_ s: String) { FileHandle.standardError.write(Data(("deskpet keep: " + s + "\n").utf8)) }
 
     // MARK: 保存
     /// 毎回読み直す（外から書き換えられても追従）。読めない部分があれば、元データを別のキーに退避して 1 行知らせる
     private func load() {
-        let raw = app?.defaults.data(forKey: Self.key)
+        let raw = storage?.data(forKey: Self.key)
         let r = KeepLogic.decode(raw)
         keeps = r.keeps
-        if r.broken, let raw, let d = app?.defaults, warnedRaw != raw {
+        if r.broken, let raw, let d = storage, warnedRaw != raw {
             warnedRaw = raw
             warn("保存データの一部が読めませんでした。元データは \(Self.key).broken に残します")
             let saved = d.dictionaryRepresentation().filter { $0.key.hasPrefix(Self.key + ".broken") }
@@ -132,7 +194,7 @@ final class KeepBox: NSObject {
 
     private func save() {
         guard let data = KeepLogic.encode(keeps) else { warn("保存できませんでした"); return }
-        app?.defaults.set(data, forKey: Self.key)
+        storage?.set(data, forKey: Self.key)
     }
 
     // MARK: 入力（複数行・プレーンテキスト）
@@ -203,12 +265,89 @@ final class KeepBox: NSObject {
         app.speak(app.line("keep_ok", "キープしました。"))
     }
 
+    /// クリップボードの文章をそのままキープに追加する
+    @discardableResult
+    func addFromClipboard() -> Bool {
+        guard let raw = readClipboard(), !KeepLogic.clean(raw, limit: Int.max).isEmpty else {
+            speak(KeepLogic.clipboardEmptyMessage)
+            return false
+        }
+        return addText(raw, silent: false)
+    }
+
+    /// 任意の文章をキープに追加する（吹き出しの「キープ」ボタン等からも利用）
+    @discardableResult
+    func addText(_ text: String, silent: Bool = false) -> Bool {
+        load()
+        switch KeepLogic.validateAdd(text, existingCount: keeps.count) {
+        case .empty:
+            if !silent { speak(KeepLogic.emptyMessage) }
+            return false
+        case .tooLong:
+            if !silent { speak(KeepLogic.tooLongMessage) }
+            return false
+        case .full:
+            if !silent { speak(KeepLogic.fullMessage) }
+            return false
+        case .ok(let cleaned):
+            guard let next = KeepLogic.added(keeps, text: cleaned, id: UUID().uuidString, now: now()) else {
+                if !silent { speak(KeepLogic.fullMessage) }
+                return false
+            }
+            keeps = next
+            save()
+            if !silent { speak(app?.line("keep_ok", "キープしました。") ?? "キープしました。") }
+            return true
+        }
+    }
+
+    /// 指定したキープをコピーし、条件がそろえば前面アプリへすぐ貼り付ける
+    @discardableResult
+    func quickPaste(id: String) -> Bool {
+        load()
+        guard let k = keeps.first(where: { $0.id == id }) else { return false }
+        performQuickPaste(k)
+        return true
+    }
+
+    /// 最新のキープをコピーし、条件がそろえば前面アプリへすぐ貼り付ける
+    @discardableResult
+    func quickPasteLatest() -> Bool {
+        load()
+        guard let k = KeepLogic.latest(keeps) else {
+            speak(KeepLogic.noKeepMessage)
+            return false
+        }
+        performQuickPaste(k)
+        return true
+    }
+
+    private func performQuickPaste(_ k: Keep) {
+        copy(k.text)
+        // アクセシビリティ許可はクロックアクションでのみ求める方針。ここでは許可ダイアログを出さずコピーのみ案内する
+        guard trusted() else {
+            speak(KeepLogic.copiedOnlyMessage)
+            return
+        }
+        schedulePaste(pasteDelay) { [weak self] in
+            guard let self else { return }
+            switch KeepLogic.quickPastePlan(trusted: self.trusted(), selfIsFront: self.selfIsFront()) {
+            case .paste:
+                if !self.sendPaste() {
+                    self.speak(KeepLogic.copiedOnlyMessage)
+                }
+            case .copyOnly:
+                self.speak(KeepLogic.copiedOnlyMessage)
+            }
+        }
+    }
+
     /// 案 16：キャラに落とされた文字を 1 件足す（ダイアログなし。吹き出しには出さない）。足せたら .keep、断ったら理由
     func addDropped(_ raw: String) -> TextDropLogic.Outcome {
         load()
         let r = TextDropLogic.judge(raw, existing: keeps.count)
         guard case .keep(let t) = r else { return r }
-        guard let next = KeepLogic.added(keeps, text: t, id: UUID().uuidString, now: Date()) else { return .full }
+        guard let next = KeepLogic.added(keeps, text: t, id: UUID().uuidString, now: now()) else { return .full }
         keeps = next
         save()
         return r
@@ -217,18 +356,24 @@ final class KeepBox: NSObject {
     // MARK: メニュー
     func fillMenu(_ menu: NSMenu) {
         load()
-        guard !keeps.isEmpty else { return }
         let sub = NSMenu()
-        for k in keeps {
-            let item = NSMenuItem(title: KeepLogic.menuTitle(k), action: nil, keyEquivalent: "")
-            let ops = NSMenu()
-            ops.addItem(op("見る…", #selector(view(_:)), k.id))
-            ops.addItem(op("コピー", #selector(copyText(_:)), k.id))
-            ops.addItem(op("編集…", #selector(edit(_:)), k.id))
-            ops.addItem(.separator())
-            ops.addItem(op("消す…", #selector(confirmDelete(_:)), k.id))
-            item.submenu = ops
-            sub.addItem(item)
+        let clipItem = NSMenuItem(title: "クリップボードからキープ", action: #selector(addFromClipboardMenu), keyEquivalent: "")
+        clipItem.target = self
+        sub.addItem(clipItem)
+        if !keeps.isEmpty {
+            sub.addItem(.separator())
+            for k in keeps {
+                let item = NSMenuItem(title: KeepLogic.menuTitle(k), action: nil, keyEquivalent: "")
+                let ops = NSMenu()
+                ops.addItem(op("すぐ貼り付け", #selector(quickPasteMenu(_:)), k.id))
+                ops.addItem(op("コピー", #selector(copyText(_:)), k.id))
+                ops.addItem(op("見る…", #selector(view(_:)), k.id))
+                ops.addItem(op("編集…", #selector(edit(_:)), k.id))
+                ops.addItem(.separator())
+                ops.addItem(op("消す…", #selector(confirmDelete(_:)), k.id))
+                item.submenu = ops
+                sub.addItem(item)
+            }
         }
         let top = NSMenuItem(title: KeepLogic.submenuTitle(count: keeps.count), action: nil, keyEquivalent: "")
         top.submenu = sub
@@ -248,9 +393,16 @@ final class KeepBox: NSObject {
     }
 
     private func copy(_ text: String) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
+        writeClipboard(text)
+    }
+
+    @objc private func addFromClipboardMenu() {
+        _ = addFromClipboard()
+    }
+
+    @objc private func quickPasteMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        _ = quickPaste(id: id)
     }
 
     @objc private func copyText(_ sender: NSMenuItem) {
