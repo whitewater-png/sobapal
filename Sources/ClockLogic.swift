@@ -141,7 +141,19 @@ struct ClockGesture: Equatable {
 enum ClockLogic {
     static let dirIDs = ["up", "upRight", "right", "downRight", "down", "downLeft", "left", "upLeft"]     // 真上から時計回り
     static let dirNames = ["上", "右上", "右", "右下", "下", "左下", "左", "左上"]
-    static let kinds = ["app", "folder", "url", "script", "key"]
+    static let kinds = ["app", "folder", "url", "script", "key", "deskpet"]
+    static let deskpetActions: [(id: String, name: String, detail: String)] = [
+        ("chat", "AIと話す", "AI に話しかける"),
+        ("keep-clipboard", "キープに追加", "クリップボードをキープに追加"),
+        ("keep-paste", "キープを貼る", "最新のキープをコピー／貼り付け"),
+        ("pomodoro", "ポモドーロ", "ポモドーロ開始／停止"),
+        ("memo", "メモを預ける", "メモを預ける"),
+        ("hide", "しばらく隠れる", "30分隠れる"),
+        ("ai-clipboard", "AIに送る", "クリップボードの文章を AI に送る"),
+    ]
+    static let deskpetActionIDs: [String] = deskpetActions.map { $0.id }
+    static func deskpetActionTitle(_ id: String) -> String { deskpetActions.first { $0.id == id }?.name ?? "" }
+    static func deskpetActionDetail(_ id: String) -> String { deskpetActions.first { $0.id == id }?.detail ?? "" }
     static let moveStart: CGFloat = 10          // これだけ動くまでは、ふつうの右クリック
     static let deadRadius: CGFloat = 26         // 中央の円（この中では方向なし＝取り消し）
     static let releaseGrace: TimeInterval = 0.3 // 右ボタンが離れたのを見てから、離す合図を待つ秒数（待っても来なければ、取りこぼし）
@@ -152,7 +164,7 @@ enum ClockLogic {
     static func kindTitle(_ kind: String) -> String {
         switch kind {
         case "app": return "アプリを開く"; case "folder": return "フォルダを開く"; case "url": return "ページを開く"
-        case "script": return "コマンドを実行"; case "key": return "キー操作"; default: return ""
+        case "script": return "コマンドを実行"; case "key": return "キー操作"; case "deskpet": return "Deskpet の操作"; default: return ""
         }
     }
 
@@ -175,6 +187,7 @@ enum ClockLogic {
     // MARK: 一覧の読み込み
     struct Loaded: Equatable {
         var slots: [LauncherEntry?] = Array(repeating: nil, count: 8)
+        var appSlots: [String: [LauncherEntry?]] = [:]
         var invalid = 0          // 読めなかった（飛ばした）件数
         var unknown = 0          // 知らない方向の名前（飛ばした）件数
         var unreadable = false   // ファイル全体が読めない
@@ -186,13 +199,38 @@ enum ClockLogic {
         guard !data.isEmpty, data.count <= maxFileSize, let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return Loaded(unreadable: true) }
         var out = Loaded()
         for (key, value) in obj {
+            if key == "apps" {
+                guard let appsDict = value as? [String: Any] else { out.invalid += 1; continue }
+                for (rawID, profileVal) in appsDict {
+                    let bid = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !bid.isEmpty, let profileDict = profileVal as? [String: Any] else { out.invalid += 1; continue }
+                    var slots: [LauncherEntry?] = Array(repeating: nil, count: dirIDs.count)
+                    for (dirKey, entryVal) in profileDict {
+                        guard let i = dirIDs.firstIndex(of: dirKey) else { out.unknown += 1; continue }
+                        if let e = entry(from: entryVal) { slots[i] = e } else { out.invalid += 1 }
+                    }
+                    if slots.contains(where: { $0 != nil }) { out.appSlots[bid] = slots }
+                }
+                continue
+            }
             guard let i = dirIDs.firstIndex(of: key) else { out.unknown += 1; continue }
             if let e = entry(from: value) { out.slots[i] = e } else { out.invalid += 1 }
         }
         return out
     }
 
-    /// 検証して整えた 1 件（だめなら nil）。app・folder・url・script は「よく使うもの」と同じ検証。key はキーの書き方と制限
+    /// 前面アプリの bundleID に一致する方向だけ上書きし、未設定の方向は共通スロットを継承する
+    static func resolveSlots(base: [LauncherEntry?], appSlots: [String: [LauncherEntry?]], bundleID: String?) -> [LauncherEntry?] {
+        var result: [LauncherEntry?] = Array(repeating: nil, count: dirIDs.count)
+        for i in 0..<min(base.count, dirIDs.count) { result[i] = base[i] }
+        guard let bundleID, !bundleID.isEmpty, let overrides = appSlots[bundleID] else { return result }
+        for i in 0..<min(overrides.count, dirIDs.count) {
+            if let e = overrides[i] { result[i] = e }
+        }
+        return result
+    }
+
+    /// 検証して整えた 1 件（だめなら nil）。app・folder・url・script は「よく使うもの」と同じ検証。key はキーの書き方と制限。deskpet は内蔵アクション
     static func entry(from any: Any) -> LauncherEntry? {
         guard let d = any as? [String: Any], let k = d["kind"] as? String, kinds.contains(k),
               let n = d["name"] as? String, let t = d["target"] as? String else { return nil }
@@ -201,6 +239,10 @@ enum ClockLogic {
             let name = Lines.clean(n, limit: 10_000)
             let target = t.trimmingCharacters(in: .whitespaces)
             e = (!name.isEmpty && ClockKey.parse(target) != nil) ? LauncherEntry(name: name, kind: k, target: target) : nil
+        } else if k == "deskpet" {
+            let name = Lines.clean(n, limit: 10_000)
+            let target = t.trimmingCharacters(in: .whitespaces)
+            e = (!name.isEmpty && deskpetActionIDs.contains(target)) ? LauncherEntry(name: name, kind: k, target: target) : nil
         } else {
             e = LauncherLogic.entry(from: ["name": n, "kind": k, "target": t])
         }
@@ -209,9 +251,18 @@ enum ClockLogic {
     }
 
     /// 方向の名前ごとに書き出す（空の方向は書かない）。日本語・スラッシュはそのまま読める形で、順番は決めてある
-    static func encode(_ slots: [LauncherEntry?]) -> Data {
+    static func encode(_ slots: [LauncherEntry?], appSlots: [String: [LauncherEntry?]] = [:]) -> Data {
         var obj: [String: Any] = [:]
         for (i, s) in slots.prefix(dirIDs.count).enumerated() { if let s { obj[dirIDs[i]] = ["name": s.name, "kind": s.kind, "target": s.target] } }
+        var appsObj: [String: Any] = [:]
+        for (bid, appSlotList) in appSlots where !bid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            var sub: [String: Any] = [:]
+            for (i, s) in appSlotList.prefix(dirIDs.count).enumerated() {
+                if let s { sub[dirIDs[i]] = ["name": s.name, "kind": s.kind, "target": s.target] }
+            }
+            if !sub.isEmpty { appsObj[bid] = sub }
+        }
+        if !appsObj.isEmpty { obj["apps"] = appsObj }
         if obj.isEmpty { return Data("{}\n".utf8) }
         let data = (try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
         return data + Data("\n".utf8)
@@ -235,6 +286,7 @@ enum ClockLogic {
         case "url": return (nil, "http:// か https:// で始まるページの住所を入れてください")
         case "app": return (nil, "アプリの場所（〜.app）を、/ か ~ から書いてください")
         case "folder": return (nil, "フォルダの場所を、/ か ~ から書いてください")
+        case "deskpet": return (nil, "Deskpet の操作を選んでください")
         default:
             if t.isEmpty { return (nil, "実行するコマンドを入れてください") }
             if t.count > LauncherLogic.scriptLimit { return (nil, "コマンドは \(LauncherLogic.scriptLimit) 文字までです") }
@@ -428,14 +480,16 @@ enum ClockStore {
     /// 保存する。元のファイルに読めなかった中身があれば、先にそれを別名（clock.broken-日時.json）で残す（残せなければ保存しない）。
     /// いつも直前の版を clock.json.bak にも残す。最後に、途中で止まっても半端なファイルにならない書き方で置き換える
     @discardableResult
-    static func write(_ slots: [LauncherEntry?], to target: URL, now: Date = Date()) -> Bool {
+    static func write(_ slots: [LauncherEntry?], appSlots: [String: [LauncherEntry?]]? = nil, to target: URL, now: Date = Date()) -> Bool {
         let url = realURL(target)             // シンボリックリンクなら、リンクごと置き換えず、リンク先に書く（.bak と退避も、リンクでなくふつうのファイルで作る）
         let fm = FileManager.default
         if (try? fm.destinationOfSymbolicLink(atPath: url.path)) != nil { return false }      // 8 回たどっても、まだリンク（9 段以上・輪）：リンクを壊さない
         if fm.fileExists(atPath: url.path), !isRegularFile(url) { return false }                // 行き先がフォルダなど、ふつうのファイルでないなら、何もしない（フォルダごとの複製や、書き込みの失敗を起こさない）
         do { try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true) } catch { return false }
+        var preservedAppSlots = appSlots ?? [:]
         if fm.fileExists(atPath: url.path) {
             let old = read(url)
+            if appSlots == nil, !old.unreadable { preservedAppSlots = old.appSlots }
             if old.unreadable || old.invalid > 0 || old.unknown > 0 {
                 guard keepBroken(url, now: now) else { return false }
             }
@@ -443,7 +497,7 @@ enum ClockStore {
             try? fm.removeItem(at: bak)
             if isRegularFile(url) { try? fm.copyItem(at: url, to: bak) }                        // コピーの直前にも、ふつうのファイルか見る
         }
-        do { try ClockLogic.encode(slots).write(to: url, options: .atomic) } catch { return false }
+        do { try ClockLogic.encode(slots, appSlots: preservedAppSlots).write(to: url, options: .atomic) } catch { return false }
         return true
     }
 
@@ -483,6 +537,11 @@ enum ClockStore {
     }
 }
 // PURE-END
+
+/// 前面アプリの識別子（Clock.swift 側に bundleIdentifier を直接置かないための薄い口）
+enum ClockApp {
+    static func id(of app: NSRunningApplication?) -> String? { app?.bundleIdentifier }
+}
 
 /// キーを送る。macOS の「アクセシビリティ」の許可が要る。送るだけで、打ったキーや画面の中身は読まない
 enum ClockKeys {

@@ -410,10 +410,17 @@ check("範囲外の方向は選べない（選んでいるのは 4 のまま）"
 // ---- 種類ごとの入力の確かめ（画面と読み込みで同じ判定） ----
 e.select(5)
 for (k, t, good) in [("url", "https://example.com/", true), ("url", "javascript:alert(1)", false), ("app", "/Applications/Safari.app", true), ("app", "/tmp/x.command", false),
-                     ("folder", "~/Downloads", true), ("folder", "Downloads", false), ("script", "date | pbcopy", true), ("script", "  ", false)] {
+                     ("folder", "~/Downloads", true), ("folder", "Downloads", false), ("script", "date | pbcopy", true), ("script", "  ", false),
+                     ("deskpet", "chat", true), ("deskpet", "ai-clipboard", true), ("deskpet", "unknown", false)] {
     e.name = "試し"; e.kind = k; e.target = t
     check("入力の確かめ \(k) \(t.prefix(20))：\(good ? "通る" : "断る")", (e.check.entry != nil) == good && (good || e.check.problem != nil))
 }
+e.name = ""; e.selectDeskpetAction("pomodoro")
+check("Deskpet 操作を選ぶと kind・target と既定の表示名が入る", e.kind == "deskpet" && e.target == "pomodoro" && e.name == "ポモドーロ" && e.check.entry != nil)
+e.selectDeskpetAction("hide")
+check("別の Deskpet 操作へ切り替えると既定の表示名も追従する", e.target == "hide" && e.name == "しばらく隠れる")
+e.name = "30分休憩"; e.selectDeskpetAction("chat")
+check("自分で変えた表示名は、別の Deskpet 操作へ切り替えても上書きしない", e.target == "chat" && e.name == "30分休憩")
 e.name = String(repeating: "あ", count: 13); e.kind = "key"; e.target = "cmd+c"
 check("名前が 13 文字だと断る（12 文字まで）", e.check.entry == nil && e.check.problem?.contains("12") == true)
 
