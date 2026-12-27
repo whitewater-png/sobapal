@@ -57,6 +57,16 @@ enum PerchGeo {
         let c = min(max(current, lo), hi)
         return min(max(c + jitter, lo), hi)
     }
+
+    /// 窓の位置監視の間隔（秒）。静止中は低頻度（5Hz）、窓が動いた直後は高頻度（30Hz）
+    static let idlePollInterval: TimeInterval = 0.2
+    static let activePollInterval: TimeInterval = 1.0 / 30
+    static let activeHoldSeconds: TimeInterval = 1.0
+
+    /// 窓が動いた直後（activeHoldSeconds 未満）は高頻度、それ以外は低頻度の監視間隔を返す
+    static func pollInterval(now: TimeInterval, lastMove: TimeInterval) -> TimeInterval {
+        (now >= lastMove && (now - lastMove) < activeHoldSeconds) ? activePollInterval : idlePollInterval
+    }
 }
 // PURE-END
 
@@ -77,8 +87,12 @@ final class Perch {
     private(set) var perched = false
     private var winID: CGWindowID?
     private var lastFrame = CGRect.zero  // 乗っている窓の、前回の位置
-    private var lastCheck: TimeInterval = 0
+    private var pollTimer: Timer?
+    private var currentPollInterval: TimeInterval = 0
+    private var lastMoveTime: TimeInterval = -Double.infinity
     private var fallingNow = false
+
+    deinit { pollTimer?.invalidate() }
 
     var enabled: Bool {
         get { app?.defaults.object(forKey: "perch") as? Bool ?? false }
@@ -164,35 +178,54 @@ final class Perch {
         unperch()
     }
 
-    // MARK: 乗っている間（毎フレーム、ただし窓の位置は 1/30 秒おきに読む）
+    // MARK: 乗っている間（専用タイマーでアダプティブに追従。静止中は低頻度にし、IdlePause を妨げない）
 
     private func attach(to w: PerchWindow) {
         perched = true
         winID = w.id
         lastFrame = w.frame
-        app?.onEachFrame("perch") { [weak self] t in
-            guard let self, t - self.lastCheck >= 1.0 / 30 else { return }
-            self.lastCheck = t
-            self.tick()
-        }
+        lastMoveTime = -Double.infinity
+        schedulePoll(interval: PerchGeo.idlePollInterval)
     }
 
     private func unperch() {
         perched = false; winID = nil
-        app?.onEachFrame("perch", nil)
+        pollTimer?.invalidate(); pollTimer = nil
+        currentPollInterval = 0
+    }
+
+    private func schedulePoll(interval: TimeInterval) {
+        guard perched else { return }
+        if pollTimer != nil && abs(currentPollInterval - interval) < 1e-6 { return }
+        pollTimer?.invalidate()
+        currentPollInterval = interval
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = interval >= PerchGeo.idlePollInterval ? 0.05 : 0.005
+        RunLoop.main.add(t, forMode: .common)
+        pollTimer = t
     }
 
     private func tick() {
-        guard perched, let id = winID, let app, !app.view.dragging, !inFlight else { return }
+        guard perched, let id = winID, let app else { unperch(); return }
+        // 非表示中・画面ロック・画面スリープ中は窓位置チェックをスキップ
+        if app.mo.concealed || app.away.screenLockedOrOff || CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
+            if currentPollInterval != PerchGeo.idlePollInterval { schedulePoll(interval: PerchGeo.idlePollInterval) }
+            return
+        }
+        guard !app.view.dragging, !inFlight else { return }
         guard let now = frame(of: id) else { fall(); return }
+        let t = CACurrentMediaTime()
         let dx = now.minX - lastFrame.minX, dy = now.maxY - lastFrame.maxY
         lastFrame = now
         if dx != 0 || dy != 0 {
+            lastMoveTime = t
             if app.strolling { app.stopStroll() }
             let o = app.petOrigin
             app.movePet(to: CGPoint(x: o.x + dx, y: o.y + dy))
-            if let s = app.petScreen, app.petFrame.maxY > s.visibleFrame.maxY + 0.5 { fall() }
+            app.idle.wake()
+            if let s = app.petScreen, app.petFrame.maxY > s.visibleFrame.maxY + 0.5 { fall(); return }
         }
+        schedulePoll(interval: PerchGeo.pollInterval(now: t, lastMove: lastMoveTime))
     }
 
     // MARK: 落ちる（重力っぽく加速）

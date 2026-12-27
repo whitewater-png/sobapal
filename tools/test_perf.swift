@@ -249,5 +249,37 @@ check(r8 > 4 && r8 < 9, "8 コマの待機：1 秒 4〜9 回（今まで 20）")
 check(r16 > 9 && r16 < 15, "16 コマの待機：1 秒 9〜15 回（今まで 20）")
 check(r1 > 1.5 && r1 < 3.2, "呼吸の段だけなら 1 秒 2〜3 回")
 
+// ---- Section 1: 省電力タイマー・アダプティブ監視 ----
+// Perch アダプティブ監視間隔
+check(abs(PerchGeo.idlePollInterval - 0.2) < 1e-9 && abs(PerchGeo.activePollInterval - 1.0 / 30) < 1e-9 && abs(PerchGeo.activeHoldSeconds - 1.0) < 1e-9, "Perch 定数（静止 0.2s・移動直後 1/30s・保持 1.0s）")
+check(PerchGeo.pollInterval(now: 10.0, lastMove: -.infinity) == PerchGeo.idlePollInterval, "一度も動いていなければ低頻度（0.2s）")
+check(PerchGeo.pollInterval(now: 10.0, lastMove: 10.0) == PerchGeo.activePollInterval, "動いた瞬間は高頻度（1/30s）")
+check(PerchGeo.pollInterval(now: 10.5, lastMove: 10.0) == PerchGeo.activePollInterval, "動いて 0.5 秒後は高頻度（1/30s）")
+check(PerchGeo.pollInterval(now: 10.99, lastMove: 10.0) == PerchGeo.activePollInterval, "動いて 0.99 秒後は高頻度（1/30s）")
+check(PerchGeo.pollInterval(now: 11.0, lastMove: 10.0) == PerchGeo.idlePollInterval, "動いてちょうど 1.0 秒で低頻度（0.2s）に戻る")
+check(PerchGeo.pollInterval(now: 15.0, lastMove: 10.0) == PerchGeo.idlePollInterval, "動いて 5 秒後は低頻度（0.2s）")
+check(PerchGeo.pollInterval(now: 9.0, lastMove: 10.0) == PerchGeo.idlePollInterval, "時刻が逆転しても安全に低頻度")
+
+// backupTimer 間隔
+check(IdlePure.backupFastInterval == 0.1 && IdlePure.backupSlowInterval == 0.5, "backupTimer 定数 0.1s / 0.5s")
+check(IdlePure.backupInterval(paused: true, concealed: false, hasTweens: false, hasHooks: false, pressed: false, kickPending: false) == 0.5, "paused 中かつ何も動いていなければ 0.5s")
+check(IdlePure.backupInterval(paused: false, concealed: true, hasTweens: false, hasHooks: false, pressed: false, kickPending: false) == 0.5, "concealed 中かつ何も動いていなければ 0.5s")
+check(IdlePure.backupInterval(paused: false, concealed: false, hasTweens: false, hasHooks: false, pressed: false, kickPending: false) == 0.1, "描画中（通常表示）は 0.1s")
+check(IdlePure.backupInterval(paused: true, concealed: false, hasTweens: true, hasHooks: false, pressed: false, kickPending: false) == 0.1, "tween 中は 0.1s")
+check(IdlePure.backupInterval(paused: true, concealed: false, hasTweens: false, hasHooks: true, pressed: false, kickPending: false) == 0.1, "hook 中は 0.1s")
+check(IdlePure.backupInterval(paused: true, concealed: false, hasTweens: false, hasHooks: false, pressed: true, kickPending: false) == 0.1, "押下中は 0.1s")
+check(IdlePure.backupInterval(paused: true, concealed: true, hasTweens: false, hasHooks: false, pressed: false, kickPending: true) == 0.1, "kickPending 中は 0.1s")
+
+// AwayWatch タイマー間隔
+check(AwayPure.pollInterval(asleep: false) == 10 && AwayPure.pollInterval(asleep: true) == 1, "AwayWatch 起床中は 10s、睡眠中は 1s")
+
+// MeltypeLink ポーリング間隔
+let mlNow = Date(timeIntervalSince1970: 1_000_000)
+check(MeltypeLinkLogic.pollInterval(enabled: false, running: false, away: false, lastSeen: nil, override: false) == MeltypeLinkLogic.fallbackPollSeconds, "MeltypeLink オフ時は低頻度ポーリング")
+check(MeltypeLinkLogic.pollInterval(enabled: true, running: true, away: false, lastSeen: mlNow, override: false) == MeltypeLinkLogic.fallbackPollSeconds, "Meltype 起動中は低頻度ポーリング（通知で即応）")
+check(MeltypeLinkLogic.pollInterval(enabled: true, running: false, away: false, lastSeen: mlNow, override: false) == MeltypeLinkLogic.tickSeconds, "猶予カウントダウン中は 3s ポーリング")
+check(MeltypeLinkLogic.pollInterval(enabled: true, running: false, away: true, lastSeen: mlNow, override: false) == MeltypeLinkLogic.fallbackPollSeconds, "隠れている間は低頻度ポーリング（通知で即応）")
+check(MeltypeLinkLogic.pollInterval(enabled: true, running: false, away: false, lastSeen: mlNow, override: true) == MeltypeLinkLogic.fallbackPollSeconds, "手動呼び戻し中は低頻度ポーリング")
+
 print(failed == 0 ? "OK test_perf \(total) 件" : "NG test_perf \(failed)/\(total) 件失敗")
 exit(failed == 0 ? 0 : 1)

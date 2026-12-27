@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 SRC="${1:-Sources}"
 mkdir -p build/perftest
 { echo "import Foundation; import CoreGraphics; import ImageIO; import UniformTypeIdentifiers"
-  for f in Motion PowerSource SheetCache HitMask IdlePause; do
+  for f in Motion PowerSource SheetCache HitMask IdlePause Perch Away MeltypeLink; do
     [ -f "$SRC/$f.swift" ] && awk '/PURE-BEGIN/{p=1;next}/PURE-END/{p=0}p' "$SRC/$f.swift"
   done
   grep -v '^import ' tools/test_perf.swift; } > build/perftest/main.swift

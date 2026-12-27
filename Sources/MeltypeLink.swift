@@ -14,6 +14,8 @@ enum MeltypeLinkLogic {
     static let graceSeconds: TimeInterval = 15
     /// 見張る間隔
     static let tickSeconds: TimeInterval = 3
+    /// 通知購読があるときの、通常時の念のための見張り間隔（猶予カウントダウン中のみ tickSeconds を使う）
+    static let fallbackPollSeconds: TimeInterval = 10
 
     static func isMeltype(_ bundleID: String?) -> Bool { bundleID == Self.bundleID }
     /// 動いているアプリの識別名の一覧に Meltype があるか
@@ -26,12 +28,20 @@ enum MeltypeLinkLogic {
         guard let seen = lastSeen else { return true }           // 起動したときから Meltype がいない
         return now.timeIntervalSince(seen) >= graceSeconds
     }
+
+    /// 次にポーリングする間隔。猶予期間（graceSeconds）のカウントダウン中だけ tickSeconds、それ以外は fallbackPollSeconds
+    static func pollInterval(enabled: Bool, running: Bool, away: Bool, lastSeen: Date?, override: Bool) -> TimeInterval {
+        if enabled && !running && !away && !override && lastSeen != nil { return tickSeconds }
+        return fallbackPollSeconds
+    }
 }
 // PURE-END
 
 final class MeltypeLinkBox: NSObject {
     weak var app: App?
     private var timer: Timer?
+    private var timerInterval: TimeInterval = 0
+    private var observers: [NSObjectProtocol] = []
     private(set) var running = false
     private var lastSeen: Date?
     private var override = false
@@ -41,15 +51,42 @@ final class MeltypeLinkBox: NSObject {
     var probeBundleIDs: (() -> [String?])?
 
     init(app: App) { self.app = app }
+    deinit { stop() }
 
     var enabled: Bool { app?.defaults.bool(forKey: MeltypeLinkLogic.key) ?? false }
 
     func start() {
+        stop()
         tick()
-        let t = Timer(timeInterval: MeltypeLinkLogic.tickSeconds, repeats: true) { [weak self] _ in self?.tick() }
+        scheduleTimer()
+        let ws = NSWorkspace.shared.notificationCenter
+        let handler: (Notification) -> Void = { [weak self] n in
+            guard let self, self.enabled else { return }
+            if let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+               !MeltypeLinkLogic.isMeltype(app.bundleIdentifier) { return }
+            self.tick()
+        }
+        observers = [
+            ws.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main, using: handler),
+            ws.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main, using: handler),
+        ]
+    }
+    func stop() {
+        timer?.invalidate(); timer = nil; timerInterval = 0
+        let ws = NSWorkspace.shared.notificationCenter
+        for o in observers { ws.removeObserver(o) }
+        observers = []
+    }
+
+    private func scheduleTimer() {
+        let interval = MeltypeLinkLogic.pollInterval(enabled: enabled, running: running, away: away, lastSeen: lastSeen, override: override)
+        if timer != nil && abs(timerInterval - interval) < 1e-6 { return }
+        timer?.invalidate()
+        timerInterval = interval
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = 0.5
         RunLoop.main.add(t, forMode: .common); timer = t
     }
-    func stop() { timer?.invalidate(); timer = nil }
 
     func tick() {
         let on = enabled
@@ -61,12 +98,14 @@ final class MeltypeLinkBox: NSObject {
             running = false; override = false
         }
         settle(enabled: on)
+        if timer != nil { scheduleTimer() }
     }
 
     /// 手で呼び戻したとき（隠れている間だけ効く）。時間で隠したのが戻るときは呼ばない
     func bringBack() {
         if away { override = true }
         settle(enabled: enabled)
+        if timer != nil { scheduleTimer() }
     }
 
     /// 隠れる・出るを決め直し、変わったときだけ表示を反映する

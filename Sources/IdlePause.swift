@@ -78,6 +78,18 @@ enum IdlePure {
     static func needsKick(paused: Bool, now: Double, lastDraw: Double, lastWake: Double, lastKick: Double) -> Bool {
         !paused && now - max(lastDraw, lastWake) > stallLimit && now - lastKick > kickGap
     }
+
+    // 予備タイマー（backupTimer）の間隔
+    static let backupFastInterval = 0.1
+    static let backupSlowInterval = 0.5
+
+    /// 予備タイマーの間隔。省電力停止中または非表示中で、動き・フック・押下・立て直し待ちが無ければ 0.5 秒、それ以外は 0.1 秒
+    static func backupInterval(paused: Bool, concealed: Bool, hasTweens: Bool, hasHooks: Bool, pressed: Bool, kickPending: Bool) -> Double {
+        if (paused || concealed) && !hasTweens && !hasHooks && !pressed && !kickPending {
+            return backupSlowInterval
+        }
+        return backupFastInterval
+    }
 }
 // PURE-END
 
@@ -120,6 +132,7 @@ final class IdleGovernor {
         guard paused else { return }
         paused = false; wakeCount += 1; lastWake = CACurrentMediaTime()
         app?.view?.isPaused = false
+        app?.updateBackupClock()
     }
 
     /// 1 回描き終わるたびに呼ばれる（PetScene.update の最後）。止めてよければ、次に描く時刻まで止める
@@ -143,6 +156,7 @@ final class IdleGovernor {
         guard enabled, t == token, !paused, let view = app?.view else { return }
         paused = true; pauseCount += 1; kickPending = false  // 本当に止める（立て直しの戻しは要らなくなる）
         view.isPaused = true
+        app?.updateBackupClock()
     }
 
     private func schedule(at next: Double, now: Double) {
@@ -172,6 +186,7 @@ final class IdleGovernor {
         if kickPending {                                     // 前の回に止めた分を戻す（そのあいだに本当に止めたのなら、止めたまま）
             kickPending = false
             if !paused { view.isPaused = false }
+            app.updateBackupClock()
             return
         }
         guard app.panel?.isVisible == true, !view.isPaused,
@@ -179,6 +194,7 @@ final class IdleGovernor {
         lastKick = now; kickCount += 1
         kickPending = true
         view.isPaused = true
+        app.updateBackupClock()
     }
     /// 最後に描いた時刻（確認用）
     var lastDrawTime: Double { lastDraw }

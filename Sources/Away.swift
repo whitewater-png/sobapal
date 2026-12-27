@@ -17,6 +17,14 @@ enum AwayPure {
 
     /// 戻ったときに「おかえり」を言うか（離席が 10 分以上）
     static func saysWelcome(awaySec: Double) -> Bool { awaySec >= 600 }
+
+    /// 離席監視タイマーの間隔（秒）。起床中は 10 秒、睡眠中は 1 秒
+    static let awakeInterval: TimeInterval = 10
+    static let asleepInterval: TimeInterval = 1
+
+    static func pollInterval(asleep: Bool) -> TimeInterval {
+        asleep ? asleepInterval : awakeInterval
+    }
 }
 // PURE-END
 
@@ -32,9 +40,11 @@ final class AwayWatch {
         }
     }
     private(set) var asleep = false
+    /// 画面スリープ中またはスクリーンロック中か（Perch 等からも参照）
+    var screenLockedOrOff: Bool { screenOff || locked }
 
     private var timer: Timer?
-    private var tick = 0
+    private var timerInterval: TimeInterval = 0
     private var sleepBegan = Date()
     private var idleAtSleep = 0.0
     private var lastIdle = 0.0
@@ -47,8 +57,8 @@ final class AwayWatch {
     }()
 
     func start() {
-        timer?.invalidate()
-        timer = app?.every(1) { [weak self] in self?.step() }
+        timer?.invalidate(); timer = nil; timerInterval = 0
+        scheduleTimer()
         guard !observing else { return }
         observing = true
         let ws = NSWorkspace.shared.notificationCenter
@@ -79,14 +89,27 @@ final class AwayWatch {
         return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
     }
 
+    private func scheduleTimer() {
+        let interval = AwayPure.pollInterval(asleep: asleep)
+        if timer != nil && abs(timerInterval - interval) < 1e-6 { return }
+        timer?.invalidate()
+        timerInterval = interval
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.step() }
+        t.tolerance = asleep ? 0.1 : 1.0
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
     private func step(force: Bool = false) {
         guard let app, let scene = app.scene else { return }
         guard enabled else { return }
+        // 非表示中は眠らせず、眠っていたら静かに起こして 10 秒タイマーに戻す
+        if app.mo.concealed {
+            if asleep { wake(greet: false) }
+            return
+        }
         // 何かが scene.play を呼んで起きた（合図など）：こちらも起きた扱いに戻す
-        if asleep && !scene.sleeping { asleep = false }
-        // 起きているときは 10 秒おき、眠っているときは 1 秒おきに見る
-        tick += 1
-        if !asleep && !force && tick % 10 != 0 { return }
+        if asleep && !scene.sleeping { asleep = false; scheduleTimer() }
         let off = screenOff || locked
         let idle = idleSeconds()
         if asleep { lastIdle = max(lastIdle, idle) }
@@ -104,6 +127,7 @@ final class AwayWatch {
         asleep = true
         sleepBegan = Date(); idleAtSleep = idle; lastIdle = idle
         app.scene.setSleeping(true)
+        scheduleTimer()
     }
 
     private func wake(greet: Bool) {
@@ -111,6 +135,7 @@ final class AwayWatch {
         let away = Date().timeIntervalSince(sleepBegan) + idleAtSleep
         asleep = false
         app.scene.setSleeping(false)
+        scheduleTimer()
         guard greet else { return }
         app.scene.squash(0.07)
         // 確認用に DESKPET_AWAY_WELCOME_SEC で「おかえり」を言う離席の長さを縮められる

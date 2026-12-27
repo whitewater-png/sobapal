@@ -715,13 +715,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         idle.wake()
         tweens[key] = Tween(t0: nil, dur: max(0.001, duration), step: step, done: done)
         updateRate()
+        updateBackupClock()
     }
-    func cancelAnimation(_ key: String) { tweens[key] = nil; updateRate() }
+    func cancelAnimation(_ key: String) { tweens[key] = nil; updateRate(); updateBackupClock() }
     func isAnimating(_ key: String) -> Bool { tweens[key] != nil }
     var hasTweens: Bool { !tweens.isEmpty }
     var hasFrameHooks: Bool { !frameHooks.isEmpty }
     /// 毎フレーム呼ぶ処理を登録・解除（nil で解除）
-    func onEachFrame(_ key: String, _ f: ((TimeInterval) -> Void)?) { frameHooks[key] = f; idle.wake() }
+    func onEachFrame(_ key: String, _ f: ((TimeInterval) -> Void)?) { frameHooks[key] = f; idle.wake(); updateBackupClock() }
 
     /// 動いている間だけ 60fps、止まっているときは 30fps（電池のため）
     func updateRate() {
@@ -732,16 +733,39 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 描画が止まっている間（画面ロック・ディスプレイのスリープ・窓が隠れたとき）も、動き・窓の追従・クリック判定を進める予備
     private var backupTimer: Timer?
+    private var backupInterval: TimeInterval = 0
     private func startBackupClock() {
-        backupTimer = every(0.1) { [weak self] in
-            guard let self, let last = self.lastFrameTime else { return }
-            guard CACurrentMediaTime() - last > 0.25 else { return }
-            if self.idle.paused { self.idle.watchdog(); return }      // 描かずに待っている最中（起こす時刻を過ぎても止まったままなら起こす）
-            let dark = self.mo.concealed || CGDisplayIsAsleep(CGMainDisplayID()) != 0
-            if !dark || self.idle.kickPending { self.idle.renderWatchdog() }   // 止めていないのに描かれない（SpriteKit が戻らない）なら立て直す。止めた分は暗くても戻す
-            if self.tweens.isEmpty && self.frameHooks.isEmpty && self.view?.pressed != true, dark { return }
-            self.frame(CACurrentMediaTime())
-        }
+        backupTimer?.invalidate(); backupTimer = nil; backupInterval = 0
+        scheduleBackupClock(interval: desiredBackupInterval())
+    }
+    private func desiredBackupInterval() -> TimeInterval {
+        IdlePure.backupInterval(paused: idle.paused, concealed: mo.concealed,
+                                hasTweens: !tweens.isEmpty, hasHooks: !frameHooks.isEmpty,
+                                pressed: view?.pressed == true, kickPending: idle.kickPending)
+    }
+    func updateBackupClock() {
+        guard backupTimer != nil else { return }
+        let want = desiredBackupInterval()
+        guard abs(want - backupInterval) > 1e-6 else { return }
+        scheduleBackupClock(interval: want)
+    }
+    private func scheduleBackupClock(interval: TimeInterval) {
+        backupTimer?.invalidate()
+        backupInterval = interval
+        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.backupTick() }
+        t.tolerance = interval >= IdlePure.backupSlowInterval ? 0.1 : 0.02
+        RunLoop.main.add(t, forMode: .common)
+        backupTimer = t
+    }
+    private func backupTick() {
+        updateBackupClock()
+        guard let last = lastFrameTime else { return }
+        guard CACurrentMediaTime() - last > 0.25 else { return }
+        if idle.paused { idle.watchdog(); return }      // 描かずに待っている最中（起こす時刻を過ぎても止まったままなら起こす）
+        let dark = mo.concealed || CGDisplayIsAsleep(CGMainDisplayID()) != 0
+        if !dark || idle.kickPending { idle.renderWatchdog() }   // 止めていないのに描かれない（SpriteKit が戻らない）なら立て直す。止めた分は暗くても戻す
+        if tweens.isEmpty && frameHooks.isEmpty && view?.pressed != true, dark { return }
+        frame(CACurrentMediaTime())
     }
 
     /// t は使わず、いつも CACurrentMediaTime で進める（描画からでも予備のタイマーからでも同じ時計）
