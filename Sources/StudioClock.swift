@@ -139,7 +139,15 @@ final class ClockEditor: ObservableObject {
 
     func usePreset(_ p: (name: String, chord: String)) {
         kind = "key"; target = p.chord
-        if name.isEmpty || ClockLogic.keyPresets.contains(where: { $0.name == name }) { name = p.name }
+        if name.isEmpty || ClockLogic.keyPresets.contains(where: { $0.name == name }) || ClockLogic.deskpetActions.contains(where: { $0.name == name }) { name = p.name }
+    }
+
+    func selectDeskpetAction(_ id: String) {
+        kind = "deskpet"; target = id
+        if let a = ClockLogic.deskpetActions.first(where: { $0.id == id }),
+           name.isEmpty || ClockLogic.deskpetActions.contains(where: { $0.name == name }) || ClockLogic.keyPresets.contains(where: { $0.name == name }) {
+            name = a.name
+        }
     }
 
     /// アプリ・フォルダを選ぶ（macOS の選択画面）。パスは ~ から書く
@@ -314,6 +322,21 @@ struct ClockSlotForm: View {
                     CommandTextField(text: $e.target).frame(height: 84)         // 引用符・ダッシュを勝手に曲げない欄（TextEditor は曲げる）
                 }
                 Text("実行の前に、1 本ずつ全文を見せて確認します。").font(.system(size: 11)).foregroundColor(.secondary)
+            case "deskpet":
+                field("操作") {
+                    Picker("", selection: Binding(
+                        get: { ClockLogic.deskpetActionIDs.contains(e.target) ? e.target : "" },
+                        set: { e.selectDeskpetAction($0) }
+                    )) {
+                        Text("選んでください").tag("")
+                        ForEach(ClockLogic.deskpetActions, id: \.id) { a in
+                            Text("\(a.name)（\(a.detail)）").tag(a.id)
+                        }
+                    }.labelsHidden().frame(maxWidth: .infinity)
+                }
+                if !ClockLogic.deskpetActionDetail(e.target).isEmpty {
+                    Text("アクセシビリティの許可は不要です。").font(.system(size: 11)).foregroundColor(.secondary)
+                }
             default: EmptyView()
             }
             if !e.isBlank, let p = r.problem { Text(p).font(.system(size: 11)).foregroundColor(.red).fixedSize(horizontal: false, vertical: true) }

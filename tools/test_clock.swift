@@ -227,7 +227,7 @@ check("F 通ったものは、一覧の検証でも同じように通る（画�
       [("a", "key", "cmd+v"), ("a", "app", "/Applications/Safari.app"), ("a", "folder", "/tmp"), ("a", "url", "https://example.com"), ("a", "script", "ls")]
         .allSatisfy { t in chk(t.0, t.1, t.2).entry.flatMap { ClockLogic.entry(from: ["name": $0.name, "kind": $0.kind, "target": $0.target]) } == chk(t.0, t.1, t.2).entry })
 check("F 一覧の検証で断られるものは、画面でも断られる", [("a", "key", "c"), ("a", "url", "javascript:1"), ("a", "app", "/x/y"), ("a", "folder", "x"), ("", "key", "cmd+c")].allSatisfy { chk($0.0, $0.1, $0.2).entry == nil && chk($0.0, $0.1, $0.2).problem != nil })
-check("F 種類の名前（画面に出す）が 5 つそろっている", ClockLogic.kinds == ["app", "folder", "url", "script", "key"] && ClockLogic.kinds.allSatisfy { !ClockLogic.kindTitle($0).isEmpty })
+check("F 種類の名前（画面に出す）が 6 つそろっている", ClockLogic.kinds == ["app", "folder", "url", "script", "key", "deskpet"] && ClockLogic.kinds.allSatisfy { !ClockLogic.kindTitle($0).isEmpty })
 
 // ---------- G ファイルへの保存（退避つき） ----------
 let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("clocktest-\(getpid())-\(UUID().uuidString)", isDirectory: true)
@@ -781,6 +781,118 @@ do {
     check("P 壊れた一覧：長すぎない（吹き出しに収まる 100 文字以内）・「あなた」を使わない", [m1, m2, m3, m4].allSatisfy { $0.count <= 100 && !$0.contains("あなた") }, "\([m1, m2, m3, m4].map { $0.count })")
     var ok1 = ClockLogic.Loaded(); ok1.slots[0] = LauncherEntry(name: "コピー", kind: "key", target: "cmd+c")
     check("P 壊れた一覧：読めた項目があるだけなら、お知らせは無い", ClockLogic.brokenNotice(ok1) == nil)
+}
+
+// ---- Q：Deskpet 内蔵アクション（kind: deskpet）と前面アプリ別プロファイル（apps） ----
+do {
+    let expectedIDs = ["chat", "keep-clipboard", "keep-paste", "pomodoro", "memo", "hide", "ai-clipboard"]
+    check("Q 内蔵アクション：許可された 7 種類の ID がすべて揃い、名前は 12 文字以内・説明もある",
+          ClockLogic.deskpetActionIDs == expectedIDs
+          && ClockLogic.deskpetActions.allSatisfy { !$0.name.isEmpty && $0.name.count <= ClockLogic.nameLimit && !$0.detail.isEmpty })
+    check("Q 内蔵アクション：7 種類すべて entry と check を通る（前後の空白は整える）",
+          expectedIDs.allSatisfy { id in
+              let r = chk("操作", "deskpet", " \(id) ")
+              let e = ClockLogic.entry(from: ["name": "操作", "kind": "deskpet", "target": id])
+              return r.entry == LauncherEntry(name: "操作", kind: "deskpet", target: id) && r.problem == nil && e == r.entry
+          })
+    check("Q 内蔵アクション：未知の target・空・大文字違いは entry / check で安全に弾く",
+          ["", "   ", "unknown", "Chat", "reboot", "keep"].allSatisfy { bad in
+              ClockLogic.entry(from: ["name": "操作", "kind": "deskpet", "target": bad]) == nil
+              && chk("操作", "deskpet", bad).entry == nil
+              && chk("操作", "deskpet", bad).problem?.contains("Deskpet") == true
+          })
+    let deskpetJSON: [String: Any] = [
+        "up": ["name": "AIと話す", "kind": "deskpet", "target": "chat"],
+        "right": ["name": "壊れ", "kind": "deskpet", "target": "not-exist"],
+        "down": ["name": "隠れる", "kind": "deskpet", "target": "hide"],
+    ]
+    let dl = ClockLogic.load(try! JSONSerialization.data(withJSONObject: deskpetJSON))
+    check("Q 内蔵アクション：load で有効なものは読み、未知の target は invalid として飛ばす",
+          dl.slots[0] == LauncherEntry(name: "AIと話す", kind: "deskpet", target: "chat")
+          && dl.slots[2] == nil
+          && dl.slots[4] == LauncherEntry(name: "隠れる", kind: "deskpet", target: "hide")
+          && dl.invalid == 1 && dl.unknown == 0 && !dl.unreadable)
+
+    // 前面アプリ別プロファイル（apps）
+    let safariUp = LauncherEntry(name: "新しいタブ", kind: "key", target: "cmd+t")
+    let safariRight = LauncherEntry(name: "AIに送る", kind: "deskpet", target: "ai-clipboard")
+    let prUp = LauncherEntry(name: "カット", kind: "key", target: "cmd+k")
+    let baseUp = LauncherEntry(name: "コピー", kind: "key", target: "cmd+c")
+    let baseDown = LauncherEntry(name: "貼り付け", kind: "key", target: "cmd+v")
+    let profileJSON: [String: Any] = [
+        "up": ["name": baseUp.name, "kind": baseUp.kind, "target": baseUp.target],
+        "down": ["name": baseDown.name, "kind": baseDown.kind, "target": baseDown.target],
+        "apps": [
+            "com.apple.Safari": [
+                "up": ["name": safariUp.name, "kind": safariUp.kind, "target": safariUp.target],
+                "right": ["name": safariRight.name, "kind": safariRight.kind, "target": safariRight.target],
+            ],
+            "com.adobe.PremierePro.24": [
+                "up": ["name": prUp.name, "kind": prUp.kind, "target": prUp.target],
+            ],
+        ],
+    ]
+    let pl = ClockLogic.load(try! JSONSerialization.data(withJSONObject: profileJSON))
+    check("Q アプリ別プロファイル：apps キーは unknown に数えず、共通スロットとアプリ別スロットを両方読む",
+          pl.slots[0] == baseUp && pl.slots[4] == baseDown
+          && pl.appSlots["com.apple.Safari"]?[0] == safariUp
+          && pl.appSlots["com.apple.Safari"]?[2] == safariRight
+          && pl.appSlots["com.adobe.PremierePro.24"]?[0] == prUp
+          && pl.invalid == 0 && pl.unknown == 0 && !pl.unreadable)
+
+    let resolvedNil = ClockLogic.resolveSlots(base: pl.slots, appSlots: pl.appSlots, bundleID: nil)
+    let resolvedOther = ClockLogic.resolveSlots(base: pl.slots, appSlots: pl.appSlots, bundleID: "com.apple.Finder")
+    let resolvedSafari = ClockLogic.resolveSlots(base: pl.slots, appSlots: pl.appSlots, bundleID: "com.apple.Safari")
+    let resolvedPr = ClockLogic.resolveSlots(base: pl.slots, appSlots: pl.appSlots, bundleID: "com.adobe.PremierePro.24")
+    check("Q resolveSlots：bundleID が nil または未登録なら共通スロットをそのまま返す",
+          resolvedNil == pl.slots && resolvedOther == pl.slots)
+    check("Q resolveSlots：Safari では上・右だけ上書きし、下は共通スロットを継承・未設定方向は nil",
+          resolvedSafari[0] == safariUp && resolvedSafari[2] == safariRight && resolvedSafari[4] == baseDown && resolvedSafari[6] == nil)
+    check("Q resolveSlots：Premiere では上だけ上書きし、下は共通スロットを継承・右は nil",
+          resolvedPr[0] == prUp && resolvedPr[2] == nil && resolvedPr[4] == baseDown)
+
+    // apps 内の不正なエントリ・未知の方向・非辞書
+    let badAppsJSON: [String: Any] = [
+        "up": ["name": "コピー", "kind": "key", "target": "cmd+c"],
+        "apps": [
+            "com.apple.Safari": [
+                "up": ["name": "壊れ", "kind": "deskpet", "target": "nope"],
+                "bogusDir": ["name": "変", "kind": "key", "target": "cmd+v"],
+                "down": ["name": "メモ", "kind": "deskpet", "target": "memo"],
+            ],
+            "": ["up": ["name": "空ID", "kind": "key", "target": "cmd+c"]],
+        ],
+    ]
+    let bl = ClockLogic.load(try! JSONSerialization.data(withJSONObject: badAppsJSON))
+    check("Q アプリ別プロファイル：apps 内の不正・未知の方向・空 bundleID を飛ばして数え、有効な項目は残す",
+          bl.appSlots["com.apple.Safari"]?[4] == LauncherEntry(name: "メモ", kind: "deskpet", target: "memo")
+          && bl.appSlots["com.apple.Safari"]?[0] == nil
+          && bl.invalid == 2 && bl.unknown == 1 && !bl.unreadable)
+    let nonDictApps = ClockLogic.load(try! JSONSerialization.data(withJSONObject: ["apps": ["not", "a", "dict"]]))
+    check("Q アプリ別プロファイル：apps が辞書でないときは invalid に数えて落ちない",
+          nonDictApps.appSlots.isEmpty && nonDictApps.invalid == 1 && !nonDictApps.unreadable)
+
+    // encode & ClockStore.write が apps を壊さず保持する
+    let encodedNoApps = ClockLogic.encode(pl.slots)
+    check("Q encode：appSlots が空なら apps キーを書かない（後方互換）",
+          !String(decoding: encodedNoApps, as: UTF8.self).contains("\"apps\""))
+    let encodedWithApps = ClockLogic.encode(pl.slots, appSlots: pl.appSlots)
+    let roundTripped = ClockLogic.load(encodedWithApps)
+    check("Q encode：appSlots 付きで書き出して読み戻すと一致する",
+          roundTripped.slots == pl.slots && roundTripped.appSlots == pl.appSlots && roundTripped.invalid == 0 && roundTripped.unknown == 0)
+
+    let pd = tmp.appendingPathComponent("profiles")
+    try? FileManager.default.createDirectory(at: pd, withIntermediateDirectories: true)
+    let pf = pd.appendingPathComponent("clock.json")
+    let wroteInitial = ClockStore.write(pl.slots, appSlots: pl.appSlots, to: pf)
+    var updatedBase = pl.slots
+    updatedBase[6] = LauncherEntry(name: "ポモドーロ", kind: "deskpet", target: "pomodoro")
+    let wroteBaseOnly = ClockStore.write(updatedBase, to: pf)
+    let afterSave = ClockStore.read(pf)
+    check("Q ClockStore.write：共通 8 方向だけを上書き保存しても既存の apps セクションが消えずに保持される",
+          wroteInitial && wroteBaseOnly
+          && afterSave.slots == updatedBase
+          && afterSave.appSlots == pl.appSlots)
 }
 
 print("ok=\(ok) ng=\(ng)")

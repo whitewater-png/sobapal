@@ -9,6 +9,7 @@ final class ClockBox: NSObject {
 
     private(set) var gesture = ClockGesture()
     private(set) var loaded = ClockLogic.Loaded()
+    private(set) var activeSlots: [LauncherEntry?] = Array(repeating: nil, count: 8)
     private var dialStore: ClockDialPanel?
     private var dial: ClockDialPanel { if let d = dialStore { return d }; let d = ClockDialPanel(); dialStore = d; return d }     // 使うときに作る（オフのままなら作らない）
     var window: ClockDialPanel { dial }                       // 確認用：ダイヤルの小窓
@@ -28,6 +29,11 @@ final class ClockBox: NSObject {
     var keyDelay: TimeInterval = 0.06                          // 右ボタンを離したあと、少し待ってからキーを送る
     /// いま前にいるアプリ（Deskpet 自身は除く）。確認の画面や許可の説明は Deskpet を前へ出すので、閉じたら、このアプリへ戻す
     var frontApp: () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0 } }
+    var frontAppID: (() -> String?)?                          // 確認用：前面アプリの識別子の差し替え（nil なら frontApp() から取得）
+    var runDeskpetAction: ((String) -> Void)?                 // 確認・統合用：Deskpet 内蔵アクション全体の差し替え
+    var onKeepClipboard: (() -> Void)?                        // 統合フック（Section 1）：クリップボードをキープに追加
+    var onKeepPaste: (() -> Void)?                            // 統合フック（Section 1）：最新のキープをコピー／貼り付け
+    var onAIClipboard: ((String) -> Void)?                    // 統合フック（Section 3）：クリップボードの文章を AI に送る
     var restoreApp: (NSRunningApplication) -> Void = { $0.activate(options: []) }
     var selfIsFront: () -> Bool = { NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() }     // キーを送る直前に、前にいるのが Deskpet 自身でないか
     var fileURL: URL = ClockBox.fileURL
@@ -42,6 +48,8 @@ final class ClockBox: NSObject {
     // MARK: 右ボタンの流れ（PetView から）
     func begin(at p: CGPoint) {
         loaded = ClockStore.read(fileURL)                       // 毎回読み直す（設定画面や手で書き換えても追従）
+        let appID = frontAppID?() ?? ClockApp.id(of: frontApp())
+        activeSlots = ClockLogic.resolveSlots(base: loaded.slots, appSlots: loaded.appSlots, bundleID: appID)
         // 一覧が読めない・一部読めないときは、吹き出しで一言（10 分に 1 回まで。出せたときだけ枠を使う）。
         // 注意書きは設定画面にしか出ないので、これが無いと、割り当てたのに動かないように見える。ファイルには触れない
         if let msg = ClockLogic.brokenNotice(loaded), ClockLogic.noticeDue(last: lastBrokenNoticeAt, now: now()), notice(msg) { lastBrokenNoticeAt = now() }
@@ -54,7 +62,7 @@ final class ClockBox: NSObject {
 
     func move(to p: CGPoint) {
         switch gesture.move(p) {
-        case .showDial: dial.show(center: gesture.origin, slots: loaded.slots, dir: gesture.dir, pointer: p)
+        case .showDial: dial.show(center: gesture.origin, slots: activeSlots, dir: gesture.dir, pointer: p)
         default: if gesture.phase == .dial { dial.update(dir: gesture.dir, pointer: p) }
         }
     }
@@ -87,13 +95,14 @@ final class ClockBox: NSObject {
     var watching: Bool { watch != nil }                       // 確認用：見張りのタイマーが動いているか
 
     // MARK: 実行
-    /// 見せたのと同じ一覧（押したときに読んだもの）の、その方向を実行する。空なら何もしない
+    /// 見せたのと同じ一覧（押したときに解決したもの）の、その方向を実行する。空なら何もしない
     func fire(_ i: Int) {
-        guard loaded.slots.indices.contains(i), let e = loaded.slots[i] else { return }
+        guard activeSlots.indices.contains(i), let e = activeSlots[i] else { return }
         fired.append((i, e.kind)); if fired.count > 100 { fired.removeFirst(fired.count - 100) }     // 確認用の履歴。長く動かしても増え続けない
         app?.idle.wake()
         switch e.kind {
         case "key": runKey(e)
+        case "deskpet": runDeskpet(e)
         case "script":
             // コマンドの確認の画面は Deskpet を前へ出す。閉じたら、前に使っていたアプリへ戻す（戻さないと、次のコピー・貼り付けが Deskpet 自身に届く）
             let front = frontApp()
@@ -130,6 +139,51 @@ final class ClockBox: NSObject {
         guard ClockLogic.noticeDue(last: lastPermissionNoticeAt, now: now()) else { return }
         // 吹き出しを出せたときだけ、10 分の枠を使う（邪魔しないモード中は出せないので、枠を使い切らない）
         if notice("キー操作には、macOS の「アクセシビリティ」の許可が要ります（設定の「クロックアクション」から）。") { lastPermissionNoticeAt = now() }
+    }
+
+    /// Deskpet 内蔵アクションを実行する（アクセシビリティ許可は不要）
+    func runDeskpet(_ e: LauncherEntry) {
+        guard ClockLogic.deskpetActionIDs.contains(e.target) else { notice("「\(e.name)」の操作は使えませんでした。"); return }
+        if let runDeskpetAction { runDeskpetAction(e.target); return }
+        performDeskpetAction(e.target)
+    }
+
+    func performDeskpetAction(_ target: String) {
+        switch target {
+        case "chat":
+            app?.openChat()
+        case "keep-clipboard":
+            if let onKeepClipboard { onKeepClipboard(); return }
+            let raw = NSPasteboard.general.string(forType: .string) ?? ""
+            guard let app else { return }
+            switch app.keeps.addDropped(raw) {
+            case .keep: notice(app.line("keep_ok", "キープしました。"))
+            case .full: notice(KeepLogic.fullMessage)
+            case .tooLong: notice("長すぎてキープできませんでした（最大\(KeepLogic.textLimit)字）。")
+            case .empty: notice("クリップボードに文字がありません。")
+            }
+        case "keep-paste":
+            if let onKeepPaste { onKeepPaste(); return }
+            let decoded = KeepLogic.decode(app?.defaults.data(forKey: KeepBox.key))
+            guard let latest = decoded.keeps.last else { notice("キープ中のメモはありません。"); return }
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(latest.text, forType: .string)
+            notice("最新のキープをコピーしました。")
+        case "pomodoro":
+            app?.togglePomodoro()
+        case "memo":
+            app?.askMemo()
+        case "hide":
+            app?.hidePet(minutes: 30)
+        case "ai-clipboard":
+            let text = (NSPasteboard.general.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { notice("クリップボードに文字がありません。"); return }
+            if let onAIClipboard { onAIClipboard(text); return }
+            app?.openChat()
+        default:
+            break
+        }
     }
 
     @discardableResult
