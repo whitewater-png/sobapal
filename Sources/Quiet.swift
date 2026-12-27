@@ -156,6 +156,7 @@ final class QuietMode {
         }
         wasHolding = now
         app?.fx.marksChanged()
+        app?.sessionDots.refreshVisibility()
     }
 
     private func scheduleFlush(after sec: TimeInterval) {

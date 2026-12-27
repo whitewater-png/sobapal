@@ -109,10 +109,12 @@ check(sz1.width > 0 && sz1.height > 0 && sz3.width > sz1.width && sz6.width > sz
 check(sz9 == sz6, "panelSize: maxDots を超えても 6 件ぶんと同じ大きさ")
 
 let vis = CGRect(x: 0, y: 0, width: 1000, height: 800)
-// 中央配置（キャラの頭上）
+// 中央配置（キャラの頭頂のすぐ上）
 let petMid = CGRect(x: 400, y: 300, width: 140, height: 150)
 let oMid = SessionDotsLogic.panelOrigin(petFrame: petMid, panelSize: sz3, visibleFrame: vis)
-check(abs(oMid.x - (petMid.midX - sz3.width / 2)) < 0.01 && abs(oMid.y - (petMid.maxY + 4)) < 0.01, "panelOrigin: キャラ中央の頭上に配置 (\(oMid))")
+check(abs(oMid.x - (petMid.midX - sz3.width / 2)) < 0.01 && abs(oMid.y - (petMid.minY + petMid.height * 0.82 + 4)) < 0.01, "panelOrigin: キャラ中央の頭頂すぐ上に配置 (\(oMid))")
+let oCustom = SessionDotsLogic.panelOrigin(petFrame: petMid, panelSize: sz3, visibleFrame: vis, headTopY: 412)
+check(abs(oCustom.y - 416) < 0.01, "panelOrigin: headTopY 指定時はそのすぐ上に配置 (\(oCustom))")
 
 // 左端クランプ
 let petLeft = CGRect(x: -20, y: 300, width: 40, height: 150)

@@ -150,15 +150,45 @@ check("shouldShow: quiet -> false",
 check("shouldShow: concealed && quiet -> false",
       !InputModeLogic.shouldShow(concealed: true, quiet: true, changed: true))
 
-// 8. panelOrigin
+// 8. panelOrigin（キャラの頭頂位置＋サイズ連動）
 let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
 let panelSize = CGSize(width: 100, height: 28)
 
 let centerPet = CGRect(x: 650, y: 300, width: 140, height: 150)
 let centerOrigin = InputModeLogic.panelOrigin(petFrame: centerPet, panelSize: panelSize, visibleFrame: screen)
-check("panelOrigin: キャラ頭上中央に配置",
-      centerOrigin.x == centerPet.midX - panelSize.width / 2 &&
-      centerOrigin.y == centerPet.maxY + InputModeLogic.headGap)
+let expectedCenterY = centerPet.minY + centerPet.height * InputModeLogic.defaultHeadRatio + max(2, InputModeLogic.headGap * InputModeLogic.pillScale(for: centerPet.height / 180.0))
+check("panelOrigin: キャラ頭頂位置（defaultHeadRatio）のすぐ上中央に配置",
+      abs(centerOrigin.x - (centerPet.midX - panelSize.width / 2)) < 0.01 &&
+      abs(centerOrigin.y - expectedCenterY) < 0.01)
+
+let customHeadOrigin = InputModeLogic.panelOrigin(petFrame: centerPet, panelSize: panelSize, visibleFrame: screen, headTopY: 410)
+check("panelOrigin: 明示 headTopY 指定時はそのすぐ上に配置",
+      customHeadOrigin.y > 410 && customHeadOrigin.y <= 416)
+
+// ATOK HalfWidthEiji・inputModeID 判定
+let atokEiji = InputModeLogic.classify(
+    sourceID: "com.justsystems.inputmethod.atok36.Japanese.HalfWidthEiji",
+    localizedName: "半角英字（ATOK）",
+    inputModeID: "com.justsystems.inputmethod.atok36.Japanese.HalfWidthEiji"
+)
+check("ATOK 半角英字は A として判定される", !atokEiji.isJapanese && atokEiji.glyph == "A")
+
+let meltypeModeRoman = InputModeLogic.classify(
+    sourceID: "io.github.yksr-melt.inputmethod.Meltype",
+    localizedName: "Meltype for Mac",
+    inputModeID: "com.apple.inputmethod.Roman"
+)
+check("Meltype + Roman inputModeID は Meltype 英数として判定される",
+      meltypeModeRoman == InputModeLogic.Badge(glyph: "A", label: "Meltype 英数", isJapanese: false, isMeltype: true))
+
+check("shouldShow(sharing): 全画面等でも非共有・表示中・変化ありなら表示",
+      InputModeLogic.shouldShow(concealed: false, sharing: false, changed: true)
+      && !InputModeLogic.shouldShow(concealed: false, sharing: true, changed: true))
+
+check("pillScale: 0.75〜1.20 にクランプされる",
+      InputModeLogic.pillScale(for: 0.5) == 0.75
+      && InputModeLogic.pillScale(for: 0.85) == 0.85
+      && InputModeLogic.pillScale(for: 2.0) == 1.20)
 
 let leftEdgePet = CGRect(x: -20, y: 300, width: 60, height: 150)
 let leftOrigin = InputModeLogic.panelOrigin(petFrame: leftEdgePet, panelSize: panelSize, visibleFrame: screen)

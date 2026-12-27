@@ -186,15 +186,23 @@ final class MemoBox: NSObject {
     }
 
     func tick() {   // 確認用に外からも呼べる（10 秒おきに自分でも呼ぶ）
-        guard let app, !app.bubble.locked else { return }   // 前のメモを出している間は次を出さない
+        guard let app else { return }
         load()
         let now = Date()
+        app.refreshAmbientRing()
+        guard !app.bubble.locked else { return }   // 前のメモを出している間は次を出さない
         guard let m = MemoLogic.nextDue(memos, now: now) else { return }   // 1 回に 1 件。残りは次の回
         memos = MemoLogic.replacing(memos, with: MemoLogic.markFired(m, now: now))   // 完了までは残す
         save()
         if !app.view.dragging { app.scene.play(.waving, loops: 3) }
         app.speak(MemoLogic.message(m, now: now), hold: 30, lock: true)
         app.bubbleActions.offer(.memo(id: m.id))         // 案 15：吹き出しの下に「5 分後」「済んだ」
+    }
+
+    /// 次の未通知メモまでの残り秒数（無ければ nil）。足元のアンビエントリング用
+    func nextDueRemaining(now: Date = Date()) -> TimeInterval? {
+        guard let m = memos.first(where: { $0.fired == nil && $0.due > now }) else { return nil }
+        return m.due.timeIntervalSince(now)
     }
 
     // MARK: メニュー

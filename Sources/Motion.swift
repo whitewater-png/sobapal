@@ -246,6 +246,7 @@ final class MotionKit {
             }
             app.bubble.hide(); panel.orderOut(nil)
             app.pocket.hidePanel()
+            app.inputMode.hideNow()
         }
         app.sessionDots.refreshVisibility()
     }

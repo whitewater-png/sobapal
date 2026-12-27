@@ -728,6 +728,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: キャラの位置（どの機能もここを通す。窓を直接動かさない）
     var petOrigin: CGPoint { overlay ? petOriginStore : (panel?.frame.origin ?? .zero) }
     var petFrame: CGRect { CGRect(origin: petOrigin, size: petSize) }
+    /// キャラの実際の頭頂 Y 座標（画面座標）。シートの透明余白（headGap）と現在の大きさ（petScale）を反映する
+    var petHeadTopY: CGFloat {
+        guard let scene else { return petFrame.minY + petFrame.height * InputModeLogic.defaultHeadRatio }
+        let hp = scene.headPoint()
+        let ratio = min(max(hp.y / max(1, scene.petSize.height), 0.55), 0.96)
+        return petFrame.minY + petFrame.height * ratio
+    }
     /// キャラがいま居る画面（中心が入っている画面。どこにも入っていなければいちばん近い画面）
     var petScreen: NSScreen? {
         let c = CGPoint(x: petFrame.midX, y: petFrame.midY)
@@ -740,7 +747,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func movePet(to o: CGPoint) {
         guard let panel else { return }
-        if !overlay { if panel.frame.origin != o { panel.setFrameOrigin(o); idle.wake() }; return }
+        if !overlay {
+            if panel.frame.origin != o {
+                panel.setFrameOrigin(o)
+                idle.wake()
+                let f = petFrame
+                inputMode.follow(f); pocket.follow(f); sessionDots.follow(f)
+            }
+            return
+        }
         petOriginStore = o
         // 画面をまたいだら、覆う画面を移す
         let c = CGPoint(x: o.x + petSize.width / 2, y: o.y + petSize.height / 2)
@@ -748,6 +763,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             panel.setFrame(s.frame, display: true)
         }
         placePetNode()
+        let f = petFrame
+        inputMode.follow(f); pocket.follow(f); sessionDots.follow(f)
     }
 
     private func placePetNode() {
@@ -1131,10 +1148,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func openChat() { chat.open() }
     @objc func chatSettings() { chat.settings() }
     @objc func togglePomodoro() { if pomodoro.running { pomodoro.stop() } else { pomodoro.begin() } }
-    /// ポモドーロ進捗を足元アンビエントリングへ反映する
+    /// ポモドーロ・5 分以内メモ進捗を足元アンビエントリングへ反映する
     func refreshAmbientRing() {
         let f = pomodoro.progressFraction
-        let snap = AmbientRingLogic.chooseActive(pomoWork: f.work, pomoRest: f.rest, nextMemoRemaining: nil)
+        let snap = AmbientRingLogic.chooseActive(pomoWork: f.work, pomoRest: f.rest, nextMemoRemaining: memos.nextDueRemaining())
         scene?.updateAmbientRing(snap)
     }
     @objc func askMemo() { memos.ask() }

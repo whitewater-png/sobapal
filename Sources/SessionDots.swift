@@ -184,10 +184,16 @@ enum SessionDotsLogic {
         return CGSize(width: width, height: height)
     }
 
-    /// キャラの頭上にカプセルを置く原点。画面の可視領域内に収める
-    static func panelOrigin(petFrame: CGRect, panelSize: CGSize, visibleFrame: CGRect) -> CGPoint {
+    /// キャラの頭上にカプセルを置く原点。headTopY（未指定時は petFrame.minY + petFrame.height * 0.82）のすぐ上に収める
+    static func panelOrigin(
+        petFrame: CGRect,
+        panelSize: CGSize,
+        visibleFrame: CGRect,
+        headTopY: CGFloat? = nil
+    ) -> CGPoint {
+        let anchorY = headTopY ?? (petFrame.minY + petFrame.height * 0.82)
         let rawX = petFrame.midX - panelSize.width / 2
-        let rawY = petFrame.maxY + 4
+        let rawY = anchorY + 4
         guard visibleFrame.width > 0, visibleFrame.height > 0 else {
             return CGPoint(x: rawX, y: rawY)
         }
@@ -400,7 +406,7 @@ final class SessionDotsBox: NSObject {
 
     private func reposition(using petFrame: CGRect) {
         let vis = (NSScreen.screens.first { $0.frame.intersects(petFrame) } ?? NSScreen.screens.first)?.visibleFrame ?? .zero
-        let origin = SessionDotsLogic.panelOrigin(petFrame: petFrame, panelSize: panel.frame.size, visibleFrame: vis)
+        let origin = SessionDotsLogic.panelOrigin(petFrame: petFrame, panelSize: panel.frame.size, visibleFrame: vis, headTopY: app?.petHeadTopY)
         if panel.frame.origin != origin {
             panel.setFrameOrigin(origin)
         }
