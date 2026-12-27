@@ -81,7 +81,10 @@ let otherDocKeys: Set<String> = ["clockOn"]
 let typeDocKeys: Set<String> = ["typeFollow", "typeFollowBack"]
 check("入力欄のそばへ行くの設定キーが、実際に設定の一覧（specs）にある", typeDocKeys.isSubset(of: added), "\(typeDocKeys.subtracting(added))")
 check("別の文書に書く設定キーが、実際に設定の一覧（specs）にある（古い例外を残さない）", otherDocKeys.isSubset(of: added), "\(otherDocKeys.subtracting(added))")
-let mine = added.subtracting(otherDocKeys).subtracting(typeDocKeys)
+// Meltype と一緒に動く（docs/WITH_MELTYPE.md）に書く設定キー。文書の中身は tools/test_meltype_link.swift で見る
+let meltypeDocKeys: Set<String> = ["withMeltype"]
+check("Meltype と一緒に動くの設定キーが、実際に設定の一覧（specs）にある", meltypeDocKeys.isSubset(of: added), "\(meltypeDocKeys.subtracting(added))")
+let mine = added.subtracting(otherDocKeys).subtracting(typeDocKeys).subtracting(meltypeDocKeys)
 check("新しい設定キー（\(mine.count) 個。別の文書の分を除く）が全部、表に書かれている", mine.isSubset(of: documented), "書かれていない: \(mine.subtracting(documented).sorted())")
 check("新しい設定キーが 19 個以上ある（30 案の追加分）", mine.count >= 19, "\(mine.count)")
 

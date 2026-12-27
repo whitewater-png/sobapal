@@ -634,6 +634,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var peek = PeekBox(app: self)             // Peek.swift     案23 画面のはしでひょっこり
     //
     // LANE-PROPS: clock
+    lazy var meltypeLink = MeltypeLinkBox(app: self)   // MeltypeLink.swift Meltype が動いていない間は隠れる（既定オフ）
     lazy var typeFollow = TypeFollowBox(app: self)     // TypeFollow.swift 文字を打つとき、入力欄のそばへ行く（既定オフ）
     lazy var clockAction = ClockBox(app: self)     // Clock.swift    右ボタンを押したまま 8 方向（クロックアクション。既定オフ。名前を clock にすると、標準の clock() を隠してしまう）
     //
@@ -837,7 +838,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.onClockAbort = { [weak self] in self?.clockAction.abort() }
         panel.contentView = view
         applyStage(origin: restoredOrigin(default: screen))
-        panel.orderFrontRegardless()
+        meltypeLink.start()                                        // Meltype と一緒に動く（オフのあいだは一覧を読まない）
+        if !meltypeLink.away { panel.orderFrontRegardless() }
 
         typeFollow.start()                                         // 入力欄のそばへ行く（オフのあいだは何も読まない）
         idleTimer = every(4) { [weak self] in                      // ときどき歩く（頻度・性格は Motion.swift）

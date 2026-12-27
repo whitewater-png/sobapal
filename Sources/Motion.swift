@@ -189,7 +189,7 @@ final class MotionKit {
 
     /// 画面共有中か（Quiet が 4 秒おきに調べる）
     var sharing = false { didSet { if sharing != oldValue { applyVisibility() } } }
-    var concealed: Bool { !MotionPure.visible(hidden: hidden, shareHide: shareHide, sharing: sharing) }
+    var concealed: Bool { !MotionPure.visible(hidden: hidden, shareHide: shareHide, sharing: sharing) || (app?.meltypeLink.away ?? false) }
 
     // MARK: 設定の反映
     func refresh() {
@@ -212,6 +212,7 @@ final class MotionKit {
         app.idle.wake()
         fade = CGFloat(opacity); panel.alphaValue = fade
         app.updateRate()
+        app.meltypeLink.tick()                       // 「Meltype と一緒に動く」を切り替えた直後も、いまの Meltype の様子で決める
         applyVisibility()
     }
 
@@ -234,7 +235,7 @@ final class MotionKit {
     }
     func applyVisibility() {
         guard let app, let panel = app.panel else { return }
-        let vis = MotionPure.visible(hidden: hidden, shareHide: shareHide, sharing: sharing)
+        let vis = MotionPure.visible(hidden: hidden, shareHide: shareHide, sharing: sharing) && !app.meltypeLink.away   // Meltype と一緒に動く（MeltypeLink.swift）
         app.idle.wake()
         if vis && !panel.isVisible {
             panel.orderFrontRegardless()
@@ -326,12 +327,12 @@ final class MotionKit {
 }
 
 extension App {
-    var petHidden: Bool { mo.hidden }
+    var petHidden: Bool { mo.hidden || meltypeLink.away }
 
     /// 設定（大きさ・透明度・最前面・動きを減らす・画面共有時の非表示）を反映する
     func refreshAppearance() { mo.refresh() }
     func hidePet(minutes: Int) { mo.hide(minutes: minutes) }
-    func revealPet() { mo.reveal() }
+    func revealPet() { meltypeLink.bringBack(); mo.reveal() }
 
     /// キャラを指定の画面（可視領域の右下）へ移す
     func movePet(to screen: NSScreen) {

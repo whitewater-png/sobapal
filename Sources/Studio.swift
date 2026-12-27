@@ -19,6 +19,7 @@ enum StudioPrefs {
         ("workMinutes", .int(25, 1...90)), ("restMinutes", .int(5, 1...30)), ("petChime", .bool(false)),
         // LANE-SPECS: perf
         ("petEcoBattery", .bool(true)), ("petIdlePause", .bool(true)),
+        ("withMeltype", .bool(false)),
         //
         // LANE-SPECS: guard
         ("quietCall", .bool(true)), ("awakeWhileWatching", .bool(true)), ("netNotice", .bool(true)), ("chargerNotice", .bool(true)), ("downloadNotice", .bool(false)),
@@ -558,10 +559,12 @@ struct GeneralPage: View {
     @ObservedObject var m: StudioModel
     var body: some View {
         Card("起動", footer: m.loginInstalled ? (m.loginStatus == .requiresApproval ? "システム設定の「ログイン項目」で許可してください。" : nil) : "./build.sh install で入れた deskpet.app から起動したときだけ使えます。") {
-            Row(title: "ログイン時に起動", detail: nil, last: true) {
+            Row(title: "ログイン時に起動", detail: nil) {
                 Toggle("", isOn: Binding(get: { m.loginOn || m.loginStatus == .requiresApproval }, set: { _ in m.toggleLogin() }))
                     .labelsHidden().toggleStyle(.switch).disabled(!m.loginInstalled)
             }
+            KeyToggleRow(m: m, key: "withMeltype", title: "Meltype と一緒に動く",
+                         detail: "Meltype が動いていない間は隠れ、動き出すと出てきます。メニューバーのメニューから呼び戻せます", last: true)
         }
         Card("リセット", footer: "名前・性格・大きさ・動き・吹き出し・作業時間などの設定を初期値に戻します。選んだキャラ、メモ、記録、位置、AI の接続先は消しません。") {
             Row(title: "設定を初期値に戻す", detail: nil, last: true) {
