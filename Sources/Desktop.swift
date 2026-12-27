@@ -120,6 +120,12 @@ extension App {
     @objc func bringBack() { revealPet() }
     @objc func togglePass() { defaults.set(!defaults.bool(forKey:"petPass"),forKey:"petPass"); preferencesChanged() }
     @objc func managePets() { companion.manage() }
+    @objc func askClipboardAI(_ sender: NSMenuItem) {
+        let modes: [ChatLogic.ClipboardPromptMode] = [.summarize, .translate, .polish]
+        let idx = sender.tag
+        guard modes.indices.contains(idx) else { return }
+        chat.askClipboard(mode: modes[idx])
+    }
     func desktopMenu(_ menu:NSMenu) {
         @discardableResult func add(_ title:String,_ action:Selector?,_ m:NSMenu,_ key:String = "") -> NSMenuItem {
             let row = m.addItem(withTitle:title,action:action,keyEquivalent:key); row.target = self; return row
@@ -130,6 +136,10 @@ extension App {
         if petHidden { add("キャラクターを呼び戻す",#selector(bringBack),menu) }
         if defaults.bool(forKey:"petPass") { add("クリック透過を解除",#selector(togglePass),menu) }
         add("話しかける…",#selector(openChat),menu)
+        let clipAI = group("クリップボードを AI に聞く",in:menu)
+        for (i, mode) in ([ChatLogic.ClipboardPromptMode.summarize, .translate, .polish]).enumerated() {
+            add(mode.title,#selector(askClipboardAI(_:)),clipAI).tag = i
+        }
         add("メモを預ける…",#selector(askMemo),menu); memos.fillMenu(menu)
         add("メモをキープする…",#selector(askKeep),menu); keeps.fillMenu(menu)
         add(pomodoro.menuTitle,#selector(togglePomodoro),menu)

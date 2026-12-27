@@ -154,22 +154,10 @@ final class ClockBox: NSObject {
             app?.openChat()
         case "keep-clipboard":
             if let onKeepClipboard { onKeepClipboard(); return }
-            let raw = NSPasteboard.general.string(forType: .string) ?? ""
-            guard let app else { return }
-            switch app.keeps.addDropped(raw) {
-            case .keep: notice(app.line("keep_ok", "キープしました。"))
-            case .full: notice(KeepLogic.fullMessage)
-            case .tooLong: notice("長すぎてキープできませんでした（最大\(KeepLogic.textLimit)字）。")
-            case .empty: notice("クリップボードに文字がありません。")
-            }
+            app?.keeps.addFromClipboard()
         case "keep-paste":
             if let onKeepPaste { onKeepPaste(); return }
-            let decoded = KeepLogic.decode(app?.defaults.data(forKey: KeepBox.key))
-            guard let latest = decoded.keeps.last else { notice("キープ中のメモはありません。"); return }
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.setString(latest.text, forType: .string)
-            notice("最新のキープをコピーしました。")
+            app?.keeps.quickPasteLatest()
         case "pomodoro":
             app?.togglePomodoro()
         case "memo":
@@ -177,10 +165,13 @@ final class ClockBox: NSObject {
         case "hide":
             app?.hidePet(minutes: 30)
         case "ai-clipboard":
-            let text = (NSPasteboard.general.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { notice("クリップボードに文字がありません。"); return }
-            if let onAIClipboard { onAIClipboard(text); return }
-            app?.openChat()
+            if let onAIClipboard {
+                let text = (NSPasteboard.general.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { notice("クリップボードに文字がありません。"); return }
+                onAIClipboard(text)
+                return
+            }
+            app?.chat.askClipboard(mode: .summarize)
         default:
             break
         }
