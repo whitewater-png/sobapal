@@ -3,7 +3,11 @@
 > **あなたの Mac の、すぐそばに。**
 > 入力欄のすぐ横へぴょんと来て、2 本指ひと振りで作業を手伝う、軽くて可愛い macOS デスクトップ相棒アプリ（旧開発名：deskpet）。
 
-![macOS 13+](https://img.shields.io/badge/macOS-13%2B%20(Apple%20Silicon)-14B89A?style=flat-square)
+
+
+https://github.com/user-attachments/assets/01d0f658-438b-4bbb-bd37-fef5017dd9b4
+
+
 ![Swift + SpriteKit](https://img.shields.io/badge/Swift-SpriteKit-1988E0?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/License-MIT-4A6576?style=flat-square)
 ![Version 1.2.0](https://img.shields.io/badge/Release-v1.2.0-0E7C68?style=flat-square)
