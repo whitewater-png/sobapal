@@ -43,19 +43,61 @@ enum HoverPure {
 
     struct NextEvent: Equatable { var time: String; var title: String }
 
-    /// 1 行の文。0 の項目は言わない。何も言うことが無ければ nil（出さない）。次の予定があれば 2 行目に足す
-    static func sentence(workSec: Int, pomodoro: Int, keys: Int, keysOn: Bool, next: NextEvent?) -> String? {
+    /// 1 行の文。0 の項目は言わない。何も言うことが無ければ nil（出さない）。進捗・次の予定があれば下の行に足す
+    static func sentence(workSec: Int, pomodoro: Int, keys: Int, keysOn: Bool, next: NextEvent?,
+                         activeJob: String? = nil, pomoText: String? = nil) -> String? {
         var parts: [String] = []
         if let t = StatsText.duration(workSec, spaced: true) { parts.append("作業 \(t)") }
         if pomodoro > 0 { parts.append("ポモドーロ \(pomodoro) 回") }
         if keysOn, keys > 0 { parts.append("\(StatsText.keysLabel) \(KeyCountLogic.amount(keys))") }
         var lines: [String] = []
         if !parts.isEmpty { lines.append(parts.joined(separator: "・")) }
+        var progress: [String] = []
+        if let p = pomoText.map({ Lines.clean($0, limit: 40) }), !p.isEmpty { progress.append(p) }
+        if let j = activeJob.map({ Lines.clean($0, limit: 40) }), !j.isEmpty { progress.append(j) }
+        if !progress.isEmpty { lines.append(progress.joined(separator: "・")) }
         if let n = next {
             let title = Lines.clean(n.title, limit: titleLimit)
             lines.append("次の予定 \(n.time)" + (title.isEmpty ? "" : " \(title)"))
         }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    /// ポモドーロの状態と表示文字からホバー用の短い進捗文を作る（例: "集中 残り 14:20"）
+    static func formatPomo(running: Bool, paused: Bool, isFocus: Bool, barTitle: String?, menuTitle: String? = nil) -> String? {
+        guard running else { return nil }
+        if let raw = barTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            var s = raw
+            var isPaused = paused
+            if s.hasPrefix("⏸") {
+                isPaused = true
+                s = s.dropFirst().trimmingCharacters(in: .whitespaces)
+            }
+            var isRest = !isFocus && !paused
+            if s.hasPrefix("休") {
+                isRest = true
+                s = s.dropFirst().trimmingCharacters(in: .whitespaces)
+            } else if isFocus {
+                isRest = false
+            }
+            if !s.isEmpty {
+                let phase = (isRest ? "休憩" : "集中") + (isPaused ? "・停止中" : "")
+                return "\(phase) 残り \(s)"
+            }
+        }
+        if let m = menuTitle, let l = m.firstIndex(of: "（"), let r = m.lastIndex(of: "）"), l < r {
+            let inner = String(m[m.index(after: l)..<r]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !inner.isEmpty { return inner }
+        }
+        return (isFocus ? "集中中" : "ポモドーロ実行中") + (paused ? "（停止中）" : "")
+    }
+
+    /// 候補の中から最初の非空テキストを返す
+    static func firstNonEmpty(_ candidates: [String?]) -> String? {
+        for c in candidates {
+            if let s = c?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty { return s }
+        }
+        return nil
     }
 }
 // PURE-END
@@ -175,6 +217,26 @@ final class HoverBox {
             let f = DateFormatter(); f.dateFormat = "H:mm"; f.locale = Locale(identifier: "en_US_POSIX")
             next = .init(time: f.string(from: e.start), title: e.title)
         }
-        return HoverPure.sentence(workSec: day.workSec, pomodoro: day.pomodoro, keys: day.keys, keysOn: true, next: next)
+        let pomoText = HoverPure.formatPomo(
+            running: app.pomodoro.running,
+            paused: app.pomodoro.paused,
+            isFocus: app.pomodoro.isFocus,
+            barTitle: app.item?.button?.attributedTitle.string,
+            menuTitle: app.pomodoro.menuTitle
+        )
+        let activeJob = HoverPure.firstNonEmpty([
+            app.autoWatch.statusText,
+            app.signals.statusText(),
+            app.drop.statusText
+        ])
+        return HoverPure.sentence(
+            workSec: day.workSec,
+            pomodoro: day.pomodoro,
+            keys: day.keys,
+            keysOn: true,
+            next: next,
+            activeJob: activeJob,
+            pomoText: pomoText
+        )
     }
 }

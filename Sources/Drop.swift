@@ -37,6 +37,43 @@ struct DropAction: Equatable {
         }
         return out
     }
+
+    /// 見本（実害のない安全な例だけ）
+    static let sampleJSON = """
+    [
+      {
+        "name": "長さを調べる",
+        "ext": ["mov", "mp4", "m4v", "mkv", "wav", "mp3", "m4a"],
+        "command": "ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 \\"$1\\" | awk '{printf \\"長さは %d 分 %02d 秒です\\\\n\\", $1/60, $1%60}'"
+      },
+      {
+        "name": "縮小コピーを作る（横 1280）",
+        "ext": ["mov", "mp4", "m4v", "mkv"],
+        "command": "ffmpeg -nostdin -n -v error -i \\"$1\\" -vf scale=1280:-2 \\"${1:r}_1280.mp4\\""
+      },
+      {
+        "name": "音声を WAV で抽出",
+        "ext": ["mov", "mp4", "m4v", "mkv", "m4a", "mp3", "aac", "flac"],
+        "command": "ffmpeg -nostdin -n -v error -i \\"$1\\" -vn -acodec pcm_s16le -ar 48000 \\"${1:r}.wav\\""
+      },
+      {
+        "name": "音声を MP3 に変換（192k）",
+        "ext": ["wav", "m4a", "flac", "aiff", "aif", "mov", "mp4", "m4v", "mkv"],
+        "command": "ffmpeg -nostdin -n -v error -i \\"$1\\" -vn -b:a 192k \\"${1:r}.mp3\\""
+      },
+      {
+        "name": "音量（LUFS）を調べる",
+        "ext": ["mov", "mp4", "m4v", "mkv", "wav", "mp3", "m4a"],
+        "command": "ffmpeg -nostdin -hide_banner -i \\"$1\\" -af ebur128=peak=true -f null - 2>&1 | awk '/I:/{i=$2} /Peak:/{p=$2} END{if(i!=\\"\\") printf \\"音量 %s LUFS / Peak %s dBFS\\\\n\\", i, p}'"
+      },
+      {
+        "name": "画像を PNG に変換",
+        "ext": ["jpg", "jpeg", "webp", "heic", "tiff", "tif", "bmp", "gif"],
+        "command": "[ -e \\"${1:r}.png\\" ] && { echo \\"同じ名前の PNG が既にあります\\"; exit 1; }; sips -s format png \\"$1\\" --out \\"${1:r}.png\\""
+      }
+    ]
+
+    """
 }
 
 /// 完成の判定：サイズが 3 回続けて変わらなければ完成。消えたら failed
@@ -75,21 +112,7 @@ struct TailBuffer {
 // PURE-END
 
 // 見本（実害のない例だけ）
-private let sampleActions = """
-[
-  {
-    "name": "長さを調べる",
-    "ext": ["mov", "mp4", "m4v", "mkv", "wav", "mp3", "m4a"],
-    "command": "ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 \\"$1\\" | awk '{printf \\"長さは %d 分 %02d 秒です\\\\n\\", $1/60, $1%60}'"
-  },
-  {
-    "name": "縮小コピーを作る（横 1280）",
-    "ext": ["mov", "mp4", "m4v", "mkv"],
-    "command": "ffmpeg -nostdin -n -v error -i \\"$1\\" -vf scale=1280:-2 \\"${1:r}_1280.mp4\\""
-  }
-]
-
-"""
+private let sampleActions = DropAction.sampleJSON
 
 final class DropBox {
     weak var app: App?
