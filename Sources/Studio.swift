@@ -39,6 +39,7 @@ enum StudioPrefs {
         //
         // LANE-SPECS: clock
         ("clockOn", .bool(false)),   // クロックアクション（右ボタンを押したまま 8 方向）：入れると右クリックのメニューが「離したとき」に出るので、既定はオフ
+        ("clockInvertY", .bool(false)),   // 2 本指スライドの上下を逆にする（外部のスクロール反転アプリ併用時用・既定オフ）
         //
         // LANE-SPECS: typefollow
         ("typeFollow", .bool(false)), ("typeFollowBack", .bool(true)),   // 入力欄のそばへ行く（キャラの居場所が変わるので、既定はオフ。docs/TYPE_FOLLOW.md）

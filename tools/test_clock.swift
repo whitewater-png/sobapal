@@ -919,6 +919,9 @@ do {
     let o2 = g.up(CGPoint(x: origin.x + off.dx, y: origin.y + off.dy))
     check("R トラックパッド：2 本指で上へ動かして離すと、ダイヤルが出て上（0）が実行される",
           o1 == .showDial && o2 == .fire(0))
+    let dFlipY = ClockTrackpad.fingerDelta(deltaX: 10, deltaY: -10, inverted: true, invertY: true)
+    check("R トラックパッド（上下反転 ON）：左右（dx）はそのまま・上下（dy）だけ逆になる",
+          dFlipY.dx > 0 && dFlipY.dy < 0)
 }
 
 print("ok=\(ok) ng=\(ng)")

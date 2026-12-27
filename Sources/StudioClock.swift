@@ -337,6 +337,9 @@ struct ClockPage: View {
             Card("一覧のファイル", footer: e.notices.isEmpty ? "clock.json に、方向ごとに書いてあります。手で書き換えてもかまいません（読めなかった項目は、飛ばして件数を出します）。" : e.notices.joined(separator: "\n")) {
                 Row(title: "clock.json を Finder で見る", detail: nil, last: true) { Button("開く") { e.revealFile() } }
             }
+            Card("トラックパッド") {
+                KeyToggleRow(m: m, key: "clockInvertY", title: "2 本指スライドの上下を逆にする", detail: "スクロール反転アプリなどで上下が逆に動くときにオンにします", last: true)
+            }
         }
         .onAppear { e.reload() }
     }

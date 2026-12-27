@@ -441,6 +441,7 @@ final class PetView: SKView {
     var menuProvider: (() -> NSMenu)?
     // クロックアクション（右ボタンを押したまま 8 方向。Clock.swift）。clockEnabled が false なら、右ボタンは今までどおり（押した瞬間にメニュー）
     var clockEnabled: (() -> Bool)?
+    var clockInvertY: (() -> Bool)?                  // 2 本指スライドの上下を逆にする設定（clockInvertY）
     var onClockDown: ((CGPoint) -> Void)?
     var onClockMove: ((CGPoint) -> Void)?
     var onClockUp: ((CGPoint) -> ClockGesture.Out)?
@@ -537,7 +538,7 @@ pressWork?.cancel()
             trackpadOffset = .zero
             onClockDown?(trackpadOrigin)
             if e.scrollingDeltaX != 0 || e.scrollingDeltaY != 0 {
-                let d = ClockTrackpad.fingerDelta(deltaX: e.scrollingDeltaX, deltaY: e.scrollingDeltaY, inverted: e.isDirectionInvertedFromDevice)
+                let d = ClockTrackpad.fingerDelta(deltaX: e.scrollingDeltaX, deltaY: e.scrollingDeltaY, inverted: e.isDirectionInvertedFromDevice, invertY: clockInvertY?() ?? false)
                 trackpadOffset = ClockTrackpad.accumulate(trackpadOffset, add: d)
                 onClockMove?(CGPoint(x: trackpadOrigin.x + trackpadOffset.dx, y: trackpadOrigin.y + trackpadOffset.dy))
             }
@@ -548,7 +549,7 @@ pressWork?.cancel()
                 trackpadOffset = .zero
                 onClockDown?(trackpadOrigin)
             }
-            let d = ClockTrackpad.fingerDelta(deltaX: e.scrollingDeltaX, deltaY: e.scrollingDeltaY, inverted: e.isDirectionInvertedFromDevice)
+            let d = ClockTrackpad.fingerDelta(deltaX: e.scrollingDeltaX, deltaY: e.scrollingDeltaY, inverted: e.isDirectionInvertedFromDevice, invertY: clockInvertY?() ?? false)
             trackpadOffset = ClockTrackpad.accumulate(trackpadOffset, add: d)
             onClockMove?(CGPoint(x: trackpadOrigin.x + trackpadOffset.dx, y: trackpadOrigin.y + trackpadOffset.dy))
         case .ended:
@@ -938,6 +939,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.registerForDraggedTypes([.fileURL, .string])         // 文字も受ける（案 16）
         view.menuProvider = { [weak self] in self?.makeMenu() ?? NSMenu() }
         view.clockEnabled = { [weak self] in self?.clockAction.enabled ?? false }            // クロックアクション（Clock.swift）
+        view.clockInvertY = { [weak self] in self?.defaults.bool(forKey: "clockInvertY") ?? false }
         view.onClockDown = { [weak self] p in self?.away.touched(); self?.stopStroll(); self?.clockAction.begin(at: p) }
         view.onClockMove = { [weak self] p in self?.clockAction.move(to: p) }
         view.onClockUp = { [weak self] p in self?.clockAction.end(at: p) ?? .none }

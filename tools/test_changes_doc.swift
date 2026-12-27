@@ -76,7 +76,7 @@ let base: Set<String> = ["petScale", "petOpacity", "petPass", "petFade", "petDod
                          "bubbleSeconds", "bubbleFont", "petName", "petMood", "workMinutes", "restMinutes", "petChime"]
 let added = Set(StudioPrefs.specs.map { $0.key }).subtracting(base)
 // 30 案の文書でなく、別の文書（docs/CLOCK_ACTION.md）に書く設定キー。表の突き合わせは、その文書の節で別に行う
-let otherDocKeys: Set<String> = ["clockOn"]
+let otherDocKeys: Set<String> = ["clockOn", "clockInvertY"]
 // 入力欄のそばへ行く（docs/TYPE_FOLLOW.md）に書く設定キー。表の突き合わせは、下の「入力欄のそばへ行く」の節で行う
 let typeDocKeys: Set<String> = ["typeFollow", "typeFollowBack"]
 check("入力欄のそばへ行くの設定キーが、実際に設定の一覧（specs）にある", typeDocKeys.isSubset(of: added), "\(typeDocKeys.subtracting(added))")

@@ -143,11 +143,12 @@ enum ClockTrackpad {
     static let gain: CGFloat = 1.4              // 軽い 2 本指スライドでダイヤルが開いて方向を選べる感度
     static let maxRadius: CGFloat = 180         // 仮想ポインタが中心から離れすぎない上限
 
-    /// スクロール増分 → 指の物理移動方向（右が +x、上が +y）。ナチュラルスクロール ON/OFF の両方に対応
-    static func fingerDelta(deltaX: CGFloat, deltaY: CGFloat, inverted: Bool) -> CGVector {
+    /// スクロール増分 → 指の物理移動方向（右が +x、上が +y）。ナチュラルスクロール ON/OFF および上下反転設定に対応
+    static func fingerDelta(deltaX: CGFloat, deltaY: CGFloat, inverted: Bool, invertY: Bool = false) -> CGVector {
         guard deltaX.isFinite, deltaY.isFinite else { return .zero }
         let s: CGFloat = inverted ? 1 : -1
-        return CGVector(dx: deltaX * s * gain, dy: -deltaY * s * gain)
+        let ySign: CGFloat = invertY ? -1 : 1
+        return CGVector(dx: deltaX * s * gain, dy: -deltaY * s * ySign * gain)
     }
 
     /// 累積ベクトルへ加算し、maxRadius 以内に収める
