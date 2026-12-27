@@ -441,6 +441,53 @@ check("読めない項目が混ざっているとき、読める分は出て、�
 e.select(0); e.name = "コピー"; e.kind = "key"; e.target = "cmd+c"; e.apply()
 check("そのまま保存しても、読めなかった項目を含む元のファイルは、別名で残る", broken().count == 2 && broken().contains { (try? Data(contentsOf: tmp.appendingPathComponent($0))) == mixed })
 
+// ---- 前面アプリ別プロファイル（Sec H）：追加・切替・編集・空にする・削除・保存 ----
+_ = ClockStore.write(ClockLogic.sample, appSlots: [:], to: url); e.reload(); e.select(0)
+check("プロファイル初期状態：共通（selectedAppID == nil）で、アプリ別は空、activeProfileSlots は共通と同じ",
+      e.selectedAppID == nil && e.appSlots.isEmpty && e.activeProfileSlots == e.slots)
+e.addAppProfile("com.apple.Safari")
+check("プロファイル追加：Safari が選択され、空の 8 方向になり、入力欄も空に同期される（共通は変わらない）",
+      e.selectedAppID == "com.apple.Safari" && e.appSlots["com.apple.Safari"]?.count == 8 && e.allEmpty && e.isBlank && e.slots == ClockLogic.sample)
+e.name = "新規タブ"; e.kind = "key"; e.target = "cmd+t"; e.apply()
+check("アプリ別保存：Safari の上（0）に保存され、clock.json の apps に書かれ、共通の上は変わらない",
+      e.message?.ok == true && ClockStore.read(url).appSlots["com.apple.Safari"]?[0]?.name == "新規タブ"
+      && ClockStore.read(url).slots[0] == ClockLogic.sample[0] && e.activeProfileSlots[0]?.name == "新規タブ")
+let resolvedSafari = ClockLogic.resolveSlots(base: e.slots, appSlots: e.appSlots, bundleID: "com.apple.Safari")
+check("アプリ別の継承解決：設定した上（0）は Safari 用、未設定の下（4）は共通（貼り付け）を継承する",
+      resolvedSafari[0]?.name == "新規タブ" && resolvedSafari[4]?.name == "貼り付け")
+e.selectProfile(nil)
+check("共通へ切替：selectedAppID が nil に戻り、入力欄が共通の上（コピー）に同期される",
+      e.selectedAppID == nil && e.name == "コピー" && e.target == "cmd+c" && !e.dirty)
+e.select(2); e.name = "全選択2"; e.kind = "key"; e.target = "cmd+a"; e.apply()
+check("共通の編集でアプリ別設定が消えない",
+      ClockStore.read(url).slots[2]?.name == "全選択2" && ClockStore.read(url).appSlots["com.apple.Safari"]?[0]?.name == "新規タブ")
+e.select(0); e.selectProfile("com.apple.Safari")
+check("アプリ別へ再切替：入力欄が Safari の上（新規タブ）に同期される",
+      e.selectedAppID == "com.apple.Safari" && e.name == "新規タブ" && e.target == "cmd+t" && !e.dirty)
+e.select(4)
+check("アプリ別の未設定方向：入力欄は空で、共通を継承する状態", e.isBlank && e.activeProfileSlots[4] == nil && e.slots[4]?.name == "貼り付け")
+e.select(0); e.clear()
+check("アプリ別の空にする：Safari の上だけが空になり、共通の上は残り、プロファイル選択は維持される",
+      e.activeProfileSlots[0] == nil && e.isBlank && ClockStore.read(url).slots[0]?.name == "コピー"
+      && ClockStore.read(url).appSlots["com.apple.Safari"] == nil && e.selectedAppID == "com.apple.Safari" && e.appSlots["com.apple.Safari"] != nil)
+e.name = "新規タブ"; e.kind = "key"; e.target = "cmd+t"; e.apply()
+e.addAppProfile("com.microsoft.VSCode")
+e.select(2); e.name = "コマンド"; e.kind = "key"; e.target = "shift+cmd+p"; e.apply()
+check("複数アプリプロファイル：Safari と VSCode の両方が保存される",
+      ClockStore.read(url).appSlots["com.apple.Safari"]?[0]?.name == "新規タブ"
+      && ClockStore.read(url).appSlots["com.microsoft.VSCode"]?[2]?.name == "コマンド")
+e.removeAppProfile("com.microsoft.VSCode")
+check("プロファイル削除：VSCode が消えて共通へ戻り、Safari の設定は残り、入力欄も共通に同期される",
+      e.selectedAppID == nil && e.appSlots["com.microsoft.VSCode"] == nil && ClockStore.read(url).appSlots["com.microsoft.VSCode"] == nil
+      && ClockStore.read(url).appSlots["com.apple.Safari"]?[0]?.name == "新規タブ" && e.name == "全選択2")
+e.removeAppProfile("com.apple.Safari")
+check("プロファイル削除（全削除）：appSlots が空になり、ファイルからも消える",
+      e.appSlots.isEmpty && ClockStore.read(url).appSlots.isEmpty)
+check("画面のつながり（プロファイル UI）：編集対象ピッカー・起動中アプリ追加メニュー・削除ボタン・継承表示がある",
+      pageSrc.contains("ClockProfileBar(e: e)") && pageSrc.contains("共通（すべて）")
+      && pageSrc.contains("起動中のアプリを追加…") && pageSrc.contains("このアプリ設定を削除")
+      && pageSrc.contains("未設定（共通を継承"))
+
 // ---- 実際の画面 ----
 ClockEditor.shared.fileURL = url
 _ = ClockStore.write(ClockLogic.sample, to: url)
