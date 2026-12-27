@@ -358,10 +358,15 @@ struct PageHeader: View {
     }
 }
 
-/// キャラ絵の 1 コマ目（待機の絵）を切り出す。列数は 8 か 16、行数は 9 か 11
+/// キャラ絵の 1 コマ目（待機の絵）を切り出す。列数は 8 か 16、行数は 9 か 11（URL・更新日時ごとにキャッシュして毎描画の再デコードを防ぐ）
 enum SheetFace {
+    private static var cache: [String: (mtime: TimeInterval, image: NSImage)] = [:]
     static func image(_ url: URL?) -> NSImage? {
-        guard let url, let img = NSImage(contentsOf: url),
+        guard let url else { return nil }
+        let path = url.standardizedFileURL.path
+        let mtime = ((try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date)?.timeIntervalSince1970 ?? 0
+        if let hit = cache[path], hit.mtime == mtime { return hit.image }
+        guard let img = NSImage(contentsOf: url),
               let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         let w = Double(cg.width), h = Double(cg.height)
         var cell: (Double, Double) = (w / 8, w / 8 * 208 / 192)
@@ -370,7 +375,10 @@ enum SheetFace {
             if abs(cols - 8) < 0.15 || abs(cols - 16) < 0.3 { cell = (cw, ch); break }
         }
         guard let part = cg.cropping(to: CGRect(x: 0, y: 0, width: cell.0.rounded(), height: cell.1.rounded())) else { return nil }
-        return NSImage(cgImage: part, size: NSSize(width: part.width, height: part.height))
+        let out = NSImage(cgImage: part, size: NSSize(width: part.width, height: part.height))
+        if cache.count > 16 { cache.removeAll() }
+        cache[path] = (mtime, out)
+        return out
     }
 }
 
@@ -581,27 +589,30 @@ struct StudioView: View {
     @Environment(\.colorScheme) var scheme
     var body: some View {
         let p = Pal(dark: scheme == .dark)
+        let _ = m.tick                                         // ビューツリーを破壊せず、変更通知だけで再描画する
         HStack(spacing: 0) {
             Sidebar(m: m)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    PageHeader(page: m.page)
-                    switch m.page {
-                    case .character: CharacterPage(m: m)
-                    case .motion: MotionPage(m: m)
-                    case .display: DisplayPage(m: m)
-                    case .watch: WatchPage(m: m)
-                    case .clock: ClockPage(m: m)                  // クロックアクション（StudioClock.swift）
-                    case .ai: AISettings(hub:m.hub)
-                    case .general: GeneralPage(m: m)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        PageHeader(page: m.page).id("studio-top")
+                        switch m.page {
+                        case .character: CharacterPage(m: m)
+                        case .motion: MotionPage(m: m)
+                        case .display: DisplayPage(m: m)
+                        case .watch: WatchPage(m: m)
+                        case .clock: ClockPage(m: m)           // クロックアクション（StudioClock.swift）
+                        case .ai: AISettings(hub:m.hub)
+                        case .general: GeneralPage(m: m)
+                        }
                     }
+                    .padding(.horizontal, 26).padding(.top, 34).padding(.bottom, 26)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.horizontal, 26).padding(.top, 34).padding(.bottom, 26)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .onChange(of: m.page) { _ in proxy.scrollTo("studio-top", anchor: .top) }
             }
             .background(LinearGradient(colors: p.contentBG, startPoint: .top, endPoint: .bottom))
         }
-        .id(m.tick)
     }
 }
 
