@@ -175,7 +175,6 @@ final class MacWatch {
         if let t = ticks { prevTicks = t }
         if let b = MacProbe.battery() { s.battery = b.percent; s.onBattery = b.onBattery }
         latest = s
-        app?.meltypeBridge.noteMacSample(s)
         for a in judge.feed(s, now: Date()) { notify(a, s) }
     }
 

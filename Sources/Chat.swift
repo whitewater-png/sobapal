@@ -2,6 +2,12 @@ import AppKit
 
 // PURE-BEGIN 純粋な部分（テストはここだけを切り出して確かめる）
 enum ChatLogic {
+    /// AI 変換で送ってよい文字。⌘C で新しく選択を読めたときだけ返す（前からクリップボードにある中身は返さない）。
+    static func selectionToTransform(copied: String?, changed: Bool) -> String? {
+        guard changed, let copied, !copied.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return copied
+    }
+
     static let systemPrompt = "あなたはデスクトップに住む小さなキャラクターです。日本語で、やさしく短く、吹き出しに収まる140文字以内で答えてください。考えた過程は書かないでください。"
     static let fallbackReply = "うまく言葉になりませんでした。"
     static func prompt(name:String,mood:Int) -> String { systemPrompt + persona(name:name,mood:mood) }
@@ -188,67 +194,43 @@ final class Chat: NSObject {
         send(prompt)
     }
 
-    /// 選択テキスト（アクセシビリティ許可時は ⌘C で取得、未許可時は現在のクリップボード）を AI 変換し、差し替え可能な吹き出しで返す
+    /// 選択テキスト（⌘C で取得。アクセシビリティ許可が要る）を AI 変換し、差し替え可能な吹き出しで返す。
+    /// 選択を読めなかったときは送らない。
     func transformSelection(mode: ChatLogic.ClipboardPromptMode = .polish) {
         guard let app else { return }
         if busy || capturing { app.speak("いま考えています。少し待ってくださいね。"); return }
         guard !app.studio.model.hub.busy else { app.presentNotice("AI の処理中です。少し待ってください。"); return }
-        let pb = NSPasteboard.general
-        let fallback = pb.string(forType: .string) ?? ""
         let selfFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
-        if ClockKeys.trusted, !selfFront, let chord = ClockKey.parse("cmd+c") {
-            let beforeCount = pb.changeCount
-            capturing = true
-            _ = ClockKeys.post(chord)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-                guard let self else { return }
-                self.capturing = false
-                if pb.changeCount != beforeCount,
-                   let copied = pb.string(forType: .string), !copied.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    self.runTransform(mode: mode, raw: copied, recentTarget: nil)
-                    return
-                }
-                // 選択が無い場合、Meltype 連携が稼働中なら直前に打った 1 文を対象にする（明示操作時のみ、#17）
-                if let bridge = self.app?.meltypeBridge, bridge.isLive {
-                    bridge.requestRecentText { [weak self] recent in
-                        guard let self else { return }
-                        if let recent, !recent.text.isEmpty {
-                            self.runTransform(mode: mode, raw: recent.text, recentTarget: recent)
-                        } else {
-                            self.runTransform(mode: mode, raw: fallback, recentTarget: nil)
-                        }
-                    }
-                } else {
-                    self.runTransform(mode: mode, raw: fallback, recentTarget: nil)
-                }
+        guard ClockKeys.trusted, !selfFront, let chord = ClockKey.parse("cmd+c") else {
+            app.speak("選んだ文章を読めませんでした。文章をコピーしてから「クリップボード」の AI メニューを使ってください。")
+            return
+        }
+        let pb = NSPasteboard.general
+        let beforeCount = pb.changeCount
+        capturing = true
+        _ = ClockKeys.post(chord)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            guard let self else { return }
+            self.capturing = false
+            guard let copied = ChatLogic.selectionToTransform(copied: pb.string(forType: .string), changed: pb.changeCount != beforeCount) else {
+                self.app?.speak("変換する文章を選んでから、もう一度試してください。")
+                return
             }
-        } else if app.meltypeBridge.isLive {
-            capturing = true
-            app.meltypeBridge.requestRecentText { [weak self] recent in
-                guard let self else { return }
-                self.capturing = false
-                if let recent, !recent.text.isEmpty {
-                    self.runTransform(mode: mode, raw: recent.text, recentTarget: recent)
-                } else {
-                    self.runTransform(mode: mode, raw: fallback, recentTarget: nil)
-                }
-            }
-        } else {
-            runTransform(mode: mode, raw: fallback, recentTarget: nil)
+            self.runTransform(mode: mode, raw: copied)
         }
     }
 
-    private func runTransform(mode: ChatLogic.ClipboardPromptMode, raw: String, recentTarget: (text: String, source: String)?) {
+    private func runTransform(mode: ChatLogic.ClipboardPromptMode, raw: String) {
         guard let app else { return }
         if busy { app.speak("いま考えています。少し待ってくださいね。"); return }
         guard let prompt = ChatLogic.transformPrompt(mode: mode, text: raw) else {
             app.speak("変換する文章を選択するか、コピーしてください。")
             return
         }
-        send(prompt, isTransform: true, recentTarget: recentTarget)
+        send(prompt, isTransform: true)
     }
 
-    private func send(_ text: String, isTransform: Bool = false, recentTarget: (text: String, source: String)? = nil) {
+    private func send(_ text: String, isTransform: Bool = false) {
         guard let app, !busy else { return }
         let hub = app.studio.model.hub
         guard !hub.busy else { app.presentNotice("AI の処理中です。少し待ってください。"); return }
@@ -268,11 +250,7 @@ final class Chat: NSObject {
                     let message = [warning,reply].compactMap { $0 }.joined(separator:"\n")
                     app.bubble.say(message,near:app.petFrame,hold:ChatLogic.hold(for:message))
                     if isTransform {
-                        if let recentTarget {
-                            app.bubbleActions.offer(.aiTransformRecent(text: reply, original: recentTarget.text, source: recentTarget.source))
-                        } else {
-                            app.bubbleActions.offer(.aiTransform(text: reply))
-                        }
+                        app.bubbleActions.offer(.aiTransform(text: reply))
                     } else {
                         app.bubbleActions.offer(.aiReply(text: reply))
                     }

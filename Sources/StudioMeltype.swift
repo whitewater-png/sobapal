@@ -68,7 +68,7 @@ struct MeltypeBridgeCard: View {
 
         Card(
             "Meltype for Mac 連携",
-            footer: "設定を切り替えなくても、Meltype と Sobapal の両方が起動している間だけ自動で連携が有効になります。片方だけのときは単体動作へ戻ります。"
+            footer: "Meltype の入力メニューで「補助アプリとの連携」を ON にすると、両方が起動している間だけ連携します。打った文字は受け取りません。片方だけのときは単体動作へ戻ります。"
         ) {
             if !st.installed {
                 Row(
@@ -102,17 +102,11 @@ struct MeltypeBridgeCard: View {
                         Button("Meltype 再起動で復帰") { actions?.restartMeltype() }
                             .controlSize(.small)
                     } else {
-                        Text(st.zenzaiEnabled ? "ON" : "OFF")
+                        Text(!st.bridgeLive ? "未確認" : st.zenzaiEnabled ? "ON" : "OFF")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(st.zenzaiEnabled ? .green : .secondary)
+                            .foregroundColor(st.bridgeLive && st.zenzaiEnabled ? .green : .secondary)
                     }
                 }
-
-                bridgeToggle(
-                    title: "高負荷・省電力時の Zenzai 自動セーフモード",
-                    detail: "書き出し・メモリ逼迫・電池低下時に一時退避し、離席復帰時に先回り読み込みします",
-                    isOn: st.autoZenzaiSafeMode
-                ) { actions?.setFlag("autoZenzaiSafeMode", $0) }
 
                 bridgeToggle(
                     title: "変換中の GPU 協調休止（IdlePause）",
@@ -121,35 +115,8 @@ struct MeltypeBridgeCard: View {
                 ) { actions?.setFlag("zenzaiGpuYield", $0) }
 
                 bridgeToggle(
-                    title: "前面アプリ別の専門用語集自動切替",
-                    detail: runtimeDomainsText(st),
-                    isOn: st.autoDomainRouting
-                ) { actions?.setFlag("autoDomainRouting", $0) }
-
-                bridgeToggle(
-                    title: "候補の意味・書き間違いを吹き出し表示",
-                    detail: "不在・応答なしの場合は自動で Meltype 標準パネルへ戻ります",
-                    isOn: st.bubbleHints
-                ) { actions?.setFlag("bubbleHints", $0) }
-
-                bridgeToggle(
-                    title: "ネイティブ高速「クイック語句登録」",
-                    detail: "Ctrl+Shift+A を Sobapal の軽量小窓で受けます（不在時は標準ダイアログ）",
-                    isOn: st.nativeQuickAdd
-                ) { actions?.setFlag("nativeQuickAdd", $0) }
-
-                bridgeToggle(
-                    title: "辞書の登録提案＆日英自動修正リアクション",
-                    detail: "作業の区切りに登録提案を吹き出しで案内し、誤修正もワンクリックで戻せます",
-                    isOn: st.ambientSuggestions && st.recommitReaction
-                ) { v in
-                    actions?.setFlag("ambientSuggestions", v)
-                    actions?.setFlag("recommitReaction", v)
-                }
-
-                bridgeToggle(
                     title: "Keep 定型文を Meltype 専門用語集へ自動同期",
-                    detail: "「きーぷいち」〜「きーぷなな」または「読み:本文」形式で予測変換から貼れます",
+                    detail: "「きーぷいち」〜「きーぷなな」または「読み:本文」形式で予測変換から貼れます。初めは Meltype 辞書の「専門用語集」で「Sobapal キープ」を ON にしてください",
                     isOn: st.keepDictionarySync
                 ) { actions?.setFlag("keepDictionarySync", $0) }
 
@@ -159,33 +126,6 @@ struct MeltypeBridgeCard: View {
                     isOn: st.flowProtection
                 ) { actions?.setFlag("flowProtection", $0) }
 
-                if st.autoDomainRouting {
-                    Row(
-                        title: "アプリ別専門用語集ルール（現在 \(st.appDomainRuleCount) 件）",
-                        detail: "バンドル ID と分野を追加できます（config.json は書き換えず実行時のみ適用）"
-                    ) {
-                        HStack(spacing: 6) {
-                            TextField("com.example.app", text: $draft.bundleID)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 130)
-                            Picker("", selection: $draft.domainID) {
-                                ForEach(Self.domainChoices, id: \.id) { d in
-                                    Text(d.name).tag(d.id)
-                                }
-                            }
-                            .labelsHidden()
-                            .frame(width: 90)
-                            Button("追加") {
-                                let bid = draft.bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !bid.isEmpty else { return }
-                                actions?.addDomainRule(bid, draft.domainID)
-                                draft.bundleID = ""
-                            }
-                            .controlSize(.small)
-                        }
-                    }
-                }
-
                 Row(
                     title: "メンテナンス・ショートカット",
                     detail: st.updateVersion.map { "Meltype v\($0) の更新があります" } ?? "アクセシビリティ：\(ClockKeys.trusted ? "許可済み" : "未許可（Meltype 連携時は権限なしでも追従可）")",
@@ -194,7 +134,6 @@ struct MeltypeBridgeCard: View {
                     HStack(spacing: 6) {
                         Button("辞書を開く") { actions?.openDictionary() }.controlSize(.small)
                         Button("データフォルダ") { actions?.openDataFolder() }.controlSize(.small)
-                        Button("更新確認") { actions?.checkUpdate() }.controlSize(.small)
                     }
                 }
             }
@@ -216,13 +155,7 @@ struct MeltypeBridgeCard: View {
         if let live = st.liveConversion { parts.append("ライブ変換 \(live ? "ON" : "OFF")") }
         if let lvl = st.detectionLevel { parts.append("判定 \(lvl)") }
         if st.suggestionsCount > 0 { parts.append("登録提案 \(st.suggestionsCount) 件") }
+        if st.running && !st.bridgeLive { parts.append("Meltype の入力メニューで「補助アプリとの連携」を ON にすると連携します") }
         return parts.isEmpty ? "ローカル通知ブリッジ待機中" : parts.joined(separator: "・")
-    }
-
-    private func runtimeDomainsText(_ st: MeltypeStudioState) -> String {
-        if !st.runtimeDomains.isEmpty {
-            return "現在の一時有効分野：\(st.runtimeDomains.joined(separator: ", "))（config.json は変更しません）"
-        }
-        return "Premiere → 映像、VS Code / ターミナル → IT・AI、メール → ビジネス等を自動で一時有効化"
     }
 }

@@ -310,7 +310,6 @@ final class AutoWatch: NSObject {
             if ev == .ended { finish(key, t, now: now) }
             tracks[key] = nil
         }
-        app.meltypeBridge.noteHeavyJobChanged(active: tracks.values.contains { $0.st.started })
         app.updateRest()
     }
 

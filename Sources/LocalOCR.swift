@@ -151,7 +151,7 @@ final class LocalOCRBox: NSObject {
             pb.setString(cleaned, forType: .string)
             let preview = LocalOCRLogic.previewText(cleaned)
             self.app?.speak("文字を読み取ってコピーしました：\n\(preview)", hold: 10)
-            if self.app?.meltypeBridge.isMeltypeInstalled == true {
+            if let bridge = self.app?.meltypeBridge, bridge.isMeltypeInstalled, !bridge.isMeltypeRunning {
                 self.app?.bubbleActions.offer(.ocrMeltypeResult(text: cleaned))
             } else {
                 self.app?.bubbleActions.offer(.aiReply(text: cleaned))

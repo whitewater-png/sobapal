@@ -237,14 +237,7 @@ extension App {
         if meltypeBridge.isMeltypeInstalled {
             let mt = group("Meltype 連携", in: menu)
             let items: [(String, String)] = [
-                ("クイック語句登録…", "meltype-quick-add"),
                 ("Meltype 辞書・設定を開く…", "meltype-dict"),
-                ("選択語・直前語の「判定を調べる」…", "meltype-judge"),
-                ("選択語・直前語を「英字のまま」で学習", "meltype-learn-en"),
-                ("選択語・直前語を「かなにする」で学習", "meltype-learn-jp"),
-                ("ライブ変換 ON/OFF を切替", "meltype-toggle-live"),
-                ("Zenzai ニューラル変換 ON/OFF を切替", "meltype-toggle-zenzai"),
-                ("自動判定の強さを切替", "meltype-level-cycle"),
             ]
             for (title, actionID) in items {
                 let it = add(title, #selector(runMeltypeMenuAction(_:)), mt)

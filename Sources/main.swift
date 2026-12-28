@@ -982,10 +982,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         inputMode.start()
         meltypeBridge.start()
         keeps.onKeepsChanged = { [weak self] items in self?.meltypeBridge.syncKeeps(items) }
-        keeps.prepareForPaste = { [weak self] completion in
-            guard let self, self.meltypeBridge.isLive else { completion(); return }
-            self.meltypeBridge.prepareForPaste(completion: completion)
-        }
         meltypeBridge.syncKeeps(keeps.currentKeepsSnapshot())
         startDesktop()
         quiet.start(); away.start(); autoWatch.start(); stats.start(); calendar.start(); updater.start()
