@@ -128,5 +128,24 @@ do {
     check("flowing -> paused 遷移を検知 & isFlowingNow false", p2 && !flow.isFlowingNow)
 }
 
+// 10. 分散通知で送るもの・受けるもの（ほかのアプリも受け取れるので、文字を載せない）
+do {
+    check("送る命令は health_ping だけ", MeltypeBridgePolicy.sentCommands == ["health_ping"])
+    check("吹き出し・登録の窓を引き受けると名乗らない", !MeltypeBridgePolicy.capabilities.contains("bubbleHints") && !MeltypeBridgePolicy.capabilities.contains("quickAdd"))
+    for kind in ["recent_text_reply", "replace_recent_result", "suggestions_ready", "hint_meaning", "hint_misspelling", "quick_add_request", "command_result", "recommit", "paste_ready", "update_offer"] {
+        check("知らせ \(kind) は受けない", !MeltypeBridgePolicy.acceptedEvents.contains(kind))
+    }
+    check("版は数字と点だけ", MeltypeBridgePolicy.version("1.5.0") == "1.5.0" && MeltypeBridgePolicy.version("偽の案内") == nil && MeltypeBridgePolicy.version("5\u{301}") == nil && MeltypeBridgePolicy.version(String(repeating: "1", count: 21)) == nil && MeltypeBridgePolicy.version(nil) == nil)
+    check("判定の強さは決まった 4 つだけ", MeltypeBridgePolicy.detectionLevel("Balanced") == "Balanced" && MeltypeBridgePolicy.detectionLevel("偽の案内") == nil)
+    check("受ける知らせは 8 種類", MeltypeBridgePolicy.acceptedEvents.count == 8)
+}
+
+// 11. AI 変換は、⌘C で新しく読めた選択だけを送る（前からのクリップボードは送らない）
+do {
+    check("選択を読めたら送る", ChatLogic.selectionToTransform(copied: "本文", changed: true) == "本文")
+    check("クリップボードが変わらなければ送らない", ChatLogic.selectionToTransform(copied: "前からある中身", changed: false) == nil)
+    check("空・空白だけなら送らない", ChatLogic.selectionToTransform(copied: nil, changed: true) == nil && ChatLogic.selectionToTransform(copied: " \n", changed: true) == nil)
+}
+
 print("meltype_bridge: ok=\(ok) ng=\(ng)")
 exit(ng == 0 ? 0 : 1)

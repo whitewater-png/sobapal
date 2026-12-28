@@ -4,13 +4,33 @@ import Foundation
 import CoreGraphics
 
 // PURE-BEGIN
+/// Meltype との分散通知で、送るもの・受けるもの。
+/// 分散通知は送り主を確かめられず、中身は同じ利用者のほかのアプリも受け取れる。だから、文字を載せず、
+/// 受け取った知らせで窓・吹き出し・AI への送信を起こさない。足すときは、この 2 つに当たらないかを先に確かめる。
+enum MeltypeBridgePolicy {
+    static let sentCommands: Set<String> = ["health_ping"]
+    static let capabilities = ["caret", "mode", "rhythm"]
+    static let acceptedEvents: Set<String> = [
+        "lifecycle", "secure", "session", "mode", "caret", "rhythm", "zenzai_inferring", "health_reply",
+    ]
+    /// 送り主を確かめられないので、画面に出す値は決まった形だけを通す。
+    static func version(_ value: Any?) -> String? {
+        guard let text = value as? String, (1...20).contains(text.count), text.allSatisfy({ $0.isASCII && ($0 == "." || $0.isNumber) }) else { return nil }
+        return text
+    }
+    static func detectionLevel(_ value: Any?) -> String? {
+        guard let text = value as? String, ["Aggressive", "Balanced", "Conservative", "Manual"].contains(text) else { return nil }
+        return text
+    }
+    static let unavailableMessage = "いまは使えません。Meltype の入力メニューか、Meltype 辞書から操作してください。"
+}
+
 enum MeltypeBridgeProtocol {
     static let bundleID = "io.github.yksr-melt.inputmethod.Meltype"
     static let dictionaryBundleID = "io.github.yksr-melt.Meltype.Dictionary"
     static let eventNotification = Notification.Name("io.github.yksr-melt.Meltype.companion.event")
     static let commandNotification = Notification.Name("io.github.yksr-melt.Meltype.companion.command")
     static let pingNotification = Notification.Name("io.github.yksr-melt.Meltype.companion.ping")
-    static let dictionaryCommandNotification = Notification.Name("io.github.yksr-melt.Meltype.dictionary.command")
     static let protocolVersion = 1
     static let keepSyncDomainID = "user-50ba0001"
     static let keepSyncFileName = "terms-user-50ba0001.txt"

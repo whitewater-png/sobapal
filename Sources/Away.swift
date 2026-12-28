@@ -136,7 +136,6 @@ final class AwayWatch {
         asleep = false
         app.scene.setSleeping(false)
         scheduleTimer()
-        app.meltypeBridge.noteAwayWoke()
         guard greet else { return }
         app.scene.squash(0.07)
         // 確認用に DESKPET_AWAY_WELCOME_SEC で「おかえり」を言う離席の長さを縮められる

@@ -164,7 +164,6 @@ final class KeepBox: NSObject {
     var defaultsProvider: (() -> UserDefaults?)?
     var now: () -> Date = { Date() }
     var onKeepsChanged: (([Keep]) -> Void)?
-    var prepareForPaste: ((@escaping () -> Void) -> Void)?
 
     init(app: App? = nil) { self.app = app; super.init() }
 
@@ -342,14 +341,7 @@ final class KeepBox: NSObject {
             guard let self else { return }
             switch KeepLogic.quickPastePlan(trusted: self.trusted(), selfIsFront: self.selfIsFront()) {
             case .paste:
-                if let prepare = self.prepareForPaste {
-                    prepare { [weak self] in
-                        guard let self else { return }
-                        if !self.sendPaste() {
-                            self.speak(KeepLogic.copiedOnlyMessage)
-                        }
-                    }
-                } else if !self.sendPaste() {
+                if !self.sendPaste() {
                     self.speak(KeepLogic.copiedOnlyMessage)
                 }
             case .copyOnly:
